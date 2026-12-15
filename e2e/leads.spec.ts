@@ -1,0 +1,234 @@
+import { expect, test, type Page } from "@playwright/test";
+import { prisma } from "@/db/client";
+import { byVin, collectErrors, seedInventory } from "./helpers";
+
+const CAR = "/cars/2020-honda-civic-000001";
+const PHONE = "(503) 386-2867";
+const CONFIRMATION = "Thanks, Testy. We're sending a reply to testy@example.com.";
+const VEHICLE_CONSENT = "Text me about this vehicle. Message and data rates may apply. Reply STOP to opt out.";
+const REQUEST_CONSENT = "Text me about my request. Message and data rates may apply. Reply STOP to opt out.";
+
+const main = (page: Page) => page.locator("main");
+const field = (page: Page, label: string) => main(page).getByRole("textbox", { name: label });
+const submit = (page: Page, name: string) => main(page).getByRole("button", { name, exact: true });
+const confirmation = (page: Page) => main(page).getByText(CONFIRMATION);
+
+async function fillContact(page: Page, email = "testy@example.com") {
+  await field(page, "First name").fill("Testy");
+  await field(page, "Last name").fill("McSample");
+  await field(page, "Email").fill(email);
+}
+
+test.beforeEach(seedInventory);
+test.afterAll(() => prisma.$disconnect());
+
+test("a question about a car is saved and confirmed", async ({ page }) => {
+  const errors = collectErrors(page);
+  await page.goto(CAR);
+  await expect(page.getByLabel(VEHICLE_CONSENT)).not.toBeChecked();
+  await fillContact(page);
+  await field(page, "Phone").fill("503-555-0100");
+  await field(page, "Message").fill("Can I see it on Saturday?");
+  await page.getByLabel(VEHICLE_CONSENT).check();
+  await submit(page, "Check availability").click();
+
+  await expect(confirmation(page)).toBeVisible();
+  await expect(main(page).getByRole("link", { name: PHONE, exact: true })).toHaveAttribute("href", "tel:+15033862867");
+  await expect(page.locator("div:focus")).toContainText(CONFIRMATION);
+  expect(page.url()).not.toContain("testy");
+
+  const car = await prisma.vehicle.findUniqueOrThrow({ where: byVin("01") });
+  expect(await prisma.lead.findMany()).toEqual([
+    expect.objectContaining({
+      type: "VEHICLE",
+      vehicleId: car.id,
+      phone: "503-555-0100",
+      message: "Can I see it on Saturday?",
+      smsConsent: true,
+    }),
+  ]);
+  expect(errors).toEqual([]);
+});
+
+test("errors appear at their fields, keep what was typed and move focus to the first", async ({ page }) => {
+  await page.goto(CAR);
+  await field(page, "Last name").fill("McSample");
+  await field(page, "Email").fill("testy@");
+  await field(page, "Message").fill("Hello");
+  await page.getByLabel(VEHICLE_CONSENT).check();
+  await submit(page, "Check availability").click();
+
+  await expect(main(page).getByRole("alert")).toHaveText("Please check 2 fields below.");
+  await expect(field(page, "First name")).toBeFocused();
+  await expect(field(page, "First name")).toHaveAccessibleDescription("Enter your first name");
+  await expect(field(page, "Email")).toHaveAccessibleDescription("Enter an email address like name@example.com");
+  await expect(field(page, "Last name")).not.toHaveAttribute("aria-invalid");
+  await expect(field(page, "Email")).toHaveValue("testy@");
+  await expect(field(page, "Message")).toHaveValue("Hello");
+  await expect(page.getByLabel(VEHICLE_CONSENT)).toBeChecked();
+  expect(await prisma.lead.count()).toBe(0);
+
+  await fillContact(page);
+  await submit(page, "Check availability").click();
+  await expect(confirmation(page)).toBeVisible();
+  expect(await prisma.lead.count()).toBe(1);
+});
+
+test("a double click sends one lead, and the button shows it is sending", async ({ page }) => {
+  let requests = 0;
+  await page.route(`**${CAR}`, async (route) => {
+    if (route.request().method() === "POST") {
+      requests++;
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+    await route.continue();
+  });
+  await page.goto(CAR);
+  await fillContact(page);
+  await submit(page, "Check availability").dblclick();
+  await expect(submit(page, "Sending…")).toHaveAttribute("aria-disabled", "true");
+  await submit(page, "Sending…").click({ force: true });
+  await expect(confirmation(page)).toBeVisible();
+  expect(requests).toBe(1);
+  expect(await prisma.lead.count()).toBe(1);
+});
+
+test("another message can be sent after the first", async ({ page }) => {
+  await page.goto(CAR);
+  await fillContact(page);
+  await submit(page, "Check availability").click();
+  await main(page).getByRole("link", { name: "Send another message" }).click();
+  await expect(field(page, "First name")).toBeFocused();
+  await expect(field(page, "First name")).toHaveValue("");
+  await fillContact(page);
+  await field(page, "Message").fill("A second question");
+  await submit(page, "Check availability").click();
+  await expect(confirmation(page)).toBeVisible();
+  expect(await prisma.lead.count()).toBe(2);
+});
+
+test("coming back to the page shows the confirmation, not a form that would be ignored", async ({ page }) => {
+  await page.goto(CAR);
+  await fillContact(page);
+  await submit(page, "Check availability").click();
+  await expect(confirmation(page)).toBeVisible();
+  await page.getByRole("link", { name: "All vehicles" }).click();
+  await expect(page.locator("#cars")).toBeVisible();
+  await page.goBack();
+  await expect(confirmation(page)).toBeVisible();
+
+  await main(page).getByRole("link", { name: "Send another message" }).click();
+  await fillContact(page);
+  await submit(page, "Check availability").click();
+  await expect(confirmation(page)).toBeVisible();
+  expect(await prisma.lead.count()).toBe(2);
+});
+
+test("every page view has its own key", async ({ page }) => {
+  const key = () => page.locator('input[name="idempotencyKey"]').inputValue();
+  await page.goto(CAR);
+  const first = await key();
+  await page.reload();
+  expect(await key()).not.toBe(first);
+});
+
+test("a lost connection keeps the form and offers the phone number", async ({ page }) => {
+  await page.goto(CAR);
+  await fillContact(page);
+  await page.route(`**${CAR}`, (route) => route.abort());
+  await submit(page, "Check availability").click();
+  await expect(main(page).getByRole("alert")).toContainText(`call us at ${PHONE}`);
+  await expect(main(page).getByRole("alert").locator("p")).toBeFocused();
+  await expect(field(page, "Email")).toHaveValue("testy@example.com");
+
+  await page.unroute(`**${CAR}`);
+  await submit(page, "Check availability").click();
+  await expect(confirmation(page)).toBeVisible();
+});
+
+test("a sold car's form asks about similar cars", async ({ page }) => {
+  await prisma.vehicle.update({ where: byVin("01"), data: { status: "SOLD", soldAt: new Date() } });
+  await page.goto(CAR);
+  await expect(page.getByRole("heading", { name: "Ask about similar cars" })).toBeVisible();
+  await expect(main(page)).not.toContainText(/available|availability/i);
+  await fillContact(page);
+  await submit(page, "Ask about similar cars").click();
+  await expect(confirmation(page)).toBeVisible();
+  await expect(main(page)).not.toContainText(/available|availability/i);
+  expect(await prisma.lead.count({ where: { type: "VEHICLE" } })).toBe(1);
+});
+
+test("a car to sell is saved with its details", async ({ page }) => {
+  await page.goto("/sell");
+  await expect(page.getByLabel(REQUEST_CONSENT)).not.toBeChecked();
+  await submit(page, "Send car details").click();
+  await expect(field(page, "Year")).toBeFocused();
+  await expect(main(page).getByRole("alert")).toHaveText("Please check 7 fields below.");
+
+  await field(page, "Year").fill("2015");
+  await field(page, "Make").fill("Subaru");
+  await field(page, "Model").fill("Outback");
+  await field(page, "Mileage").fill("98,400");
+  await fillContact(page);
+  await submit(page, "Send car details").click();
+  await expect(confirmation(page)).toBeVisible();
+  expect(await prisma.lead.findFirst()).toMatchObject({
+    type: "TRADE",
+    tradeInfo: { year: 2015, make: "Subaru", model: "Outback", mileage: 98400 },
+  });
+});
+
+test("a message from the contact page is saved", async ({ page }) => {
+  await page.goto("/contact");
+  await expect(page.getByLabel(REQUEST_CONSENT)).not.toBeChecked();
+  await fillContact(page);
+  await submit(page, "Send message").click();
+  await expect(confirmation(page)).toBeVisible();
+  expect(await prisma.lead.findFirst()).toMatchObject({ type: "CONTACT", vehicleId: null });
+});
+
+test("people cannot reach the honeypot", async ({ page }) => {
+  await page.goto("/contact");
+  const honeypot = page.locator('input[name="website"]');
+  await expect(honeypot).toBeHidden();
+  await expect(page.getByRole("textbox", { name: "Leave this empty" })).toHaveCount(0);
+  await field(page, "First name").focus();
+  const visited: (string | null)[] = [];
+  for (let i = 0; i < 12; i++) {
+    visited.push(await page.evaluate(() => document.activeElement?.getAttribute("name") ?? null));
+    await page.keyboard.press("Tab");
+  }
+  expect(visited).toEqual(expect.arrayContaining(["firstName", "lastName", "email", "phone", "message", "smsConsent"]));
+  expect(visited).not.toContain("website");
+});
+
+test("only the dealer's public details reach the browser", async ({ request }) => {
+  for (const url of [CAR, "/contact", "/sell"]) {
+    expect(await (await request.get(url)).text(), url).not.toMatch(/TODO_FROM_OWNER|notifyEmails|leadEmail/);
+  }
+});
+
+test.describe("without JavaScript", () => {
+  test.use({ javaScriptEnabled: false });
+
+  test("the form shows errors with what was typed, then saves the lead", async ({ page }) => {
+    await page.goto(CAR);
+    await fillContact(page, "testy@");
+    await field(page, "Message").fill("Hello");
+    await submit(page, "Check availability").click();
+    await expect(field(page, "Email")).toHaveAccessibleDescription("Enter an email address like name@example.com");
+    await expect(field(page, "Email")).toBeInViewport();
+    await expect(field(page, "First name")).toHaveValue("Testy");
+    await expect(field(page, "Message")).toHaveValue("Hello");
+    expect(await prisma.lead.count()).toBe(0);
+
+    await field(page, "Email").fill("testy@example.com");
+    await submit(page, "Check availability").click();
+    await expect(confirmation(page)).toBeInViewport();
+    expect(page.url()).not.toContain("testy");
+    expect(await prisma.lead.count()).toBe(1);
+
+    await main(page).getByRole("link", { name: "Send another message" }).click();
+    await expect(submit(page, "Check availability")).toBeVisible();
+  });
+});

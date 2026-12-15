@@ -2,6 +2,7 @@ import { ArrowLeft } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
+import { buttonClass } from "@/components/button";
 import { CallForPrice } from "@/components/CallForPrice";
 import { CheckAvailability } from "@/components/CheckAvailability";
 import { JsonLd } from "@/components/JsonLd";
@@ -74,33 +75,27 @@ export default async function VehiclePage({ params }: Props) {
           <PhotoGallery photos={vehicle.photos} title={title} />
 
           <div className="lg:row-span-2">
-            <div className="lg:sticky lg:top-8">
-              {sold && <SoldBadge className="mb-4" />}
-              <h1 className="text-3xl leading-tight font-semibold tracking-tight text-balance">{title}</h1>
-              {price ? (
-                <p className={`mt-3 text-3xl font-semibold tracking-tight tabular-nums ${sold ? "text-ink-2" : ""}`}>
-                  {sold && <span className="block text-base font-normal tracking-normal">Last listed at</span>}
-                  {price}
-                </p>
-              ) : (
-                !sold && <CallForPrice dealer={dealer} className="mt-4 text-2xl font-semibold tracking-tight" />
+            {sold && <SoldBadge className="mb-4" />}
+            <h1 className="text-3xl leading-tight font-semibold tracking-tight text-balance">{title}</h1>
+            {price ? (
+              <p className={`mt-3 text-3xl font-semibold tracking-tight tabular-nums ${sold ? "text-ink-2" : ""}`}>
+                {sold && <span className="block text-base font-normal tracking-normal">Last listed at</span>}
+                {price}
+              </p>
+            ) : (
+              !sold && <CallForPrice dealer={dealer} className="mt-4 text-2xl font-semibold tracking-tight" />
+            )}
+            {miles && <p className="mt-1 text-ink-2 tabular-nums">{miles}</p>}
+            <div className="mt-8">
+              {sold && (
+                <div className="mb-4 rounded-xl bg-well p-5 sm:p-6">
+                  <p className="text-lg font-semibold tracking-tight">This vehicle has been sold</p>
+                  <Link href="/#cars" className={`${buttonClass("quiet")} mt-5`}>
+                    See what is for sale
+                  </Link>
+                </div>
               )}
-              {miles && <p className="mt-1 text-ink-2 tabular-nums">{miles}</p>}
-              <div className="mt-8">
-                {sold ? (
-                  <div className="rounded-xl bg-well p-5 sm:p-6">
-                    <p className="text-lg font-semibold tracking-tight">This vehicle has been sold</p>
-                    <Link
-                      href="/#cars"
-                      className="mt-5 inline-flex h-12 items-center rounded-[10px] bg-accent px-5 font-semibold text-accent-ink transition hover:opacity-90 motion-safe:active:scale-[.97]"
-                    >
-                      See what is for sale
-                    </Link>
-                  </div>
-                ) : (
-                  <CheckAvailability dealer={dealer} />
-                )}
-              </div>
+              <CheckAvailability dealer={dealer} vehicle={vehicle} />
             </div>
           </div>
 

@@ -8,7 +8,7 @@ export async function generateMetadata(): Promise<Metadata> {
   const dealer = await currentDealer();
   return {
     title: "Contact us",
-    description: `Call ${dealer.name} at ${dealer.phone}, or stop by ${fullAddress(dealer)}.`,
+    description: `Send ${dealer.name} a message, call ${dealer.phone}, or stop by ${fullAddress(dealer)}.`,
     alternates: { canonical: "/contact" },
   };
 }
@@ -17,7 +17,7 @@ export default async function ContactPage() {
   const dealer = await currentDealer();
   const { street, city, state, zip } = dealer.address;
   return (
-    // On phones: headline, the slot, then the address. Wide: the address sits under the headline.
+    // On phones: headline, the form, then the address. Wide: the address sits under the headline.
     <div className="mx-auto grid max-w-7xl gap-x-16 gap-y-8 px-5 pt-8 pb-16 sm:px-8 lg:grid-cols-[5fr_7fr] lg:grid-rows-[auto_1fr] lg:pt-12 lg:pb-24">
       <h1 className="text-[2.5rem] leading-[1.05] font-semibold tracking-[-0.03em] sm:text-[3.25rem] lg:text-6xl">
         Contact us
@@ -25,7 +25,7 @@ export default async function ContactPage() {
       <div className="lg:row-span-2">
         <ContactFormSlot dealer={dealer} />
       </div>
-      <section aria-labelledby="stop-by-heading" className="lg:self-end">
+      <section aria-labelledby="stop-by-heading" className="self-start lg:sticky lg:top-12">
         <h2 id="stop-by-heading" className="text-lg font-semibold">
           Stop by
         </h2>

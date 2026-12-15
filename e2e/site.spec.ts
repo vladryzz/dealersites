@@ -1,17 +1,10 @@
-import { readFileSync } from "node:fs";
-import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { prisma } from "@/db/client";
 import { aamotorpdx } from "@/dealers/aamotorpdx";
-import { parseFeed } from "@/inventory/feed";
-import { importInventory } from "@/inventory/import";
 import { resetDb } from "../tests/helpers/db";
+import { byVin, collectErrors, seedInventory } from "./helpers";
 
-const DEALER = aamotorpdx.slug;
-const sample = readFileSync(path.join(import.meta.dirname, "../tests/fixtures/dealercenter-sample.csv"), "utf8");
 const DAY = 24 * 60 * 60 * 1000;
-
-const byVin = (n: string) => ({ dealerSlug_vin: { dealerSlug: DEALER, vin: `TSTSAMPLE000000${n}` } });
 
 /** The sample's photo host does not exist. Answer for it: a drawn image, or a failure. */
 async function servePhotos(page: Page, works: (url: string) => boolean) {
@@ -25,23 +18,9 @@ async function servePhotos(page: Page, works: (url: string) => boolean) {
   );
 }
 
-/** Console errors and uncaught exceptions, without the photo requests a test fails on purpose. */
-function collectErrors(page: Page): string[] {
-  const errors: string[] = [];
-  page.on("pageerror", (e) => errors.push(e.message));
-  page.on("console", (m) => {
-    if (m.type() === "error" && !m.location().url.startsWith("https://photos.example.com/")) errors.push(m.text());
-  });
-  return errors;
-}
-
 const cards = (page: Page) => page.locator("#cars article");
 
-test.beforeEach(async () => {
-  await resetDb();
-  const { rows } = parseFeed(sample, aamotorpdx.dealercenter.fieldMap);
-  expect((await importInventory(DEALER, rows)).ok).toBe(true);
-});
+test.beforeEach(seedInventory);
 
 test.afterAll(() => prisma.$disconnect());
 
@@ -65,7 +44,7 @@ test("home shows listed cars and vehicle page loads", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
-const CONTENT_PAGES = ["/visit", "/about", "/faq", "/contact"];
+const CONTENT_PAGES = ["/sell", "/visit", "/about", "/faq", "/contact", "/privacy", "/texting-terms"];
 const DIRECTIONS = "https://maps.google.com/?q=5713%20SE%2082nd%20Ave%2C%20Portland%2C%20OR%2097266";
 const TEL = "tel:+15033862867";
 
@@ -108,9 +87,12 @@ test("content pages have their own title and description", async ({ page }) => {
   expect(seen.size).toBe(2 * (1 + CONTENT_PAGES.length));
 });
 
-test("the contact page is linked from the footer, not the main menu", async ({ page }) => {
+test("the contact page and policies are linked from the footer, not the main menu", async ({ page }) => {
   await page.goto("/");
-  await expect(page.getByRole("contentinfo").getByRole("link", { name: "Contact" })).toHaveAttribute("href", "/contact");
+  const footer = page.getByRole("contentinfo");
+  await expect(footer.getByRole("link", { name: "Contact" })).toHaveAttribute("href", "/contact");
+  await expect(footer.getByRole("link", { name: "Privacy" })).toHaveAttribute("href", "/privacy");
+  await expect(footer.getByRole("link", { name: "Texting terms" })).toHaveAttribute("href", "/texting-terms");
   await expect(page.getByRole("banner").getByRole("link", { name: "Contact" })).toHaveCount(0);
 });
 
@@ -258,7 +240,7 @@ test("sitemap and robots use the dealer's domain and only its cars", async ({ re
   await prisma.vehicle.update({ where: byVin("02"), data: { status: "SOLD", soldAt: new Date() } });
   const sitemap = await (await request.get("/sitemap.xml")).text();
   const urls = [...sitemap.matchAll(/<loc>(.*?)<\/loc>/g)].map((m) => m[1]);
-  expect(urls).toHaveLength(15); // home, four content pages, ten listed cars
+  expect(urls).toHaveLength(18); // home, seven content pages, ten listed cars
   for (const path of CONTENT_PAGES) expect(urls).toContain(`https://aamotorpdx.com${path}`);
   expect(urls.every((u) => u.startsWith("https://aamotorpdx.com/"))).toBe(true);
   expect(urls.join()).not.toMatch(/000001|000002/);

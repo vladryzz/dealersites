@@ -18,7 +18,7 @@ export function Footer({ dealer }: { dealer: DealerConfig }) {
           </a>
         </div>
         <nav aria-label="Footer">
-          <ul className="grid grid-cols-2 gap-x-10 sm:grid-cols-3 lg:grid-cols-4">
+          <ul className="grid grid-cols-2 gap-x-10 sm:grid-cols-3">
             {FOOTER_LINKS.map((link) => (
               <li key={link.href}>
                 <Link

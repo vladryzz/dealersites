@@ -1,4 +1,4 @@
-/** The main menu. The footer adds the contact page. */
+/** The main menu. The footer adds the contact page and the policies. */
 export const NAV_LINKS = [
   { label: "Cars", href: "/#cars" },
   { label: "Financing", href: "/finance" },
@@ -8,4 +8,9 @@ export const NAV_LINKS = [
   { label: "FAQ", href: "/faq" },
 ];
 
-export const FOOTER_LINKS = [...NAV_LINKS, { label: "Contact", href: "/contact" }];
+export const FOOTER_LINKS = [
+  ...NAV_LINKS,
+  { label: "Contact", href: "/contact" },
+  { label: "Privacy", href: "/privacy" },
+  { label: "Texting terms", href: "/texting-terms" },
+];
