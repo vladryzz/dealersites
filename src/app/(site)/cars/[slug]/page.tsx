@@ -33,6 +33,8 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     title: vehicle.status === "SOLD" ? `${title} (sold)` : title,
     description: `${[title, ...details].join(", ")}. ${place}.`,
     alternates: { canonical: `/cars/${vehicle.slug}` },
+    // The page ends 14 days after the sale, so keep it out of search results.
+    robots: vehicle.status === "SOLD" ? { index: false } : undefined,
     openGraph: { title, images: vehicle.photos.slice(0, 1) },
   };
 }
@@ -74,23 +76,23 @@ export default async function VehiclePage({ params }: Props) {
           <div className="lg:row-span-2">
             <div className="lg:sticky lg:top-8">
               {sold && <SoldBadge className="mb-4" />}
-              <h1 className="text-3xl leading-tight font-semibold tracking-tight text-balance sm:text-4xl">{title}</h1>
+              <h1 className="text-3xl leading-tight font-semibold tracking-tight text-balance">{title}</h1>
               {price ? (
-                <p className={`mt-4 text-3xl font-semibold tracking-tight tabular-nums ${sold ? "text-ink-2" : ""}`}>
+                <p className={`mt-3 text-3xl font-semibold tracking-tight tabular-nums ${sold ? "text-ink-2" : ""}`}>
                   {sold && <span className="block text-base font-normal tracking-normal">Last listed at</span>}
                   {price}
                 </p>
               ) : (
                 !sold && <CallForPrice dealer={dealer} className="mt-4 text-2xl font-semibold tracking-tight" />
               )}
-              {miles && <p className="mt-1 text-lg text-ink-2 tabular-nums">{miles}</p>}
+              {miles && <p className="mt-1 text-ink-2 tabular-nums">{miles}</p>}
               <div className="mt-8">
                 {sold ? (
                   <div className="rounded-xl bg-well p-5 sm:p-6">
                     <p className="text-lg font-semibold tracking-tight">This vehicle has been sold</p>
                     <Link
                       href="/#cars"
-                      className="mt-5 inline-flex h-12 items-center rounded-[10px] bg-accent px-5 font-semibold text-accent-ink transition hover:opacity-90 active:scale-[.98]"
+                      className="mt-5 inline-flex h-12 items-center rounded-[10px] bg-accent px-5 font-semibold text-accent-ink transition hover:opacity-90 motion-safe:active:scale-[.97]"
                     >
                       See what is for sale
                     </Link>
@@ -103,7 +105,7 @@ export default async function VehiclePage({ params }: Props) {
           </div>
 
           <div>
-            <h2 className="text-xl font-semibold tracking-tight">Details</h2>
+            <h2 className="text-lg font-semibold tracking-tight">Details</h2>
             <dl className="mt-3 grid gap-x-12 sm:grid-cols-2">
               {specs(vehicle).map(([label, value]) => (
                 <div key={label} className="flex justify-between gap-6 border-b border-line py-3">
@@ -114,7 +116,7 @@ export default async function VehiclePage({ params }: Props) {
             </dl>
             {vehicle.description && (
               <>
-                <h2 className="mt-12 text-xl font-semibold tracking-tight">About this vehicle</h2>
+                <h2 className="mt-12 text-lg font-semibold tracking-tight">About this vehicle</h2>
                 <p className="mt-3 max-w-prose leading-relaxed break-words whitespace-pre-line">
                   {vehicle.description}
                 </p>

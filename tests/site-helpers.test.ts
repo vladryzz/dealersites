@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { getDealer } from "@/dealers";
-import { accentInk, groupHours, siteUrl, telHref } from "@/dealers/format";
+import { accentTheme, contrast, groupHours, siteUrl, telHref } from "@/dealers/format";
 import { inventoryHref, parseInventoryFilter } from "@/inventory/filters";
 import { formatMiles, formatPrice, vehicleTitle } from "@/inventory/format";
 import { carJsonLd, dealerJsonLd, serializeJsonLd } from "@/inventory/json-ld";
@@ -77,9 +77,24 @@ describe("dealer text", () => {
     ]);
   });
 
-  test("text on the accent color is whichever of white and ink contrasts more", () => {
-    expect(accentInk("#1f3a5f")).toBe("#ffffff");
-    expect(accentInk("#ffd400")).toBe("#1d1b17");
+  test("an accent that is already readable is used as configured", () => {
+    expect(accentTheme("#e8590c")).toEqual({
+      light: { fill: "#e8590c", ink: "#1d1b17" },
+      dark: { fill: "#e8590c", ink: "#1d1b17" },
+    });
+    expect(accentTheme("#1f3a5f").light).toEqual({ fill: "#1f3a5f", ink: "#ffffff" });
+  });
+
+  test("any accent gets AA text in both themes and stands out from the dark ground", () => {
+    for (const r of ["00", "33", "66", "99", "cc", "ff"])
+      for (const g of ["00", "33", "66", "99", "cc", "ff"])
+        for (const b of ["00", "33", "66", "99", "cc", "ff"]) {
+          const accent = `#${r}${g}${b}`;
+          const { light, dark } = accentTheme(accent);
+          expect(contrast(light.fill, light.ink), `${accent} light`).toBeGreaterThanOrEqual(4.5);
+          expect(contrast(dark.fill, dark.ink), `${accent} dark`).toBeGreaterThanOrEqual(4.5);
+          expect(contrast(dark.fill, "#1c1b18"), `${accent} on dark`).toBeGreaterThanOrEqual(4.5);
+        }
   });
 
   test("site URL uses the dealer's own domain", () => {

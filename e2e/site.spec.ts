@@ -49,7 +49,7 @@ test("home shows listed cars and vehicle page loads", async ({ page }) => {
   await servePhotos(page, () => true);
   const errors = collectErrors(page);
   await page.goto("/");
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Used cars, trucks and SUVs in Portland, OR");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Used cars in Portland, OR");
   await expect(cards(page)).toHaveCount(12);
 
   const first = cards(page).filter({ hasText: "$" }).first();
@@ -61,6 +61,7 @@ test("home shows listed cars and vehicle page loads", async ({ page }) => {
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(name);
   await expect(page.getByText(price, { exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Check availability" })).toBeVisible();
+  await expect(page.locator('meta[name="robots"]')).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 
@@ -114,6 +115,41 @@ test("the gallery steps through its photos and drops one that fails", async ({ p
   await expect(page.getByAltText("2020 Honda Civic EX, photo 2 of 2")).toHaveAttribute("src", /01-3\.jpg$/);
 });
 
+for (const reducedMotion of ["no-preference", "reduce"] as const) {
+  test(`changing photo slides it in unless motion is reduced: ${reducedMotion}`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion });
+    await servePhotos(page, () => true);
+    await page.goto("/cars/2020-honda-civic-000001");
+    await page.getByRole("button", { name: "Next photo" }).click();
+    const photo = page.getByAltText("2020 Honda Civic EX, photo 2 of 3");
+    await expect(photo).toBeVisible();
+    const animation = await photo.evaluate((img) => getComputedStyle(img.parentElement!).animationName);
+    expect(animation).toBe(reducedMotion === "reduce" ? "none" : "photo-in");
+  });
+}
+
+test("the phone menu closes on Escape and returns focus to its button", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto("/");
+  const button = page.locator("summary");
+  const link = page.getByRole("banner").getByRole("link", { name: "Financing" });
+  await button.click();
+  await expect(link).toBeVisible();
+  await link.focus();
+  await page.keyboard.press("Escape");
+  await expect(link).toBeHidden();
+  await expect(button).toBeFocused();
+});
+
+test("the theme follows the visitor's system setting", async ({ page }) => {
+  const ground = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.goto("/");
+  expect(await ground()).toBe("rgb(247, 245, 240)");
+  await page.emulateMedia({ colorScheme: "dark" });
+  expect(await ground()).toBe("rgb(20, 19, 17)");
+});
+
 test("sold cars appear only in the Sold tab, for 14 days", async ({ page }) => {
   await prisma.vehicle.update({ where: byVin("01"), data: { status: "SOLD", soldAt: new Date(Date.now() - 2 * DAY) } });
   await prisma.vehicle.update({ where: byVin("02"), data: { status: "SOLD", soldAt: new Date(Date.now() - 15 * DAY) } });
@@ -127,6 +163,7 @@ test("sold cars appear only in the Sold tab, for 14 days", async ({ page }) => {
 
   expect((await page.goto("/cars/2020-honda-civic-000001"))?.status()).toBe(200);
   await expect(page.getByText("This vehicle has been sold")).toBeVisible();
+  await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", /noindex/);
   expect((await page.goto("/cars/2019-toyota-tacoma-000002"))?.status()).toBe(404);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("This vehicle is no longer listed");
 });

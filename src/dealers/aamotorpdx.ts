@@ -44,7 +44,7 @@ export const aamotorpdx: DealerConfig = {
     { day: "Sunday" },
   ],
   // OWNER REVIEW: placeholder logo and accent color.
-  brand: { logoUrl: "/dealers/aamotorpdx/logo.svg", accent: "#1f3a5f" },
+  brand: { logoUrl: "/dealers/aamotorpdx/logo.svg", accent: "#e8590c" },
   tagline: "Driven by Trust, Powered by Value.",
   // OWNER REVIEW: neutral text built only from the known address, hours and phone.
   about:

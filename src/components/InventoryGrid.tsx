@@ -55,10 +55,10 @@ export function InventoryGrid({
                     href={inventoryHref({ type: key === "ALL" ? undefined : key, sort: filter.sort })}
                     scroll={false}
                     aria-current={key === active.key ? "true" : undefined}
-                    className="flex h-11 items-center gap-2 rounded-[10px] border border-line bg-surface px-4 font-medium transition-colors hover:bg-well aria-[current]:border-transparent aria-[current]:bg-accent aria-[current]:text-accent-ink"
+                    className="flex h-11 items-center gap-2 rounded-[10px] border border-line bg-surface px-4 font-medium transition-colors hover:bg-well aria-[current]:border-ink aria-[current]:bg-well"
                   >
                     {label}
-                    <span className="text-sm tabular-nums opacity-75">{counts[key]}</span>
+                    <span className="text-sm text-ink-2 tabular-nums">{counts[key]}</span>
                   </Link>
                 </li>
               ))}
@@ -101,7 +101,7 @@ export function InventoryGrid({
                 <Link
                   href={inventoryHref({ sort: filter.sort })}
                   scroll={false}
-                  className="inline-flex h-12 items-center rounded-[10px] bg-ink px-5 font-semibold text-white transition hover:opacity-85 active:scale-[.98]"
+                  className="inline-flex h-12 items-center rounded-[10px] bg-ink px-5 font-semibold text-bg transition hover:opacity-85 motion-safe:active:scale-[.97]"
                 >
                   See all {counts.ALL}
                 </Link>

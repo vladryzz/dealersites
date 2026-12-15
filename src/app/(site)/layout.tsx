@@ -10,12 +10,12 @@ export default async function SiteLayout({ children }: Readonly<{ children: Reac
     <>
       <a
         href="#content"
-        className="sr-only z-30 rounded-lg bg-ink px-4 py-3 font-medium text-white focus:not-sr-only focus:absolute focus:top-2 focus:left-2"
+        className="sr-only z-30 rounded-lg bg-ink px-4 py-3 font-medium text-bg focus:not-sr-only focus:absolute focus:top-2 focus:left-2"
       >
         Skip to content
       </a>
       <Header dealer={dealer} />
-      <main id="content">{children}</main>
+      <main id="content" className="overflow-x-clip">{children}</main>
       <Footer dealer={dealer} />
       <JsonLd data={dealerJsonLd(dealer)} />
     </>

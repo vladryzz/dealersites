@@ -1,26 +1,56 @@
 @import "tailwindcss";
 
-/* Warm neutrals. --accent and --accent-ink are set per dealer in src/app/layout.tsx. The accent
-   is only ever a fill (with --accent-ink text on it), so any dealer color stays readable. */
+/* The "warm precision" palette. Neutrals are fixed; the accent comes from the dealer's config as
+   the --dealer-accent-* variables set in src/app/layout.tsx. The accent is only ever a fill with
+   --accent-ink text on it, and marks one thing per screen. */
 :root {
-  color-scheme: light;
-  --bg: #faf8f4;
+  color-scheme: light dark;
+  --bg: #f7f5f0;
   --surface: #ffffff;
   --well: #efece5;
+  --tint: #efe9df;
   --line: #e3dfd6;
   --ink: #1d1b17;
   --ink-2: #5f5a51;
+  /* Warm charcoal that stays dark in both themes, and the text on it. */
+  --deep: #1b1916;
+  --on-deep: #efede8;
+  --on-deep-2: #a39e94;
+  --accent: var(--dealer-accent-light);
+  --accent-ink: var(--dealer-accent-light-ink);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #141311;
+    --surface: #1c1b18;
+    --well: #24221f;
+    --tint: #1a1815;
+    --line: #2f2d29;
+    --ink: #efede8;
+    --ink-2: #a39e94;
+    --deep: #0f0e0c;
+    --accent: var(--dealer-accent-dark);
+    --accent-ink: var(--dealer-accent-dark-ink);
+  }
 }
 
 @theme inline {
   --color-bg: var(--bg);
   --color-surface: var(--surface);
   --color-well: var(--well);
+  --color-tint: var(--tint);
   --color-line: var(--line);
   --color-ink: var(--ink);
   --color-ink-2: var(--ink-2);
+  --color-deep: var(--deep);
+  --color-on-deep: var(--on-deep);
+  --color-on-deep-2: var(--on-deep-2);
   --color-accent: var(--accent);
   --color-accent-ink: var(--accent-ink);
+  --shadow-shot: 0 24px 48px -20px rgb(40 30 20 / 0.22);
+  --shadow-satellite: 0 12px 32px -8px rgb(40 30 20 / 0.28);
+  --shadow-float: 0 1px 2px rgb(40 30 20 / 0.06), 0 8px 24px rgb(40 30 20 / 0.08);
   --font-sans: var(--font-geist-sans), system-ui, sans-serif;
 }
 
@@ -47,4 +77,18 @@ body {
   background: var(--well);
   color: var(--ink-2);
   font-size: 0.875rem;
+}
+
+/* A gallery photo arrives from the side the visitor is heading to, over the one it replaces. */
+@media (prefers-reduced-motion: no-preference) {
+  .photo-in {
+    animation: photo-in 240ms cubic-bezier(0.2, 0.9, 0.3, 1.2);
+  }
+}
+
+@keyframes photo-in {
+  from {
+    opacity: 0;
+    transform: translateX(var(--photo-from));
+  }
 }

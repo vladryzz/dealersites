@@ -1,11 +1,14 @@
 "use client";
 
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { useCallback, useState } from "react";
+import { type CSSProperties, useCallback, useState } from "react";
 import { PhotoPlaceholder, VehiclePhoto } from "./VehiclePhoto";
 
 const ARROW =
-  "grid size-11 place-items-center rounded-[10px] bg-surface text-ink shadow-[0_1px_2px_rgb(40_30_20/.12)] transition hover:bg-well active:scale-95";
+  "grid size-11 place-items-center rounded-[10px] bg-surface text-ink shadow-float transition hover:bg-well motion-safe:active:scale-95";
+
+/** The photo on show, the one it replaced, and the side it came from. */
+type View = { src?: string; previous?: string; from?: "left" | "right" };
 
 /**
  * Main photo, arrows and thumbnails. Photos that fail to load drop out of the gallery.
@@ -13,32 +16,46 @@ const ARROW =
  */
 export function PhotoGallery({ photos, title }: { photos: string[]; title: string }) {
   const [failed, setFailed] = useState<string[]>([]);
-  const [selected, setSelected] = useState<string>();
+  const [view, setView] = useState<View>({});
   const onFail = useCallback((src: string) => setFailed((f) => (f.includes(src) ? f : [...f, src])), []);
 
   const usable = [...new Set(photos)].filter((src) => !failed.includes(src));
-  const index = Math.max(0, usable.indexOf(selected ?? ""));
-  const step = (by: number) => setSelected(usable[(index + by + usable.length) % usable.length]);
+  const index = Math.max(0, usable.indexOf(view.src ?? ""));
+  const current = usable[index];
+
+  const show = (src: string, from: View["from"]) => {
+    if (src !== current) setView({ src, previous: current, from });
+  };
+  const step = (by: 1 | -1) =>
+    show(usable[(index + by + usable.length) % usable.length], by === 1 ? "right" : "left");
 
   return (
     <div>
       <div className="relative aspect-4/3 overflow-hidden rounded-[18px] bg-well">
-        {usable.length === 0 ? (
-          <PhotoPlaceholder />
+        {view.previous && usable.includes(view.previous) && (
+          <VehiclePhoto key={`previous ${view.previous}`} src={view.previous} alt="" onFail={onFail} />
+        )}
+        {current ? (
+          <div
+            key={current}
+            className={`absolute inset-0 ${view.from ? "photo-in" : ""}`}
+            style={{ "--photo-from": view.from === "left" ? "-4rem" : "4rem" } as CSSProperties}
+          >
+            <VehiclePhoto
+              src={current}
+              alt={usable.length > 1 ? `${title}, photo ${index + 1} of ${usable.length}` : title}
+              priority
+              onFail={onFail}
+            />
+          </div>
         ) : (
-          <VehiclePhoto
-            key={usable[index]}
-            src={usable[index]}
-            alt={usable.length > 1 ? `${title}, photo ${index + 1} of ${usable.length}` : title}
-            priority
-            onFail={onFail}
-          />
+          <PhotoPlaceholder />
         )}
         {usable.length > 1 && (
           <div className="absolute inset-x-4 bottom-4 flex items-center justify-between">
             <p
               aria-live="polite"
-              className="rounded-md bg-ink px-2.5 py-1 text-sm font-medium text-white tabular-nums"
+              className="rounded-md bg-deep px-2.5 py-1 text-sm font-medium text-on-deep tabular-nums"
             >
               <span className="sr-only">Photo </span>
               {index + 1} of {usable.length}
@@ -65,9 +82,9 @@ export function PhotoGallery({ photos, title }: { photos: string[]; title: strin
                 aria-current={i === index ? "true" : undefined}
                 onClick={(event) => {
                   event.preventDefault();
-                  setSelected(src);
+                  show(src, i < index ? "left" : "right");
                 }}
-                className="relative block aspect-4/3 overflow-hidden rounded-lg bg-well outline-offset-2 transition-opacity hover:opacity-85 aria-[current]:outline-2 aria-[current]:outline-ink"
+                className="relative block aspect-4/3 overflow-hidden rounded-lg bg-well outline-offset-2 outline-ink transition-opacity hover:opacity-85 aria-[current]:outline-2"
               >
                 <VehiclePhoto src={src} alt="" onFail={onFail} />
               </a>

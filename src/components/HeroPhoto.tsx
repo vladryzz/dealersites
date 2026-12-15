@@ -19,8 +19,9 @@ export function HeroPhoto({
   if (failed) return fallback;
   return (
     <div className="relative">
-      <div className="relative aspect-4/3 overflow-hidden rounded-[18px] bg-well sm:aspect-16/10 lg:max-h-144 lg:rounded-r-none">
-        <VehiclePhoto src={src} alt={alt} priority onFail={() => setFailed(true)} />
+      {/* A wide crop, held a little below center: it trims sky and pavement, not the car. */}
+      <div className="relative aspect-4/3 overflow-hidden rounded-l-[18px] border border-r-0 border-line bg-well shadow-shot sm:aspect-video lg:aspect-21/9 lg:max-h-160">
+        <VehiclePhoto src={src} alt={alt} priority className="object-[50%_60%]" onFail={() => setFailed(true)} />
       </div>
       {caption}
     </div>

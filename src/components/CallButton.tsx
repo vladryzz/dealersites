@@ -10,19 +10,24 @@ const STYLES = {
 export function CallButton({
   dealer,
   variant,
+  shortOnPhones = false,
   className = "",
 }: {
   dealer: DealerConfig;
   variant: keyof typeof STYLES;
+  /** Shows just "Call" on phones, for rows where the full number does not fit. */
+  shortOnPhones?: boolean;
   className?: string;
 }) {
   return (
     <a
       href={telHref(dealer.phone)}
-      className={`inline-flex h-12 items-center justify-center gap-2.5 rounded-[10px] px-5 font-semibold tabular-nums transition active:scale-[.98] ${STYLES[variant]} ${className}`}
+      className={`inline-flex h-12 items-center justify-center gap-2.5 rounded-[10px] px-5 font-semibold tabular-nums transition motion-safe:active:scale-[.97] ${STYLES[variant]} ${className}`}
     >
       <Phone aria-hidden className="size-4.5" strokeWidth={1.5} />
-      Call {dealer.phone}
+      <span>
+        Call<span className={shortOnPhones ? "max-sm:sr-only" : ""}> {dealer.phone}</span>
+      </span>
     </a>
   );
 }

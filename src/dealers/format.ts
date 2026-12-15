@@ -1,6 +1,9 @@
 import type { DealerConfig } from "./schema";
 
+/** --ink of the light theme in globals.css, and a shade lighter than every dark theme ground. */
 const INK = "#1d1b17";
+/** WCAG AA for normal text. */
+const AA = 4.5;
 
 /** "(503) 386-2867" -> "tel:+15033862867" (US numbers). */
 export function telHref(phone: string): string {
@@ -40,17 +43,45 @@ export function groupHours(hours: DealerConfig["hours"]): { days: string; hours:
   return groups.map((g) => ({ days: g.first === g.last ? g.first : `${g.first} to ${g.last}`, hours: g.hours }));
 }
 
+const channels = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+
 function luminance(hex: string): number {
-  const [r, g, b] = [1, 3, 5].map((i) => {
-    const c = parseInt(hex.slice(i, i + 2), 16) / 255;
+  const [r, g, b] = channels(hex).map((value) => {
+    const c = value / 255;
     return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
   });
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
 
-/** Text color for use on the dealer's accent: white or ink, whichever contrasts more. */
-export function accentInk(accent: string): string {
-  const onWhite = 1.05 / (luminance(accent) + 0.05);
-  const onInk = (luminance(accent) + 0.05) / (luminance(INK) + 0.05);
-  return onWhite >= onInk ? "#ffffff" : INK;
+/** WCAG contrast ratio of two #rrggbb colors, 1 to 21. */
+export function contrast(a: string, b: string): number {
+  const [light, dark] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (light + 0.05) / (dark + 0.05);
+}
+
+/** Moves a color toward black or white, in small steps, until it passes AA against `against`. */
+function shiftUntilReadable(color: string, toward: 0 | 255, against: string): string {
+  let hex = color;
+  for (let step = 1; contrast(hex, against) < AA && step <= 50; step++) {
+    const mixed = channels(color).map((c) => Math.round(c + ((toward - c) * step) / 50));
+    hex = `#${mixed.map((c) => c.toString(16).padStart(2, "0")).join("")}`;
+  }
+  return hex;
+}
+
+/**
+ * The dealer's accent as a button fill, and the text color to put on it, for each theme. The
+ * configured color is used as is unless its text would fail AA, or it would sink into the dark
+ * ground; then it is darkened or lightened just enough.
+ */
+export function accentTheme(accent: string) {
+  const ink = contrast(accent, "#ffffff") >= AA ? "#ffffff" : INK;
+  return {
+    light:
+      contrast(accent, ink) >= AA
+        ? { fill: accent, ink }
+        : { fill: shiftUntilReadable(accent, 0, "#ffffff"), ink: "#ffffff" },
+    // Passing against ink also means standing out from the dark grounds, which are darker still.
+    dark: { fill: shiftUntilReadable(accent, 255, INK), ink: INK },
+  };
 }

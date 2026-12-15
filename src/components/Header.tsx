@@ -9,11 +9,11 @@ export function Header({ dealer }: { dealer: DealerConfig }) {
   const { street, city, state, zip } = dealer.address;
   return (
     <header>
-      <div className="bg-ink text-sm text-white">
+      <div className="bg-deep text-sm text-on-deep">
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-5 sm:px-8">
           <a
             href={directionsHref(dealer)}
-            className="flex min-h-11 items-center gap-2 underline-offset-4 outline-white hover:underline"
+            className="flex min-h-11 items-center gap-2 underline-offset-4 outline-on-deep hover:underline"
           >
             <MapPin aria-hidden className="size-4 shrink-0" strokeWidth={1.5} />
             <span>
@@ -25,7 +25,7 @@ export function Header({ dealer }: { dealer: DealerConfig }) {
           </a>
           <a
             href={telHref(dealer.phone)}
-            className="flex min-h-11 shrink-0 items-center gap-2 font-medium tabular-nums underline-offset-4 outline-white hover:underline"
+            className="flex min-h-11 shrink-0 items-center gap-2 font-medium tabular-nums underline-offset-4 outline-on-deep hover:underline"
           >
             <Phone aria-hidden className="size-4" strokeWidth={1.5} />
             <span className="sr-only">Call </span>
