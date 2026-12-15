@@ -14,7 +14,7 @@ export function CheckAvailability({ dealer, vehicle }: { dealer: DealerConfig; v
       aria-labelledby="ask-heading"
       className="scroll-mt-4 rounded-xl border border-line bg-surface p-5 sm:p-6"
     >
-      <h2 id="ask-heading" className="text-lg font-semibold tracking-tight">
+      <h2 id="ask-heading" className="mb-5 text-lg font-semibold tracking-tight">
         {sold ? "Ask about similar cars" : "Check availability"}
       </h2>
       <AvailabilityForm

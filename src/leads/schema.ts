@@ -9,7 +9,7 @@ export const MAX_LEADS_PER_HOUR = 5;
 /** What the forms send. All of it is untrusted until `LeadSchema` has parsed it. */
 export type LeadInput = {
   type: "VEHICLE" | "TRADE" | "CONTACT";
-  /** A UUID made for one page view, so sending the same form twice creates one lead. */
+  /** A UUID made for one page view. Sending the same form again unchanged creates no second lead. */
   idempotencyKey: string;
   firstName: string;
   lastName: string;
@@ -78,7 +78,7 @@ const trade = z.object({
   ),
 });
 
-export const LeadSchema = z.discriminatedUnion("type", [
+const LeadSchema = z.discriminatedUnion("type", [
   // A bad vehicle id is dropped rather than refused: the question still deserves an answer.
   z.object({ type: z.literal("VEHICLE"), ...contact, vehicleId: z.string().regex(/^\w{1,64}$/).optional().catch(undefined) }),
   z.object({ type: z.literal("TRADE"), ...contact, trade }),
@@ -86,8 +86,21 @@ export const LeadSchema = z.discriminatedUnion("type", [
 ]);
 
 /** The first problem of each field, keyed by its name ("email", "trade.year"). */
-export function fieldErrors(error: z.ZodError): Record<string, string> {
+function fieldErrors(error: z.ZodError): Record<string, string> {
   const errors: Record<string, string> = {};
   for (const { path, message } of error.issues) errors[path.join(".") || "form"] ??= message;
   return errors;
+}
+
+type Lead = z.infer<typeof LeadSchema>;
+
+/** The lead with its values cleaned up, or every problem a visitor has to fix. */
+export function parseLead(input: LeadInput): { lead: Lead } | { errors: Record<string, string> } {
+  const parsed = LeadSchema.safeParse(input);
+  const errors = parsed.success ? {} : fieldErrors(parsed.error);
+  // Checked here because a schema's cross-field rule doesn't run while another field is wrong.
+  if (input?.smsConsent === true && !String(input.phone ?? "").trim()) {
+    errors.phone = "Enter a phone number to get texts, or untick the box below";
+  }
+  return parsed.success && !errors.phone ? { lead: parsed.data } : { errors };
 }

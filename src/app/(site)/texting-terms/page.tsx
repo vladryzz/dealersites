@@ -28,9 +28,9 @@ export default async function TextingTermsPage() {
           heading: "What you agree to",
           body: (
             <>
-              <p>Our forms have a box you can tick to ask for texts. It reads:</p>
+              <p>Our forms have a box you can tick to ask for texts. For a vehicle that is for sale, it reads:</p>
               <p>&ldquo;{VEHICLE_CONSENT_LABEL}&rdquo;</p>
-              <p>On forms that are not about one vehicle, it reads:</p>
+              <p>On our other forms, it reads:</p>
               <p>&ldquo;{REQUEST_CONSENT_LABEL}&rdquo;</p>
               <p>
                 If you tick it and give a phone number, you agree that {dealer.name} may text that number about that

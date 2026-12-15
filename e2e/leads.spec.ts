@@ -13,6 +13,9 @@ const field = (page: Page, label: string) => main(page).getByRole("textbox", { n
 const submit = (page: Page, name: string) => main(page).getByRole("button", { name, exact: true });
 const confirmation = (page: Page) => main(page).getByText(CONFIRMATION);
 
+const phoneBesideConfirmation = (page: Page) =>
+  page.locator("main section").filter({ hasText: CONFIRMATION }).locator('a[href="tel:+15033862867"]');
+
 async function fillContact(page: Page, email = "testy@example.com") {
   await field(page, "First name").fill("Testy");
   await field(page, "Last name").fill("McSample");
@@ -33,7 +36,6 @@ test("a question about a car is saved and confirmed", async ({ page }) => {
   await submit(page, "Check availability").click();
 
   await expect(confirmation(page)).toBeVisible();
-  await expect(main(page).getByRole("link", { name: PHONE, exact: true })).toHaveAttribute("href", "tel:+15033862867");
   await expect(page.locator("div:focus")).toContainText(CONFIRMATION);
   expect(page.url()).not.toContain("testy");
 
@@ -54,6 +56,7 @@ test("errors appear at their fields, keep what was typed and move focus to the f
   await page.goto(CAR);
   await field(page, "Last name").fill("McSample");
   await field(page, "Email").fill("testy@");
+  await field(page, "Phone").fill("503-555-0100");
   await field(page, "Message").fill("Hello");
   await page.getByLabel(VEHICLE_CONSENT).check();
   await submit(page, "Check availability").click();
@@ -107,7 +110,7 @@ test("another message can be sent after the first", async ({ page }) => {
   expect(await prisma.lead.count()).toBe(2);
 });
 
-test("coming back to the page shows the confirmation, not a form that would be ignored", async ({ page }) => {
+test("a new message can be sent after leaving the page and coming back", async ({ page }) => {
   await page.goto(CAR);
   await fillContact(page);
   await submit(page, "Check availability").click();
@@ -115,10 +118,9 @@ test("coming back to the page shows the confirmation, not a form that would be i
   await page.getByRole("link", { name: "All vehicles" }).click();
   await expect(page.locator("#cars")).toBeVisible();
   await page.goBack();
-  await expect(confirmation(page)).toBeVisible();
 
-  await main(page).getByRole("link", { name: "Send another message" }).click();
   await fillContact(page);
+  await field(page, "Message").fill("A second question");
   await submit(page, "Check availability").click();
   await expect(confirmation(page)).toBeVisible();
   expect(await prisma.lead.count()).toBe(2);
@@ -146,10 +148,75 @@ test("a lost connection keeps the form and offers the phone number", async ({ pa
   await expect(confirmation(page)).toBeVisible();
 });
 
+/** Lets the server finish the next submit, then drops its answer. */
+async function loseNextAnswer(page: Page) {
+  await page.route(
+    `**${CAR}`,
+    async (route) => {
+      await route.fetch();
+      await route.abort();
+    },
+    { times: 1 },
+  );
+}
+
+test.describe("when a lead is saved but the answer is lost", () => {
+  test.beforeEach(async ({ page }) => {
+    await page.goto(CAR);
+    await fillContact(page, "tesyt@example.com");
+    await loseNextAnswer(page);
+    await submit(page, "Check availability").click();
+    await expect(main(page).getByRole("alert")).toContainText(`call us at ${PHONE}`);
+    expect(await prisma.lead.count()).toBe(1);
+  });
+
+  test("sending the same again confirms that lead", async ({ page }) => {
+    await submit(page, "Check availability").click();
+    await expect(main(page).getByText("We're sending a reply to tesyt@example.com.")).toBeVisible();
+    expect(await prisma.lead.count()).toBe(1);
+  });
+
+  test("a corrected message is saved, once, and confirmed with its own address", async ({ page }) => {
+    await field(page, "Email").fill("testy@example.com");
+    await loseNextAnswer(page);
+    await submit(page, "Check availability").click();
+    await expect.poll(() => prisma.lead.count()).toBe(2);
+    await expect(submit(page, "Check availability")).toBeVisible();
+    await submit(page, "Check availability").dblclick();
+    await expect(confirmation(page)).toBeVisible();
+    const leads = await prisma.lead.findMany({ orderBy: { createdAt: "asc" } });
+    expect(leads.map((lead) => lead.email)).toEqual(["tesyt@example.com", "testy@example.com"]);
+  });
+});
+
+test("asking for texts without a phone number is pointed out at the phone field", async ({ page }) => {
+  await page.goto(CAR);
+  await fillContact(page);
+  await page.getByLabel(VEHICLE_CONSENT).check();
+  await submit(page, "Check availability").click();
+  await expect(field(page, "Phone")).toBeFocused();
+  await expect(field(page, "Phone")).toHaveAccessibleDescription(
+    "Enter a phone number to get texts, or untick the box below",
+  );
+  await expect(page.getByLabel(VEHICLE_CONSENT)).toBeChecked();
+  expect(await prisma.lead.count()).toBe(0);
+});
+
+for (const [url, button] of [[CAR, "Check availability"], ["/contact", "Send message"]]) {
+  test(`the phone number appears once beside the confirmation: ${url}`, async ({ page }) => {
+    await page.goto(url);
+    await fillContact(page);
+    await submit(page, button).click();
+    await expect(confirmation(page)).toBeVisible();
+    await expect(phoneBesideConfirmation(page)).toHaveCount(1);
+  });
+}
+
 test("a sold car's form asks about similar cars", async ({ page }) => {
   await prisma.vehicle.update({ where: byVin("01"), data: { status: "SOLD", soldAt: new Date() } });
   await page.goto(CAR);
   await expect(page.getByRole("heading", { name: "Ask about similar cars" })).toBeVisible();
+  await expect(page.getByLabel(REQUEST_CONSENT)).not.toBeChecked();
   await expect(main(page)).not.toContainText(/available|availability/i);
   await fillContact(page);
   await submit(page, "Ask about similar cars").click();
@@ -172,6 +239,7 @@ test("a car to sell is saved with its details", async ({ page }) => {
   await fillContact(page);
   await submit(page, "Send car details").click();
   await expect(confirmation(page)).toBeVisible();
+  await expect(phoneBesideConfirmation(page)).toHaveCount(1);
   expect(await prisma.lead.findFirst()).toMatchObject({
     type: "TRADE",
     tradeInfo: { year: 2015, make: "Subaru", model: "Outback", mileage: 98400 },
@@ -230,5 +298,18 @@ test.describe("without JavaScript", () => {
 
     await main(page).getByRole("link", { name: "Send another message" }).click();
     await expect(submit(page, "Check availability")).toBeVisible();
+  });
+
+  test("going back, correcting the address and sending again saves the correction", async ({ page }) => {
+    await page.goto(CAR);
+    await fillContact(page, "tesyt@example.com");
+    await submit(page, "Check availability").click();
+    await expect(main(page).getByText("We're sending a reply to tesyt@example.com.")).toBeVisible();
+    await page.goBack();
+    await fillContact(page);
+    await submit(page, "Check availability").click();
+    await expect(confirmation(page)).toBeVisible();
+    const leads = await prisma.lead.findMany({ orderBy: { createdAt: "asc" } });
+    expect(leads.map((lead) => lead.email)).toEqual(["tesyt@example.com", "testy@example.com"]);
   });
 });

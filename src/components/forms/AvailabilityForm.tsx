@@ -1,6 +1,6 @@
 "use client";
 
-import { VEHICLE_CONSENT_LABEL } from "./consent";
+import { REQUEST_CONSENT_LABEL, VEHICLE_CONSENT_LABEL } from "./consent";
 import { LeadForm, type LeadFormProps } from "./LeadForm";
 
 /** The question form of a vehicle's page. For a sold car it asks about similar ones. */
@@ -15,7 +15,7 @@ export function AvailabilityForm({ vehicleId, sold, ...props }: LeadFormProps & 
       }
       submitLabel={sold ? "Ask about similar cars" : "Check availability"}
       messageLabel={sold ? "What are you looking for?" : "Message"}
-      consentLabel={VEHICLE_CONSENT_LABEL}
+      consentLabel={sold ? REQUEST_CONSENT_LABEL : VEHICLE_CONSENT_LABEL}
     />
   );
 }

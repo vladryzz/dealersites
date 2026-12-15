@@ -1,5 +1,10 @@
 import type { LeadFormState } from "@/leads/form";
 
+/** Fields in two columns once their `@container` is wide enough for a name in each. */
+export const FIELD_GRID = "grid gap-4 @sm:grid-cols-2";
+/** In that grid: a whole row, then half of one when an email address fits in it. */
+export const HALF_WHEN_WIDE = "col-span-full @xl:col-span-1";
+
 type Props = {
   name: string;
   label: string;

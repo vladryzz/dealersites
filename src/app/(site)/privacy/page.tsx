@@ -49,9 +49,9 @@ export default async function PrivacyPage() {
           heading: "Our first reply is automated",
           body: (
             <p>
-              It comes by email and is written with the help of an AI service, Anthropic&apos;s Claude. That service
-              receives your first name, your message and the vehicle you asked about. An email provider delivers the
-              reply.
+              It comes by email and is written with the help of an AI service, Anthropic&apos;s Claude. We send that
+              service only your first name, your message, and the car you asked about or the year, make, model and
+              mileage of the car you are selling. An email provider delivers the reply.
             </p>
           ),
         },
