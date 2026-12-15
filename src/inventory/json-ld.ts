@@ -1,0 +1,75 @@
+import { siteUrl } from "@/dealers/format";
+import type { DealerConfig } from "@/dealers/schema";
+import { vehicleTitle } from "./format";
+import type { PublicVehicle } from "./query";
+
+type CarFields = Pick<
+  PublicVehicle,
+  | "slug" | "vin" | "year" | "make" | "model" | "trim" | "price" | "mileage" | "drivetrain" | "transmission"
+  | "fuel" | "exteriorColor" | "description" | "photos" | "status"
+>;
+
+/** JSON for a script tag. Escaping <, > and & means feed text can never close the tag. */
+export function serializeJsonLd(data: object): string {
+  return JSON.stringify(data).replace(/[<>&]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+}
+
+/** schema.org Car. Unknown values are left out (undefined is dropped when serialized). */
+export function carJsonLd(v: CarFields, dealer: DealerConfig) {
+  const url = siteUrl(dealer, `/cars/${v.slug}`);
+  return {
+    "@context": "https://schema.org",
+    "@type": "Car",
+    name: vehicleTitle(v),
+    url,
+    vehicleIdentificationNumber: v.vin,
+    vehicleModelDate: String(v.year),
+    brand: { "@type": "Brand", name: v.make },
+    model: v.model,
+    vehicleConfiguration: v.trim ?? undefined,
+    mileageFromOdometer:
+      v.mileage > 0 ? { "@type": "QuantitativeValue", value: v.mileage, unitCode: "SMI" } : undefined,
+    driveWheelConfiguration: v.drivetrain ?? undefined,
+    vehicleTransmission: v.transmission ?? undefined,
+    fuelType: v.fuel ?? undefined,
+    color: v.exteriorColor ?? undefined,
+    description: v.description ?? undefined,
+    image: v.photos.length ? v.photos : undefined,
+    offers:
+      v.price > 0
+        ? {
+            "@type": "Offer",
+            url,
+            price: v.price,
+            priceCurrency: "USD",
+            availability: `https://schema.org/${v.status === "SOLD" ? "SoldOut" : "InStock"}`,
+            seller: { "@type": "AutoDealer", name: dealer.name },
+          }
+        : undefined,
+  };
+}
+
+/** schema.org AutoDealer, built only from the dealer's config. */
+export function dealerJsonLd(dealer: DealerConfig) {
+  return {
+    "@context": "https://schema.org",
+    "@type": "AutoDealer",
+    name: dealer.name,
+    url: siteUrl(dealer),
+    telephone: dealer.phone,
+    address: {
+      "@type": "PostalAddress",
+      streetAddress: dealer.address.street,
+      addressLocality: dealer.address.city,
+      addressRegion: dealer.address.state,
+      postalCode: dealer.address.zip,
+      addressCountry: "US",
+    },
+    geo: dealer.geo
+      ? { "@type": "GeoCoordinates", latitude: dealer.geo.lat, longitude: dealer.geo.lng }
+      : undefined,
+    openingHoursSpecification: dealer.hours
+      .filter((h) => h.open && h.close)
+      .map((h) => ({ "@type": "OpeningHoursSpecification", dayOfWeek: h.day, opens: h.open, closes: h.close })),
+  };
+}

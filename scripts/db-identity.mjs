@@ -83,6 +83,18 @@ export async function assertNotTestDatabase(url) {
 }
 
 /**
+ * Strict check for scripts that write sample data: the URL must be the running Prisma dev
+ * server named dealersites-dev, and that server must not carry the test marker.
+ */
+export async function assertDevServer(url) {
+  const devUrl = requirePrismaDevUrl(DEV_SERVER);
+  if (!url || hostPort(url) !== hostPort(devUrl)) {
+    throw new Error(`Refusing: DATABASE_URL (${hostPort(url ?? "") ?? "not set"}) is not the local ${DEV_SERVER} server (${hostPort(devUrl)}).`);
+  }
+  await assertNotTestDatabase(url);
+}
+
+/**
  * Verifies the live server is the marked test database. When `markIfEmpty` is true and the
  * database has no tables at all, the marker is created first; a database that already holds
  * any table is never marked. Throws otherwise.

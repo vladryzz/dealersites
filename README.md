@@ -13,6 +13,7 @@ pnpm install             # also generates the Prisma client (src/generated, not 
 pnpm db:start            # start both servers, detached; writes DATABASE_URL to .env if unset
 pnpm db:migrate          # create/apply migrations on the dev database (refuses the test server)
 pnpm db:deploy           # apply committed migrations without creating new ones
+pnpm db:seed             # fill the dev database with the invented sample cars
 pnpm db:stop             # stop both servers
 pnpm db:reset-test       # wipe and recreate the test server (needed once for a pre-marker test DB)
 ```
@@ -23,10 +24,24 @@ that differs from the running dev server (for example you moved it), `db:start` 
 leaves it alone; edit `.env` by hand. `pnpm dev` and `pnpm db:migrate` refuse to run if
 `DATABASE_URL` is the test server.
 
+`db:seed` imports `tests/fixtures/dealercenter-sample.csv` through the real import code. It writes
+only to the running `dealersites-dev` server and refuses any other database. The sample's photo
+URLs do not exist, so its cars show "Photo coming soon".
+
+## Run the site
+
+```bash
+pnpm db:start && pnpm db:deploy && pnpm db:seed
+pnpm dev                 # then open http://aamotorpdx.localhost:3000
+```
+
+The dealer comes from the host name, so plain `localhost:3000` is a 404.
+
 ## Tests
 
 ```bash
 pnpm test                # starts the servers if needed, migrates the test DB, runs Vitest
+pnpm test:e2e            # Playwright in headless Google Chrome (must be installed)
 ```
 
 Tests always run against the test database, never `DATABASE_URL`. Before migrating or
@@ -40,3 +55,6 @@ With Docker instead: `docker compose up -d` (its init script creates `dealersite
 marker), set `DATABASE_URL=postgres://postgres:postgres@localhost:5432/dealersites` and
 `TEST_DATABASE_URL=postgres://postgres:postgres@localhost:5432/dealersites_test`, then run
 `pnpm vitest run` (not `pnpm test`, which starts Prisma's servers).
+
+The e2e run builds the app into `.next-e2e`, serves it on port 3100 against the test database, and
+stops it afterwards. It wipes and reseeds the test database, so don't run it alongside `pnpm test`.

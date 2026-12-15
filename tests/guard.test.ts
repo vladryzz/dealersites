@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { startPrismaDevServer, type Server } from "@prisma/dev";
 import pg from "pg";
-import { MARKER_SCHEMA, MARKER_TABLE, prismaDevUrl, DEV_SERVER, TEST_SERVER } from "../scripts/db-identity.mjs";
+import { assertDevServer, MARKER_SCHEMA, MARKER_TABLE, prismaDevUrl, DEV_SERVER, TEST_SERVER } from "../scripts/db-identity.mjs";
 import { resetDb } from "./helpers/db";
 import { prepareTestDatabase } from "./helpers/global-setup";
 import { resolveTestDatabaseUrl } from "./helpers/guard";
@@ -73,5 +73,14 @@ describe("resolving the named test server", () => {
   test("setup resolves the URL by server name and labels it", () => {
     const resolved = resolveTestDatabaseUrl();
     expect(new URL(resolved).searchParams.get("application_name")).toMatch(/test/);
+  });
+});
+
+describe("sample data seeding", () => {
+  test("is refused anywhere but the dealersites-dev server", async () => {
+    await expect(assertDevServer(undefined)).rejects.toThrow();
+    await expect(assertDevServer("postgres://u:p@db.example.com:5432/dealersites")).rejects.toThrow();
+    await expect(assertDevServer(resolveTestDatabaseUrl())).rejects.toThrow();
+    await expect(assertDevServer(url)).rejects.toThrow();
   });
 });

@@ -1,3 +1,5 @@
 allowBuilds:
   '@prisma/engines': true
+  # esbuild (used by tsx) works without its install script.
+  esbuild: false
   prisma: true

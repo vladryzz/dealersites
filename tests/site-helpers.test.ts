@@ -1,0 +1,122 @@
+import { describe, expect, test } from "vitest";
+import { getDealer } from "@/dealers";
+import { accentInk, groupHours, siteUrl, telHref } from "@/dealers/format";
+import { inventoryHref, parseInventoryFilter } from "@/inventory/filters";
+import { formatMiles, formatPrice, vehicleTitle } from "@/inventory/format";
+import { carJsonLd, dealerJsonLd, serializeJsonLd } from "@/inventory/json-ld";
+
+const dealer = getDealer("aamotorpdx");
+const vehicle = {
+  slug: "2020-honda-civic-000001",
+  vin: "VINAAAAAAAA000001",
+  year: 2020,
+  make: "Honda",
+  model: "Civic",
+  trim: "EX" as string | null,
+  price: 18500,
+  mileage: 42100,
+  drivetrain: "FWD" as string | null,
+  transmission: null as string | null,
+  fuel: null as string | null,
+  exteriorColor: "Silver" as string | null,
+  description: null as string | null,
+  photos: ["https://a.example.com/1.jpg"],
+  status: "LISTED" as "LISTED" | "SOLD",
+};
+
+describe("parseInventoryFilter", () => {
+  test("reads valid values", () => {
+    expect(parseInventoryFilter({ type: "suv", sort: "price" })).toEqual({ type: "SUV", sort: "price" });
+    expect(parseInventoryFilter({ type: "SOLD", sort: "miles" })).toEqual({ type: "SOLD", sort: "miles" });
+  });
+
+  test("missing, unknown, repeated and prototype-named values fall back to the defaults", () => {
+    const defaults = { type: undefined, sort: "newest" };
+    expect(parseInventoryFilter({})).toEqual(defaults);
+    expect(parseInventoryFilter({ type: "boat", sort: "cheapest" })).toEqual(defaults);
+    expect(parseInventoryFilter({ type: ["suv", "car"], sort: ["price", "miles"] })).toEqual(defaults);
+    expect(parseInventoryFilter({ type: "constructor", sort: "__proto__" })).toEqual(defaults);
+  });
+
+  test("inventoryHref keeps the filter in the URL and leaves defaults out", () => {
+    expect(inventoryHref({ sort: "newest" })).toBe("/#cars");
+    expect(inventoryHref({ type: "SUV", sort: "newest" })).toBe("/?type=suv#cars");
+    expect(inventoryHref({ type: "SOLD", sort: "price" })).toBe("/?type=sold&sort=price#cars");
+  });
+});
+
+describe("vehicle text", () => {
+  test("formats price and mileage, and returns null when unknown", () => {
+    expect(formatPrice(18500)).toBe("$18,500");
+    expect(formatPrice(0)).toBeNull();
+    expect(formatMiles(42100)).toBe("42,100 miles");
+    expect(formatMiles(1)).toBe("1 mile");
+    expect(formatMiles(0)).toBeNull();
+  });
+
+  test("title includes the trim only when there is one", () => {
+    expect(vehicleTitle(vehicle)).toBe("2020 Honda Civic EX");
+    expect(vehicleTitle({ ...vehicle, trim: null })).toBe("2020 Honda Civic");
+  });
+});
+
+describe("dealer text", () => {
+  test("phone link", () => {
+    expect(telHref("(503) 386-2867")).toBe("tel:+15033862867");
+    expect(telHref("+1 503-386-2867")).toBe("tel:+15033862867");
+  });
+
+  test("groups consecutive days that share the same hours", () => {
+    expect(groupHours(dealer.hours)).toEqual([
+      { days: "Monday to Friday", hours: "10 AM to 6 PM" },
+      { days: "Saturday", hours: "10 AM to 3 PM" },
+      { days: "Sunday", hours: "Closed" },
+    ]);
+    expect(groupHours([{ day: "Monday", open: "09:30", close: "12:00" }])).toEqual([
+      { days: "Monday", hours: "9:30 AM to 12 PM" },
+    ]);
+  });
+
+  test("text on the accent color is whichever of white and ink contrasts more", () => {
+    expect(accentInk("#1f3a5f")).toBe("#ffffff");
+    expect(accentInk("#ffd400")).toBe("#1d1b17");
+  });
+
+  test("site URL uses the dealer's own domain", () => {
+    expect(siteUrl(dealer, "/cars/x")).toBe("https://aamotorpdx.com/cars/x");
+  });
+});
+
+describe("JSON-LD", () => {
+  test("vehicle text cannot close the script tag", () => {
+    const description = '</script><script>alert("x")</script><!-- & ';
+    const out = serializeJsonLd(carJsonLd({ ...vehicle, description }, dealer));
+    expect(out).not.toMatch(/[<>&]/);
+    expect(JSON.parse(out).description).toBe(description);
+  });
+
+  test("describes a listed car with its price", () => {
+    expect(carJsonLd(vehicle, dealer)).toMatchObject({
+      "@type": "Car",
+      name: "2020 Honda Civic EX",
+      url: "https://aamotorpdx.com/cars/2020-honda-civic-000001",
+      vehicleIdentificationNumber: vehicle.vin,
+      mileageFromOdometer: { value: 42100, unitCode: "SMI" },
+      offers: { price: 18500, priceCurrency: "USD", availability: "https://schema.org/InStock" },
+    });
+  });
+
+  test("marks a sold car sold out, and omits unknown price and mileage", () => {
+    expect(carJsonLd({ ...vehicle, status: "SOLD" }, dealer).offers).toMatchObject({
+      availability: "https://schema.org/SoldOut",
+    });
+    const unknown = serializeJsonLd(carJsonLd({ ...vehicle, price: 0, mileage: 0 }, dealer));
+    expect(unknown).not.toMatch(/price|mileage/i);
+  });
+
+  test("dealer entry holds only config facts and open days", () => {
+    const entry = dealerJsonLd(dealer);
+    expect(entry).toMatchObject({ "@type": "AutoDealer", name: dealer.name, telephone: dealer.phone });
+    expect(entry.openingHoursSpecification).toHaveLength(6);
+  });
+});

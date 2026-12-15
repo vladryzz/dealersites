@@ -1,0 +1,23 @@
+import { Footer } from "@/components/Footer";
+import { Header } from "@/components/Header";
+import { JsonLd } from "@/components/JsonLd";
+import { currentDealer } from "@/dealers";
+import { dealerJsonLd } from "@/inventory/json-ld";
+
+export default async function SiteLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+  const dealer = await currentDealer();
+  return (
+    <>
+      <a
+        href="#content"
+        className="sr-only z-30 rounded-lg bg-ink px-4 py-3 font-medium text-white focus:not-sr-only focus:absolute focus:top-2 focus:left-2"
+      >
+        Skip to content
+      </a>
+      <Header dealer={dealer} />
+      <main id="content">{children}</main>
+      <Footer dealer={dealer} />
+      <JsonLd data={dealerJsonLd(dealer)} />
+    </>
+  );
+}

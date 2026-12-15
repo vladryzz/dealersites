@@ -1,26 +1,50 @@
 @import "tailwindcss";
 
+/* Warm neutrals. --accent and --accent-ink are set per dealer in src/app/layout.tsx. The accent
+   is only ever a fill (with --accent-ink text on it), so any dealer color stays readable. */
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  color-scheme: light;
+  --bg: #faf8f4;
+  --surface: #ffffff;
+  --well: #efece5;
+  --line: #e3dfd6;
+  --ink: #1d1b17;
+  --ink-2: #5f5a51;
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-well: var(--well);
+  --color-line: var(--line);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-accent: var(--accent);
+  --color-accent-ink: var(--accent-ink);
+  --font-sans: var(--font-geist-sans), system-ui, sans-serif;
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background: var(--bg);
+  color: var(--ink);
+}
+
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--ink);
+    outline-offset: 3px;
+  }
+}
+
+/* Drawn by the browser only when the image is broken, so a failed photo is covered before
+   (or without) the script that swaps in <PhotoPlaceholder>. */
+.vehicle-photo::before {
+  content: "Photo coming soon";
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: var(--well);
+  color: var(--ink-2);
+  font-size: 0.875rem;
 }

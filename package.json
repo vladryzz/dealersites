@@ -9,9 +9,11 @@
     "start": "next start",
     "lint": "eslint",
     "test": "pnpm db:start && vitest run",
+    "test:e2e": "pnpm db:start && playwright test",
     "typecheck": "tsc --noEmit",
     "postinstall": "prisma generate",
     "db:start": "prisma dev -n dealersites-dev -d && prisma dev -n dealersites-test -d && node scripts/db-identity.mjs env",
+    "db:seed": "tsx scripts/seed-dev.ts",
     "db:stop": "prisma dev stop dealersites-dev && prisma dev stop dealersites-test",
     "db:migrate": "node scripts/db-identity.mjs assert-dev && prisma migrate dev",
     "db:deploy": "prisma migrate deploy",
@@ -22,6 +24,7 @@
     "@prisma/adapter-pg": "7.10.1",
     "@prisma/client": "7.10.1",
     "csv-parse": "^7.0.3",
+    "lucide-react": "^1.91.0",
     "next": "15.5.29",
     "pg": "^8.23.1",
     "react": "19.1.0",
@@ -30,6 +33,7 @@
   },
   "devDependencies": {
     "@eslint/eslintrc": "^3",
+    "@playwright/test": "^1.66.0",
     "@prisma/dev": "0.24.17",
     "@tailwindcss/postcss": "^4",
     "@types/node": "^20",
@@ -41,6 +45,7 @@
     "eslint-config-next": "15.5.29",
     "prisma": "7.10.1",
     "tailwindcss": "^4",
+    "tsx": "^4.23.16",
     "typescript": "^5",
     "vitest": "^5.1.2"
   }
