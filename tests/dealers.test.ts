@@ -1,0 +1,134 @@
+import { afterEach, describe, expect, test, vi } from "vitest";
+import { NextRequest } from "next/server";
+import { DealerConfigSchema } from "@/dealers/schema";
+import { allDealers, getDealer, resolveDealer } from "@/dealers";
+import { middleware } from "@/middleware";
+
+afterEach(() => vi.unstubAllEnvs());
+
+describe("resolveDealer", () => {
+  test("resolves A&A by its domain and www", () => {
+    expect(resolveDealer("aamotorpdx.com")?.slug).toBe("aamotorpdx");
+    expect(resolveDealer("www.aamotorpdx.com")?.slug).toBe("aamotorpdx");
+  });
+  test("resolves dev host <slug>.localhost:3000", () => {
+    expect(resolveDealer("aamotorpdx.localhost:3000")?.slug).toBe("aamotorpdx");
+  });
+  test("is case-insensitive and ignores the port", () => {
+    expect(resolveDealer("WWW.AAMotorPDX.com:8080")?.slug).toBe("aamotorpdx");
+  });
+  test("unknown host resolves to null", () => {
+    expect(resolveDealer("evil.example.com")).toBeNull();
+  });
+  test("lookalike hosts resolve to null", () => {
+    expect(resolveDealer("aamotorpdx.com.evil.com")).toBeNull();
+    expect(resolveDealer("notaamotorpdx.com")).toBeNull();
+    expect(resolveDealer("")).toBeNull();
+  });
+});
+
+describe("getDealer", () => {
+  test("returns the dealer for a known slug", () => {
+    expect(getDealer("aamotorpdx").name).toBe("A&A MOTOR PDX");
+  });
+  test("throws for an unknown slug", () => {
+    expect(() => getDealer("nope")).toThrow();
+  });
+});
+
+describe("dealer config", () => {
+  test("every registered dealer config passes the schema", () => {
+    for (const d of allDealers()) expect(() => DealerConfigSchema.parse(d)).not.toThrow();
+  });
+  test("A&A has the known address, phone and hours", () => {
+    const d = getDealer("aamotorpdx");
+    expect(d.address).toEqual({ street: "5713 SE 82nd Ave", city: "Portland", state: "OR", zip: "97266" });
+    expect(d.phone).toBe("(503) 386-2867");
+    expect(d.hours.map((h) => [h.day, h.open, h.close])).toEqual([
+      ["Monday", "10:00", "18:00"],
+      ["Tuesday", "10:00", "18:00"],
+      ["Wednesday", "10:00", "18:00"],
+      ["Thursday", "10:00", "18:00"],
+      ["Friday", "10:00", "18:00"],
+      ["Saturday", "10:00", "15:00"],
+      ["Sunday", undefined, undefined],
+    ]);
+    expect(d.smsEnabled).toBe(false);
+  });
+  test("reply template uses only known placeholders and promises nothing", () => {
+    const { subject, body } = getDealer("aamotorpdx").replyTemplate;
+    const found = new Set([...(subject + body).matchAll(/\{(\w+)\}/g)].map((m) => m[1]));
+    const allowed = ["firstName", "vehicle", "dealerName", "phone", "address", "hours"];
+    for (const name of found) expect(allowed).toContain(name);
+    expect(subject + body).not.toMatch(/\$|%|\bapr\b|\bfinanc|\bavailable\b|\bguarantee/i);
+  });
+  test("schema rejects an unknown template placeholder", () => {
+    const d = structuredClone(getDealer("aamotorpdx"));
+    d.replyTemplate.body = "Hi {firstName}, your {price} is ready";
+    expect(() => DealerConfigSchema.parse(d)).toThrow();
+  });
+  test("schema rejects a non-hex accent", () => {
+    const d = structuredClone(getDealer("aamotorpdx"));
+    d.brand.accent = "blue";
+    expect(() => DealerConfigSchema.parse(d)).toThrow();
+  });
+});
+
+describe("TODO_FROM_OWNER placeholders", () => {
+  const dealer = () => getDealer("aamotorpdx");
+
+  test("are accepted outside production", () => {
+    vi.stubEnv("NODE_ENV", "development");
+    expect(() => DealerConfigSchema.parse(dealer())).not.toThrow();
+  });
+  test("are rejected when NODE_ENV=production", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    expect(() => DealerConfigSchema.parse(dealer())).toThrow(/TODO_FROM_OWNER/);
+  });
+  test("are accepted in production when ALLOW_PLACEHOLDER_CONFIG=1", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("ALLOW_PLACEHOLDER_CONFIG", "1");
+    expect(() => DealerConfigSchema.parse(dealer())).not.toThrow();
+  });
+  test("a fully filled config passes in production", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    const d = structuredClone(dealer());
+    d.dealercenter = { companyId: "123", leadEmail: "leads@example.com", feedPath: "feeds/a.csv", fieldMap: { vin: "VIN" } };
+    d.notifyEmails = ["owner@example.com"];
+    expect(() => DealerConfigSchema.parse(d)).not.toThrow();
+  });
+});
+
+describe("middleware", () => {
+  const req = (host: string, path = "/", headers: Record<string, string> = {}) =>
+    new NextRequest(`http://${host}${path}`, { headers: { host, ...headers } });
+  const forwarded = (res: Response, name: string) => res.headers.get(`x-middleware-request-${name}`);
+
+  test("sets x-dealer-slug for a known host", () => {
+    const res = middleware(req("aamotorpdx.localhost:3000"));
+    expect(res.status).toBe(200);
+    expect(forwarded(res, "x-dealer-slug")).toBe("aamotorpdx");
+  });
+  test("returns 404 for an unknown host", () => {
+    expect(middleware(req("evil.example.com")).status).toBe(404);
+  });
+  test("overwrites a client-sent x-dealer-slug", () => {
+    const res = middleware(req("aamotorpdx.localhost:3000", "/", { "x-dealer-slug": "other" }));
+    expect(forwarded(res, "x-dealer-slug")).toBe("aamotorpdx");
+  });
+  test("a client-sent x-dealer-slug does not rescue an unknown host", () => {
+    const res = middleware(req("evil.example.com", "/", { "x-dealer-slug": "aamotorpdx" }));
+    expect(res.status).toBe(404);
+  });
+  test("301-redirects a path listed in dealer.redirects", () => {
+    const d = getDealer("aamotorpdx");
+    d.redirects["/old-page"] = "/inventory";
+    try {
+      const res = middleware(req("aamotorpdx.localhost:3000", "/old-page"));
+      expect(res.status).toBe(301);
+      expect(res.headers.get("location")).toBe("http://aamotorpdx.localhost:3000/inventory");
+    } finally {
+      delete d.redirects["/old-page"];
+    }
+  });
+});

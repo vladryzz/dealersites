@@ -1,0 +1,57 @@
+import { PLACEHOLDER, type DealerConfig } from "./schema";
+
+// Values marked TODO_FROM_OWNER, and the items flagged "owner review", are
+// not confirmed. Production builds reject TODO_FROM_OWNER (see schema.ts).
+export const aamotorpdx: DealerConfig = {
+  slug: "aamotorpdx",
+  name: "A&A MOTOR PDX",
+  // OWNER REVIEW: the owner has not confirmed this domain.
+  domains: ["aamotorpdx.com"],
+  dealercenter: {
+    companyId: PLACEHOLDER,
+    leadEmail: PLACEHOLDER,
+    feedPath: PLACEHOLDER,
+    fieldMap: { vin: PLACEHOLDER },
+  },
+  notifyEmails: [PLACEHOLDER],
+  phone: "(503) 386-2867",
+  address: { street: "5713 SE 82nd Ave", city: "Portland", state: "OR", zip: "97266" },
+  hours: [
+    { day: "Monday", open: "10:00", close: "18:00" },
+    { day: "Tuesday", open: "10:00", close: "18:00" },
+    { day: "Wednesday", open: "10:00", close: "18:00" },
+    { day: "Thursday", open: "10:00", close: "18:00" },
+    { day: "Friday", open: "10:00", close: "18:00" },
+    { day: "Saturday", open: "10:00", close: "15:00" },
+    { day: "Sunday" },
+  ],
+  // OWNER REVIEW: placeholder logo and accent color.
+  brand: { logoUrl: "/dealers/aamotorpdx/logo.svg", accent: "#1f3a5f" },
+  tagline: "Driven by Trust, Powered by Value.",
+  // OWNER REVIEW: neutral text built only from the known address, hours and phone.
+  about:
+    "A&A MOTOR PDX is a car dealership at 5713 SE 82nd Ave in Portland, Oregon. " +
+    "Visit us Monday through Friday from 10 AM to 6 PM or Saturday from 10 AM to 3 PM, " +
+    "or call (503) 386-2867.",
+  // OWNER REVIEW: neutral answers built only from the known address, hours and phone.
+  faq: [
+    { q: "Where are you located?", a: "5713 SE 82nd Ave, Portland, OR 97266." },
+    {
+      q: "What are your hours?",
+      a: "Monday through Friday 10 AM to 6 PM, Saturday 10 AM to 3 PM. We are closed on Sunday.",
+    },
+    { q: "How can I reach you?", a: "Call us at (503) 386-2867." },
+  ],
+  redirects: {},
+  // OWNER REVIEW. No price, financing terms or availability promise belongs here.
+  replyTemplate: {
+    subject: "Thanks for your interest in {vehicle}",
+    body:
+      "Hi {firstName},\n\n" +
+      "Thanks for reaching out to {dealerName} about the {vehicle}. " +
+      "Someone from our team will follow up with you personally.\n\n" +
+      "You are welcome to call us at {phone} or stop by.\n\n" +
+      "{dealerName}\n{address}\nHours: {hours}",
+  },
+  smsEnabled: false,
+};
