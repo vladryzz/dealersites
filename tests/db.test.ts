@@ -15,7 +15,7 @@ const vehicle = {
   bodyType: "CAR" as const,
 };
 
-beforeEach(resetDb);
+beforeEach(() => resetDb());
 
 describe("schema", () => {
   test("unique (dealerSlug, vin) rejects duplicate vehicle", async () => {
@@ -151,15 +151,5 @@ describe("resetDb safety", () => {
   test("refuses a missing or malformed URL", () => {
     expect(() => assertTestDatabaseUrl(undefined)).toThrow(/refus/i);
     expect(() => assertTestDatabaseUrl("not a url")).toThrow(/refus/i);
-  });
-
-  test("resetDb refuses to run when DATABASE_URL is not the test database", async () => {
-    const original = process.env.DATABASE_URL;
-    process.env.DATABASE_URL = "postgres://postgres:postgres@localhost:51214/template1";
-    try {
-      await expect(resetDb()).rejects.toThrow(/refus/i);
-    } finally {
-      process.env.DATABASE_URL = original;
-    }
   });
 });

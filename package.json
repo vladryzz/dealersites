@@ -4,17 +4,18 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "next dev",
+    "dev": "node scripts/db-identity.mjs assert-dev && next dev",
     "build": "prisma generate && next build",
     "start": "next start",
     "lint": "eslint",
     "test": "pnpm db:start && vitest run",
     "typecheck": "tsc --noEmit",
     "postinstall": "prisma generate",
-    "db:start": "prisma dev -n dealersites-dev -d && prisma dev -n dealersites-test -d",
+    "db:start": "prisma dev -n dealersites-dev -d && prisma dev -n dealersites-test -d && node scripts/db-identity.mjs env",
     "db:stop": "prisma dev stop dealersites-dev && prisma dev stop dealersites-test",
-    "db:migrate": "prisma migrate dev",
-    "db:deploy": "prisma migrate deploy"
+    "db:migrate": "node scripts/db-identity.mjs assert-dev && prisma migrate dev",
+    "db:deploy": "prisma migrate deploy",
+    "db:reset-test": "prisma dev rm dealersites-test --force && prisma dev -n dealersites-test -d"
   },
   "dependencies": {
     "@prisma/adapter-pg": "7.10.1",
@@ -27,6 +28,7 @@
   },
   "devDependencies": {
     "@eslint/eslintrc": "^3",
+    "@prisma/dev": "0.24.17",
     "@tailwindcss/postcss": "^4",
     "@types/node": "^20",
     "@types/pg": "^8.23.1",

@@ -33,6 +33,9 @@ importers:
       '@eslint/eslintrc':
         specifier: ^3
         version: 3.3.7(supports-color@7.2.0)
+      '@prisma/dev':
+        specifier: 0.24.17
+        version: 0.24.17(typescript@5.9.3)
       '@tailwindcss/postcss':
         specifier: ^4
         version: 4.3.5

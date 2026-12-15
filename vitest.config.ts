@@ -1,6 +1,6 @@
 import path from "node:path";
 import { defineConfig } from "vitest/config";
-import { TEST_DATABASE_URL } from "./tests/helpers/guard.ts";
+import { resolveTestDatabaseUrl } from "./tests/helpers/guard.ts";
 
 export default defineConfig({
   resolve: { alias: { "@": path.resolve(import.meta.dirname, "src") } },
@@ -8,7 +8,7 @@ export default defineConfig({
     environment: "node",
     include: ["tests/**/*.test.ts"],
     // Tests always use the test database, never the DATABASE_URL from .env or the shell.
-    env: { DATABASE_URL: TEST_DATABASE_URL },
+    env: { DATABASE_URL: resolveTestDatabaseUrl() },
     globalSetup: ["tests/helpers/global-setup.ts"],
     // Database tests share one database and truncate it, so files run one at a time.
     fileParallelism: false,

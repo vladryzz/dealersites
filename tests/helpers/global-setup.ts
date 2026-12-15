@@ -1,12 +1,23 @@
 import { execFileSync } from "node:child_process";
-import { assertTestDatabaseUrl, TEST_DATABASE_URL } from "./guard";
+import { hostPort } from "../../scripts/db-identity.mjs";
+import {
+  assertTestDatabaseUrl,
+  isNamedTestServer,
+  resolveTestDatabaseUrl,
+  verifyOrMarkTestDatabase,
+} from "./guard";
 
-// Applies migrations to the test database before any test file runs.
-export default function setup(): void {
-  assertTestDatabaseUrl(TEST_DATABASE_URL);
+/**
+ * Verifies the live server is the marked test database, then applies migrations to it.
+ * Nothing is changed on a server that fails verification. A database is only marked when it
+ * is empty and `markIfEmpty` is set.
+ */
+export async function prepareTestDatabase(url: string, opts: { markIfEmpty: boolean }): Promise<void> {
+  assertTestDatabaseUrl(url);
+  await verifyOrMarkTestDatabase(url, opts);
   try {
     execFileSync("pnpm", ["prisma", "migrate", "deploy"], {
-      env: { ...process.env, DATABASE_URL: TEST_DATABASE_URL },
+      env: { ...process.env, DATABASE_URL: url },
       stdio: "pipe",
     });
   } catch (e) {
@@ -15,4 +26,11 @@ export default function setup(): void {
       `Could not migrate the test database. Is it running? Start it with "pnpm db:start".\n${err.stdout ?? ""}${err.stderr ?? ""}`,
     );
   }
+}
+
+export default async function setup(): Promise<void> {
+  const url = resolveTestDatabaseUrl();
+  console.log(`[tests] test database: ${hostPort(url)}`);
+  // Only the named Prisma dev test server may be marked; any other server must already be marked.
+  await prepareTestDatabase(url, { markIfEmpty: isNamedTestServer(url) });
 }
