@@ -1,0 +1,152 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum BodyType {
+  CAR
+  TRUCK
+  SUV
+  VAN
+  OTHER
+}
+
+enum VehicleStatus {
+  LISTED
+  SOLD
+}
+
+enum LeadType {
+  VEHICLE
+  FINANCE
+  TRADE
+  CONTACT
+}
+
+enum StepStatus {
+  PENDING
+  SENT
+  FAILED
+}
+
+enum ReplySource {
+  AI
+  TEMPLATE
+}
+
+enum Role {
+  OWNER
+  DEALER
+}
+
+model Vehicle {
+  id            String        @id @default(cuid())
+  dealerSlug    String
+  vin           String
+  stockNumber   String
+  year          Int
+  make          String
+  model         String
+  trim          String?
+  /// Whole dollars.
+  price         Int
+  mileage       Int
+  bodyType      BodyType
+  drivetrain    String?
+  transmission  String?
+  fuel          String?
+  exteriorColor String?
+  description   String?
+  photos        String[]
+  status        VehicleStatus @default(LISTED)
+  firstSeenAt   DateTime      @default(now())
+  lastSeenAt    DateTime      @default(now())
+  soldAt        DateTime?
+  leads         Lead[]
+
+  @@unique([dealerSlug, vin])
+  @@index([dealerSlug, status])
+}
+
+model Lead {
+  id                String      @id @default(cuid())
+  dealerSlug        String
+  type              LeadType
+  idempotencyKey    String      @unique
+  vehicleId         String?
+  firstName         String
+  lastName          String
+  email             String
+  phone             String?
+  message           String?
+  smsConsent        Boolean     @default(false)
+  tradeInfo         Json?
+  createdAt         DateTime    @default(now())
+  replyStatus       StepStatus  @default(PENDING)
+  replySource       ReplySource?
+  replySentAt       DateTime?
+  adfStatus         StepStatus  @default(PENDING)
+  dealerAlertStatus StepStatus  @default(PENDING)
+  attempts          Int         @default(0)
+  lastError         String?
+
+  // A deleted vehicle must never delete or block its leads.
+  vehicle   Vehicle?   @relation(fields: [vehicleId], references: [id], onDelete: SetNull)
+  creditApp CreditApp?
+
+  @@index([dealerSlug, createdAt])
+}
+
+model CreditApp {
+  id         String    @id @default(cuid())
+  leadId     String    @unique
+  /// Base64 AES-GCM payload.
+  encrypted  String
+  idScanKey  String?
+  purgeAfter DateTime
+  purgedAt   DateTime?
+
+  // Restrict: a lead with a credit app is never silently deleted.
+  lead     Lead              @relation(fields: [leadId], references: [id], onDelete: Restrict)
+  accesses CreditAppAccess[]
+}
+
+model CreditAppAccess {
+  id          String   @id @default(cuid())
+  creditAppId String
+  userId      String
+  at          DateTime @default(now())
+
+  // Restrict: access-log rows are never silently deleted with their parents.
+  creditApp CreditApp @relation(fields: [creditAppId], references: [id], onDelete: Restrict)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([creditAppId])
+}
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  passwordHash String
+  role         Role
+  dealerSlug   String?
+
+  accesses CreditAppAccess[]
+}
+
+model ImportRun {
+  id         String    @id @default(cuid())
+  dealerSlug String
+  startedAt  DateTime  @default(now())
+  finishedAt DateTime?
+  ok         Boolean
+  rows       Int
+  added      Int
+  updated    Int
+  sold       Int
+  error      String?
+}
