@@ -120,6 +120,20 @@ describe("middleware", () => {
     const res = middleware(req("evil.example.com", "/", { "x-dealer-slug": "aamotorpdx" }));
     expect(res.status).toBe(404);
   });
+  test("exempts /api/cron/* from host resolution, even on an unknown host", () => {
+    const res = middleware(req("cron.vercel.example", "/api/cron/import-inventory"));
+    expect(res.status).toBe(200);
+    expect(forwarded(res, "x-dealer-slug")).toBeNull();
+  });
+  test("strips a client-sent x-dealer-slug on a cron path", () => {
+    const res = middleware(req("cron.vercel.example", "/api/cron/x", { "x-dealer-slug": "aamotorpdx" }));
+    expect(res.headers.get("x-middleware-override-headers") ?? "").not.toContain("x-dealer-slug");
+  });
+  test("exempts nothing else: unknown host still 404s on lookalike and other API paths", () => {
+    for (const path of ["/", "/api/cron", "/api/cronx/a", "/api/other", "/x/api/cron/a", "/api/cron/../leads"]) {
+      expect(middleware(req("evil.example.com", path)).status, path).toBe(404);
+    }
+  });
   test("301-redirects a path listed in dealer.redirects", () => {
     const d = getDealer("aamotorpdx");
     d.redirects["/old-page"] = "/inventory";

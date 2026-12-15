@@ -1,0 +1,50 @@
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+
+const send = vi.fn();
+const ctor = vi.fn();
+vi.mock("@aws-sdk/client-s3", () => ({
+  S3Client: class {
+    constructor(config: unknown) {
+      ctor(config);
+    }
+    send = send;
+  },
+  GetObjectCommand: class {
+    constructor(public input: unknown) {}
+  },
+}));
+
+beforeEach(() => {
+  vi.resetModules();
+  send.mockReset();
+  ctor.mockReset();
+  vi.stubEnv("S3_ENDPOINT", "https://s3.example.com");
+  vi.stubEnv("S3_BUCKET", "feeds");
+  vi.stubEnv("S3_ACCESS_KEY", "AKIA-SECRET-ACCESS");
+  vi.stubEnv("S3_SECRET_KEY", "very-secret-key");
+});
+afterEach(() => vi.unstubAllEnvs());
+
+describe("getObjectText", () => {
+  test("reads an object as text from the configured bucket", async () => {
+    send.mockResolvedValue({ Body: { transformToString: async () => "a,b\n1,2\n" } });
+    const { getObjectText } = await import("@/storage/bucket");
+    expect(await getObjectText("dealer/feed.csv")).toBe("a,b\n1,2\n");
+    expect(send.mock.calls[0][0].input).toEqual({ Bucket: "feeds", Key: "dealer/feed.csv" });
+    expect(ctor.mock.calls[0][0]).toMatchObject({ endpoint: "https://s3.example.com", forcePathStyle: true });
+  });
+
+  test("an object with no body is an error", async () => {
+    send.mockResolvedValue({});
+    const { getObjectText } = await import("@/storage/bucket");
+    await expect(getObjectText("x")).rejects.toThrow(/empty/i);
+  });
+
+  test("missing configuration names the variable but never a credential value", async () => {
+    vi.stubEnv("S3_SECRET_KEY", "");
+    const { getObjectText } = await import("@/storage/bucket");
+    const err = (await getObjectText("x").catch((e: unknown) => e)) as Error;
+    expect(err.message).toContain("S3_SECRET_KEY");
+    expect(err.message).not.toContain("AKIA-SECRET-ACCESS");
+  });
+});
