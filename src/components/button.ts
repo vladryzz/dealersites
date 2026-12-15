@@ -1,0 +1,12 @@
+const VARIANTS = {
+  /** The accent. One per screen. */
+  primary: "bg-accent text-accent-ink hover:opacity-90",
+  quiet: "border border-line bg-surface text-ink hover:bg-well",
+};
+
+export type ButtonVariant = keyof typeof VARIANTS;
+
+/** The look of a link that acts as a button. */
+export function buttonClass(variant: ButtonVariant): string {
+  return `inline-flex h-12 items-center justify-center rounded-[10px] px-5 font-semibold transition motion-safe:active:scale-[.97] ${VARIANTS[variant]}`;
+}

@@ -1,9 +1,9 @@
 import { describe, expect, test } from "vitest";
 import { getDealer } from "@/dealers";
-import { accentTheme, contrast, groupHours, siteUrl, telHref } from "@/dealers/format";
+import { accentTheme, contrast, directionsHref, groupHours, hoursText, siteUrl, telHref } from "@/dealers/format";
 import { inventoryHref, parseInventoryFilter } from "@/inventory/filters";
 import { formatMiles, formatPrice, vehicleTitle } from "@/inventory/format";
-import { carJsonLd, dealerJsonLd, serializeJsonLd } from "@/inventory/json-ld";
+import { carJsonLd, dealerJsonLd, faqJsonLd, serializeJsonLd } from "@/inventory/json-ld";
 
 const dealer = getDealer("aamotorpdx");
 const vehicle = {
@@ -77,6 +77,18 @@ describe("dealer text", () => {
     ]);
   });
 
+  test("hours as one line of text", () => {
+    expect(hoursText(dealer.hours)).toBe("Monday to Friday 10 AM to 6 PM, Saturday 10 AM to 3 PM, Sunday closed");
+  });
+
+  test("directions link searches for the address, encoded", () => {
+    const { address } = dealer;
+    expect(directionsHref(dealer)).toBe("https://maps.google.com/?q=5713%20SE%2082nd%20Ave%2C%20Portland%2C%20OR%2097266");
+    expect(directionsHref({ ...dealer, address: { ...address, street: "1 A&B St #2" } })).toBe(
+      "https://maps.google.com/?q=1%20A%26B%20St%20%232%2C%20Portland%2C%20OR%2097266",
+    );
+  });
+
   test("an accent that is already readable is used as configured", () => {
     expect(accentTheme("#e8590c")).toEqual({
       light: { fill: "#e8590c", ink: "#1d1b17" },
@@ -133,5 +145,16 @@ describe("JSON-LD", () => {
     const entry = dealerJsonLd(dealer);
     expect(entry).toMatchObject({ "@type": "AutoDealer", name: dealer.name, telephone: dealer.phone });
     expect(entry.openingHoursSpecification).toHaveLength(6);
+  });
+
+  test("FAQ entry holds every configured question and its answer", () => {
+    expect(faqJsonLd([{ q: "Open?", a: "Yes </script>" }, { q: "Where?", a: "Here" }])).toEqual({
+      "@context": "https://schema.org",
+      "@type": "FAQPage",
+      mainEntity: [
+        { "@type": "Question", name: "Open?", acceptedAnswer: { "@type": "Answer", text: "Yes </script>" } },
+        { "@type": "Question", name: "Where?", acceptedAnswer: { "@type": "Answer", text: "Here" } },
+      ],
+    });
   });
 });

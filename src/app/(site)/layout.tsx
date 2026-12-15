@@ -7,7 +7,7 @@ import { dealerJsonLd } from "@/inventory/json-ld";
 export default async function SiteLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   const dealer = await currentDealer();
   return (
-    <>
+    <div className="flex min-h-dvh flex-col">
       <a
         href="#content"
         className="sr-only z-30 rounded-lg bg-ink px-4 py-3 font-medium text-bg focus:not-sr-only focus:absolute focus:top-2 focus:left-2"
@@ -15,9 +15,9 @@ export default async function SiteLayout({ children }: Readonly<{ children: Reac
         Skip to content
       </a>
       <Header dealer={dealer} />
-      <main id="content" className="overflow-x-clip">{children}</main>
+      <main id="content" className="grow overflow-x-clip">{children}</main>
       <Footer dealer={dealer} />
       <JsonLd data={dealerJsonLd(dealer)} />
-    </>
+    </div>
   );
 }

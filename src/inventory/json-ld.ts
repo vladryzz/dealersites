@@ -73,3 +73,16 @@ export function dealerJsonLd(dealer: DealerConfig) {
       .map((h) => ({ "@type": "OpeningHoursSpecification", dayOfWeek: h.day, opens: h.open, closes: h.close })),
   };
 }
+
+/** schema.org FAQPage, from the same entries the page shows. */
+export function faqJsonLd(faq: DealerConfig["faq"]) {
+  return {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    mainEntity: faq.map(({ q, a }) => ({
+      "@type": "Question",
+      name: q,
+      acceptedAnswer: { "@type": "Answer", text: a },
+    })),
+  };
+}

@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type { DealerConfig } from "@/dealers";
 import { fullAddress, telHref } from "@/dealers/format";
-import { NAV_LINKS } from "./nav";
+import { FOOTER_LINKS } from "./nav";
 
 export function Footer({ dealer }: { dealer: DealerConfig }) {
   return (
@@ -18,8 +18,8 @@ export function Footer({ dealer }: { dealer: DealerConfig }) {
           </a>
         </div>
         <nav aria-label="Footer">
-          <ul className="grid grid-cols-2 gap-x-10 sm:grid-cols-3">
-            {NAV_LINKS.map((link) => (
+          <ul className="grid grid-cols-2 gap-x-10 sm:grid-cols-3 lg:grid-cols-4">
+            {FOOTER_LINKS.map((link) => (
               <li key={link.href}>
                 <Link
                   href={link.href}

@@ -3,9 +3,12 @@ import { currentDealer } from "@/dealers";
 import { siteUrl } from "@/dealers/format";
 import { listVehicles } from "@/inventory/query";
 
-/** The home page and this dealer's listed cars. Sold cars are left out: their pages end soon. */
+const PAGES = ["/", "/visit", "/about", "/faq", "/contact"];
+
+/** The site's own pages and this dealer's listed cars. Sold cars are left out: their pages end soon. */
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const dealer = await currentDealer();
   const vehicles = await listVehicles(dealer.slug, {});
-  return [{ url: siteUrl(dealer) }, ...vehicles.map((v) => ({ url: siteUrl(dealer, `/cars/${v.slug}`) }))];
+  const paths = [...PAGES, ...vehicles.map((v) => `/cars/${v.slug}`)];
+  return paths.map((path) => ({ url: siteUrl(dealer, path) }));
 }

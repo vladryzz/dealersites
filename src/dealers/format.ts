@@ -20,9 +20,9 @@ export function fullAddress({ address }: DealerConfig): string {
   return `${address.street}, ${address.city}, ${address.state} ${address.zip}`;
 }
 
+/** Opens the dealer's address in Google Maps. */
 export function directionsHref(dealer: DealerConfig): string {
-  const query = new URLSearchParams({ api: "1", destination: `${dealer.name}, ${fullAddress(dealer)}` });
-  return `https://www.google.com/maps/dir/?${query}`;
+  return `https://maps.google.com/?q=${encodeURIComponent(fullAddress(dealer))}`;
 }
 
 /** "09:30" -> "9:30 AM" */
@@ -41,6 +41,13 @@ export function groupHours(hours: DealerConfig["hours"]): { days: string; hours:
     else groups.push({ first: day, last: day, hours: text });
   }
   return groups.map((g) => ({ days: g.first === g.last ? g.first : `${g.first} to ${g.last}`, hours: g.hours }));
+}
+
+/** "Monday to Friday 10 AM to 6 PM, Saturday 10 AM to 3 PM, Sunday closed" */
+export function hoursText(hours: DealerConfig["hours"]): string {
+  return groupHours(hours)
+    .map((g) => `${g.days} ${g.hours === "Closed" ? "closed" : g.hours}`)
+    .join(", ");
 }
 
 const channels = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));

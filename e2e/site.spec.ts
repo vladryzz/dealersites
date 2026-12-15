@@ -65,8 +65,72 @@ test("home shows listed cars and vehicle page loads", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+const CONTENT_PAGES = ["/visit", "/about", "/faq", "/contact"];
+const DIRECTIONS = "https://maps.google.com/?q=5713%20SE%2082nd%20Ave%2C%20Portland%2C%20OR%2097266";
+const TEL = "tel:+15033862867";
+
+test("content pages render dealer facts", async ({ page }) => {
+  const errors = collectErrors(page);
+  const main = page.locator("main");
+
+  await page.goto("/visit");
+  await expect(main.getByText("5713 SE 82nd Ave")).toBeVisible();
+  await expect(main.getByText("Portland, OR 97266")).toBeVisible();
+  await expect(main.locator("dl > div").filter({ hasText: "Saturday" })).toContainText("10 AM to 3 PM");
+  await expect(main.getByRole("link", { name: "Get directions" })).toHaveAttribute("href", DIRECTIONS);
+  await expect(main.locator(`a[href="${TEL}"]`)).toBeVisible();
+
+  await main.getByRole("link", { name: "Contact us" }).click();
+  await expect(page).toHaveURL("/contact");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Contact us");
+  await expect(main.locator(`a[href="${TEL}"]`)).toBeVisible();
+  await expect(main.getByRole("link", { name: "Get directions" })).toHaveAttribute("href", DIRECTIONS);
+  await expect(main.locator("dl > div").filter({ hasText: "Saturday" })).toContainText("10 AM to 3 PM");
+
+  await page.goto("/about");
+  await expect(main.getByText(aamotorpdx.about)).toBeVisible();
+
+  await page.goto("/faq");
+  const jsonLd = await page.locator('script[type="application/ld+json"]').allTextContents();
+  const faq = jsonLd.map((t) => JSON.parse(t)).find((d) => d["@type"] === "FAQPage");
+  expect(faq.mainEntity).toHaveLength(aamotorpdx.faq.length);
+  expect(errors).toEqual([]);
+});
+
+test("content pages have their own title and description", async ({ page }) => {
+  const seen = new Set<string | null>();
+  for (const url of ["/", ...CONTENT_PAGES]) {
+    await page.goto(url);
+    await expect(page.locator('link[rel="canonical"]')).toHaveAttribute("href", `https://aamotorpdx.com${url === "/" ? "" : url}`);
+    seen.add(await page.title());
+    seen.add(await page.locator('meta[name="description"]').getAttribute("content"));
+  }
+  expect(seen.size).toBe(2 * (1 + CONTENT_PAGES.length));
+});
+
+test("the contact page is linked from the footer, not the main menu", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByRole("contentinfo").getByRole("link", { name: "Contact" })).toHaveAttribute("href", "/contact");
+  await expect(page.getByRole("banner").getByRole("link", { name: "Contact" })).toHaveCount(0);
+});
+
+test("content pages exist only on a dealer's host", async ({ request }) => {
+  for (const url of CONTENT_PAGES) {
+    expect((await request.get(url)).status(), url).toBe(200);
+    expect((await request.get(`http://unknown.localhost:3100${url}`)).status(), url).toBe(404);
+  }
+});
+
 test.describe("without JavaScript", () => {
   test.use({ javaScriptEnabled: false });
+
+  test("every FAQ entry is readable", async ({ page }) => {
+    await page.goto("/faq");
+    for (const { q, a } of aamotorpdx.faq) {
+      await expect(page.locator("main").getByText(q, { exact: true })).toBeVisible();
+      await expect(page.locator("main").getByText(a, { exact: true })).toBeVisible();
+    }
+  });
 
   test("tabs and sort live in the URL", async ({ page }) => {
     await page.goto("/");
@@ -194,13 +258,14 @@ test("sitemap and robots use the dealer's domain and only its cars", async ({ re
   await prisma.vehicle.update({ where: byVin("02"), data: { status: "SOLD", soldAt: new Date() } });
   const sitemap = await (await request.get("/sitemap.xml")).text();
   const urls = [...sitemap.matchAll(/<loc>(.*?)<\/loc>/g)].map((m) => m[1]);
-  expect(urls).toHaveLength(11);
+  expect(urls).toHaveLength(15); // home, four content pages, ten listed cars
+  for (const path of CONTENT_PAGES) expect(urls).toContain(`https://aamotorpdx.com${path}`);
   expect(urls.every((u) => u.startsWith("https://aamotorpdx.com/"))).toBe(true);
   expect(urls.join()).not.toMatch(/000001|000002/);
   expect(await (await request.get("/robots.txt")).text()).toContain("Sitemap: https://aamotorpdx.com/sitemap.xml");
 });
 
-for (const url of ["/", "/cars/2020-honda-civic-000001", "/?type=sold"]) {
+for (const url of ["/", "/cars/2020-honda-civic-000001", "/?type=sold", ...CONTENT_PAGES]) {
   test(`no sideways scrolling on a phone: ${url}`, async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 812 });
     await page.goto(url);
