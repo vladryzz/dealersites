@@ -1,5 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
-import { z } from "zod";
+import type { z } from "zod";
 
 type MessageParams = Anthropic.Beta.Messages.MessageCreateParamsNonStreaming;
 
@@ -22,29 +22,24 @@ export class ClaudeFailure extends Error {
   }
 }
 
-export const CLAUDE_TIMEOUT_MS = 10_000;
-
 /** Uses ANTHROPIC_API_KEY only. Without the check, the SDK would look for a sign-in on this machine. */
 export function createClaude(): ClaudeLike {
   const apiKey = process.env.ANTHROPIC_API_KEY;
   if (!apiKey) throw new ClaudeFailure("missing_key");
   // Logging stays off even if ANTHROPIC_LOG is set: the SDK's debug log would hold shopper messages.
-  return new Anthropic({ apiKey, timeout: CLAUDE_TIMEOUT_MS, maxRetries: 0, logLevel: "off" });
+  return new Anthropic({ apiKey, timeout: 10_000, maxRetries: 0, logLevel: "off" });
 }
 
-const Email = z.object({ subject: z.string(), text: z.string() });
-
-const EMAIL_FORMAT = {
-  type: "json_schema" as const,
-  schema: {
-    type: "object",
-    properties: { subject: { type: "string" }, text: { type: "string" } },
-    required: ["subject", "text"],
-    additionalProperties: false,
-  },
+export type Question<T> = {
+  system: string;
+  /** Sent as JSON, so nothing in it can pass for an instruction of ours. */
+  data: unknown;
+  /** The answer's shape, as the JSON schema sent to Claude and as the check on what comes back. */
+  jsonSchema: Record<string, unknown>;
+  answer: z.ZodType<T>;
 };
 
-async function requestEmail(client: ClaudeLike, prompt: { system: string; user: string }, signal: AbortSignal) {
+async function request<T>(client: ClaudeLike, question: Question<T>, signal: AbortSignal): Promise<T> {
   const response = await client.beta.messages.create(
     {
       model: "claude-opus-5-5",
@@ -52,9 +47,9 @@ async function requestEmail(client: ClaudeLike, prompt: { system: string; user: 
       max_tokens: 4096,
       betas: ["server-side-fallback-2026-07-01"],
       fallbacks: "default",
-      output_config: { effort: "low", format: EMAIL_FORMAT },
-      system: prompt.system,
-      messages: [{ role: "user", content: prompt.user }],
+      output_config: { effort: "low", format: { type: "json_schema", schema: question.jsonSchema } },
+      system: question.system,
+      messages: [{ role: "user", content: JSON.stringify(question.data) }],
     },
     { signal },
   );
@@ -67,13 +62,13 @@ async function requestEmail(client: ClaudeLike, prompt: { system: string; user: 
   } catch {
     throw new ClaudeFailure("invalid_json");
   }
-  const email = Email.safeParse(value);
-  if (!email.success) throw new ClaudeFailure("wrong_shape");
-  return email.data;
+  const answer = question.answer.safeParse(value);
+  if (!answer.success) throw new ClaudeFailure("wrong_shape");
+  return answer.data;
 }
 
-/** Asks Claude for an email. Fails with a ClaudeFailure, at the latest after `timeoutMs`. */
-export async function askForEmail(client: ClaudeLike, prompt: { system: string; user: string }, timeoutMs: number) {
+/** Asks Claude one question. Fails with a ClaudeFailure, at the latest after `timeoutMs`. */
+export async function askClaude<T>(client: ClaudeLike, question: Question<T>, timeoutMs: number): Promise<T> {
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   // Raced as well as aborted, because a hung client may ignore the signal.
@@ -84,7 +79,7 @@ export async function askForEmail(client: ClaudeLike, prompt: { system: string; 
     }, timeoutMs);
   });
   try {
-    return await Promise.race([requestEmail(client, prompt, controller.signal), timeout]);
+    return await Promise.race([request(client, question, controller.signal), timeout]);
   } catch (error) {
     if (error instanceof ClaudeFailure) throw error;
     if (error instanceof Anthropic.APIConnectionTimeoutError) throw new ClaudeFailure("timeout");

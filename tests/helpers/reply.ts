@@ -67,9 +67,33 @@ export function context(type: LeadType, extra: Partial<ReplyContext> = {}): Repl
 }
 
 export const listed = () => context("VEHICLE", { vehicle: car(), similar: [elantra, altima] });
-export const callForPrice = () => context("VEHICLE", { vehicle: car({ price: 0 }) });
+export const unpriced = () => context("VEHICLE", { vehicle: car({ price: 0 }) });
 export const sold = () =>
   context("VEHICLE", { vehicle: car({ status: "SOLD", soldAt: new Date(0) }), similar: [elantra, altima] });
 export const trade = () => context("TRADE", { lead: lead("TRADE", { tradeInfo: focus }) });
 export const contact = () => context("CONTACT", { lead: lead("CONTACT", { message: "Are you open Saturday?" }) });
 export const finance = () => context("FINANCE");
+
+/** A sold car with two similar ones: the same year, make, model and trim, and the same model. */
+export const twin = car({ id: "car-4", vin: "TESTVIN0000000004", mileage: 30500 });
+export const cousin = car({ id: "car-5", vin: "TESTVIN0000000005", year: 2019, trim: "LX", mileage: 51200 });
+export const soldTwin = () => ({ ...sold(), similar: [twin, cousin] });
+export const soldAlone = () => ({ ...sold(), similar: [] });
+
+/** The situations that tests/fixtures/reply-checks.json refers to by name. */
+export const CONTEXTS: Record<string, () => ReplyContext> = {
+  listed,
+  unpriced,
+  sold,
+  soldTwin,
+  soldAlone,
+  trade,
+  contact,
+  finance,
+};
+
+/** A complete reply around the given paragraphs. */
+export const email = (paragraphs: string, signOff = `Thanks,\n${SIGN_OFF}`) => ({
+  subject: "Your question for A&A MOTOR PDX",
+  text: `Hi Testy,\n\n${paragraphs}\n\n${signOff}`,
+});

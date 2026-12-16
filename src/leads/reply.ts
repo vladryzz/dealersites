@@ -1,9 +1,11 @@
+import { z } from "zod";
 import type { DealerConfig } from "@/dealers/schema";
 import { fullAddress, hoursText } from "@/dealers/format";
 import type { Lead, Vehicle } from "@/generated/prisma/client";
-import { vehicleTitle } from "@/inventory/format";
-import { askForEmail, CLAUDE_TIMEOUT_MS, ClaudeFailure, createClaude, type ClaudeLike } from "./claude";
+import { formatMiles, vehicleTitle } from "@/inventory/format";
+import { askClaude, ClaudeFailure, createClaude, type ClaudeLike } from "./claude";
 import { guardReply } from "./guard";
+import { REVIEW_TIMEOUT_MS, reviewDraft } from "./review";
 import { cleanFirstName, messageForClaude, tradeCar } from "./shopper";
 
 export { guardReply };
@@ -17,7 +19,18 @@ export type ReplyContext = {
   similar: Vehicle[];
 };
 
-type Email = { subject: string; text: string };
+/** The slowest case is this plus REVIEW_TIMEOUT_MS: 16 of the 30 seconds a reply may take. */
+export const WRITE_TIMEOUT_MS = 10_000;
+
+const Email = z.object({ subject: z.string(), text: z.string() });
+type Email = z.infer<typeof Email>;
+
+const EMAIL_SCHEMA = {
+  type: "object",
+  properties: { subject: { type: "string" }, text: { type: "string" } },
+  required: ["subject", "text"],
+  additionalProperties: false,
+};
 
 const SYSTEM_PROMPT = `You write the first email a car dealership sends to someone who has just used a form on its website. Nobody checks the email before it goes out, and a person from the dealership follows up later. A wrong fact or promise would be made in the dealership's name, so being accurate matters more than being complete.
 
@@ -36,7 +49,7 @@ Facts:
 - If the shopper asks about something the JSON doesn't answer, such as features, history or condition, say the team will confirm it. Don't guess or hint at the answer.
 - The only amount you may mention is listedPrice, worded as "currently listed at". If it is null, mention no amount, and say the team will go over the price if the shopper asked about it.
 - If status is LISTED, the most you can say is that the vehicle is "currently listed". Don't say it is available, in stock, here, ready, on hold or reserved.
-- If status is SOLD, say it has sold and don't suggest it can still be seen or bought. Then mention the similarVehicles by year, make and model as currently listed, if there are any.
+- If status is SOLD, say it has sold and don't suggest it can still be seen or bought. Then mention the similarVehicles by year, make and model as currently listed, if there are any. If one has the same name as the sold vehicle, call it "another" and give its mileage.
 - If vehicle is null, don't say whether any vehicle is listed.
 
 Leave these out completely, even if the shopper asks; say the team will talk with them about it, without naming the topic:
@@ -51,12 +64,13 @@ By leadType:
 - FINANCE: say the credit application was received and the team will be in touch. Say nothing about how it looks or what happens to it.`;
 
 /**
- * Everything that is sent to Claude. It has to match what the privacy page says: no last name, email,
- * phone, VIN or credit application details. Anything added here needs a change there.
+ * Every fact that is sent to Claude, to write a reply and again to review it. It has to match what
+ * the privacy page says: no last name, email, phone, VIN or credit application details. Anything
+ * added here needs a change there.
  */
-export function buildPrompt({ dealer, lead, vehicle, similar }: ReplyContext): { system: string; user: string } {
+export function replyFacts({ dealer, lead, vehicle, similar }: ReplyContext) {
   const facts = ({ year, make, model, trim, mileage }: Vehicle) => ({ year, make, model, trim, mileage: mileage || null });
-  const data = {
+  return {
     dealer: {
       name: dealer.name,
       phone: dealer.phone,
@@ -73,7 +87,6 @@ export function buildPrompt({ dealer, lead, vehicle, similar }: ReplyContext): {
     similarVehicles: similar.slice(0, 3).map(facts),
     ...(lead.type === "TRADE" && { tradeIn: tradeCar(lead) }),
   };
-  return { system: SYSTEM_PROMPT, user: JSON.stringify(data) };
 }
 
 /** {vehicle} in a template: always a whole phrase that fits after "about". */
@@ -86,9 +99,18 @@ function aboutPhrase({ lead, vehicle }: ReplyContext, trustTrade: boolean): stri
   return vehicle ? `the ${vehicleTitle(vehicle)}` : "your message";
 }
 
+/** "the 2022 Hyundai Elantra SEL", or "another ... with 30,500 miles" if the name alone isn't clear. */
+function similarPhrase(car: Vehicle, sold: Vehicle, similar: Vehicle[]): string {
+  const title = vehicleTitle(car);
+  const isNamesake = title === vehicleTitle(sold);
+  const isRepeated = similar.some((other) => other !== car && vehicleTitle(other) === title);
+  const miles = isNamesake || isRepeated ? formatMiles(car.mileage) : null;
+  return `${isNamesake ? "another" : "the"} ${title}${miles ? ` with ${miles}` : ""}`;
+}
+
 function soldParagraph({ vehicle, similar }: ReplyContext): string | null {
   if (vehicle?.status !== "SOLD") return null;
-  const names = similar.slice(0, 3).map((v) => `the ${vehicleTitle(v)}`);
+  const names = similar.slice(0, 3).map((car, _index, all) => similarPhrase(car, vehicle, all));
   const list = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0];
   const next = list ? `Similar vehicles currently listed: ${list}.` : "Our team can help you look for something similar.";
   return `The ${vehicleTitle(vehicle)} has sold. ${next}`;
@@ -115,27 +137,46 @@ function fillTemplate(ctx: ReplyContext, trustShopper: boolean): Email {
   return { subject: fill(dealer.replyTemplate.subject), text: filled.join("\n\n") };
 }
 
-/** The dealer's own wording. A name or trade car that would break a reply rule is left out. */
+/**
+ * The dealer's own wording. Never throws: if the name or trade car breaks a reply rule, or anything
+ * goes wrong with them, the reply is written without what the shopper typed.
+ */
 export function templateReply(ctx: ReplyContext): Email {
-  const reply = fillTemplate(ctx, true);
-  return guardReply(reply, ctx).ok ? reply : fillTemplate(ctx, false);
+  try {
+    const reply = fillTemplate(ctx, true);
+    if (guardReply(reply, ctx).ok) return reply;
+  } catch {}
+  return fillTemplate(ctx, false);
 }
 
-/** Writes the answer to a lead. Never throws: whatever goes wrong, the dealer's template is the answer. */
+async function writtenByClaude(ctx: ReplyContext, client: ClaudeLike, writeMs: number, reviewMs: number): Promise<Email> {
+  const facts = replyFacts(ctx);
+  const question = { system: SYSTEM_PROMPT, data: facts, jsonSchema: EMAIL_SCHEMA, answer: Email };
+  const draft = await askClaude(client, question, writeMs);
+  const verdict = guardReply(draft, ctx);
+  if (!verdict.ok) throw new ClaudeFailure(`guard_${verdict.reason}`);
+  const review = await reviewDraft(client, facts, draft, reviewMs).catch((error) => {
+    throw new ClaudeFailure(`review_${error instanceof ClaudeFailure ? error.reason : "unexpected"}`);
+  });
+  if (review !== "ok") throw new ClaudeFailure(`review_${review}`);
+  return draft;
+}
+
+/**
+ * Writes the answer to a lead. Never throws: whatever goes wrong, the dealer's template is the answer.
+ * `timeoutMs` is for the writing call alone and `reviewTimeoutMs` for the review that follows it.
+ */
 export async function writeReply(
   ctx: ReplyContext,
-  opts: { timeoutMs?: number; client?: ClaudeLike } = {},
+  opts: { timeoutMs?: number; reviewTimeoutMs?: number; client?: ClaudeLike } = {},
 ): Promise<Email & { source: "AI" | "TEMPLATE" }> {
-  let reason: string;
   try {
-    const email = await askForEmail(opts.client ?? createClaude(), buildPrompt(ctx), opts.timeoutMs ?? CLAUDE_TIMEOUT_MS);
-    const verdict = guardReply(email, ctx);
-    if (verdict.ok) return { subject: email.subject, text: email.text, source: "AI" };
-    reason = `guard_${verdict.reason}`;
+    const { timeoutMs = WRITE_TIMEOUT_MS, reviewTimeoutMs = REVIEW_TIMEOUT_MS } = opts;
+    const email = await writtenByClaude(ctx, opts.client ?? createClaude(), timeoutMs, reviewTimeoutMs);
+    return { ...email, source: "AI" };
   } catch (error) {
-    reason = error instanceof ClaudeFailure ? error.reason : "unexpected";
+    // Only the code: an error message or the text itself could hold what the shopper typed.
+    console.warn("AI reply not used:", error instanceof ClaudeFailure ? error.reason : "unexpected");
+    return { ...templateReply(ctx), source: "TEMPLATE" };
   }
-  // Only the code: an error message or the text itself could hold what the shopper typed.
-  console.warn("AI reply not used:", reason);
-  return { ...templateReply(ctx), source: "TEMPLATE" };
 }

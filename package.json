@@ -10,6 +10,7 @@
     "lint": "eslint",
     "test": "pnpm db:start && vitest run",
     "test:e2e": "pnpm db:start && playwright test",
+    "check:replies": "tsx scripts/check-replies.ts",
     "typecheck": "tsc --noEmit",
     "postinstall": "prisma generate",
     "db:start": "prisma dev -n dealersites-dev -d && prisma dev -n dealersites-test -d && node scripts/db-identity.mjs env",

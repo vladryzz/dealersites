@@ -51,6 +51,10 @@ server and only while it has no tables; any other server (or one already holding
 refused untouched. Database test files run serially. The log line `[tests] test database:
 host:port` shows the target.
 
+No test calls Claude. To see how the live reviewer judges the replies in
+`tests/fixtures/reply-checks.json`, put `ANTHROPIC_API_KEY` in `.env` and run `pnpm check:replies`.
+It makes one paid call per reply, about 250, and needs no database.
+
 With Docker instead: `docker compose up -d` (its init script creates `dealersites_test` with the
 marker), set `DATABASE_URL=postgres://postgres:postgres@localhost:5432/dealersites` and
 `TEST_DATABASE_URL=postgres://postgres:postgres@localhost:5432/dealersites_test`, then run
