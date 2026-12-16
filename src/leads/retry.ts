@@ -33,7 +33,10 @@ async function closeInterrupted(now: Date): Promise<void> {
     ...STEPS.map(({ status }) =>
       prisma.lead.updateMany({ where: { ...dead, [status]: { not: "SENT" } }, data: { [status]: "FAILED" } }),
     ),
-    prisma.lead.updateMany({ where: dead, data: { nextAttemptAt: null, lastError: "run:interrupted" } }),
+    prisma.lead.updateMany({
+      where: dead,
+      data: { nextAttemptAt: null, lastError: "run:interrupted", adfText: null, alertSubject: null, alertText: null },
+    }),
   ]);
   const count = results.at(-1)!.count;
   if (count > 0) console.error("Leads given up after a dead last attempt", { count });

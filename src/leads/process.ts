@@ -122,11 +122,19 @@ async function finish(lead: Lead, problems: string[]): Promise<void> {
     ...statuses,
     replySentAt: lead.replySentAt,
     lastError: problems.join(", ") || null,
+    ...(!waits && { adfText: null, alertSubject: null, alertText: null }),
     nextAttemptAt: waits ? new Date(Date.now() + RETRY_DELAYS_MINUTES[lead.attempts - 1] * 60_000) : null,
   });
   if (givenUp) console.error("Lead given up after the last attempt", { lead: lead.id, unsent: unsent.map((s) => s.name) });
   else if (waits) console.warn("Lead steps to retry", { lead: lead.id, attempt: lead.attempts, problems });
 }
+
+/**
+ * Whether an email may be out although sending it failed. Its key is good for one text only, so from
+ * then on the stored text has to be repeated word for word, whatever later attempts say. An email that
+ * certainly never went out is written anew next time, so that it tells what is true by then.
+ */
+const mayHaveGone = (error: unknown) => !(error instanceof EmailFailure) || error.mayHaveGone;
 
 const keyFor = (lead: Lead, step: (typeof STEPS)[number]["name"]) => `lead/${lead.id}/${step}`;
 
@@ -152,36 +160,49 @@ async function sendReply(run: Run): Promise<void> {
     text: lead.replyText!,
     idempotencyKey: keyFor(lead, "reply"),
   };
+  // Noted as unclear before sending, so that it also is if this run dies halfway.
+  let unclear = lead.replyUnclear;
+  if (!unclear) await save(lead, { replyUnclear: true });
+  const send = () =>
+    sendEmail(message).catch((error) => {
+      unclear ||= mayHaveGone(error);
+      throw error;
+    });
   try {
-    await sendEmail(message);
+    await send().catch((error) => {
+      const endsInTime = Date.now() - lead.createdAt.getTime() + EMAIL_TIMEOUT_MS <= REPLY_DEADLINE_MS;
+      if (!(error instanceof EmailFailure && error.retryNow && endsInTime)) throw error;
+      return send();
+    });
   } catch (error) {
-    const endsInTime = Date.now() - lead.createdAt.getTime() + EMAIL_TIMEOUT_MS <= REPLY_DEADLINE_MS;
-    if (!(error instanceof EmailFailure && error.retryNow && endsInTime)) throw error;
-    await sendEmail(message);
+    if (!unclear) await save(lead, { replyUnclear: false });
+    throw error;
   }
-  await markSent(lead, { replyStatus: "SENT", replySentAt: new Date() });
+  await markSent(lead, { replyStatus: "SENT", replySentAt: new Date(), replyUnclear: false });
 }
 
 async function sendAdf({ lead, vehicle, dealer }: Run): Promise<void> {
+  const isRepeat = lead.adfText !== null;
   const text = lead.adfText ?? buildAdf(lead, vehicle, dealer);
   await save(lead, { adfText: text });
-  await forgetIfRefused(lead, { adfText: null }, () =>
-    sendEmail({
+  try {
+    await sendEmail({
       from: fromAddress(dealer),
       to: [dealer.dealercenter.leadEmail],
       subject: oneLine(`Website lead for ${dealer.name}`),
       text,
       idempotencyKey: keyFor(lead, "adf"),
-    }),
-  );
+    });
+  } catch (error) {
+    if (!isRepeat && !mayHaveGone(error)) await save(lead, { adfText: null });
+    throw error;
+  }
   await markSent(lead, { adfStatus: "SENT", adfText: null });
 }
 
 async function sendAlert({ lead, vehicle, dealer }: Run): Promise<void> {
-  const { subject, text } =
-    lead.alertSubject !== null && lead.alertText !== null
-      ? { subject: lead.alertSubject, text: lead.alertText }
-      : buildAlert({ lead, vehicle, dealer, willRetry: lead.attempts < MAX_ATTEMPTS });
+  const earlier = lead.alertSubject !== null && lead.alertText !== null && { subject: lead.alertSubject, text: lead.alertText };
+  const { subject, text } = earlier || buildAlert({ lead, vehicle, dealer, willRetry: lead.attempts < MAX_ATTEMPTS });
   await save(lead, { alertSubject: subject, alertText: text });
 
   const addresses = dealer.notifyEmails.map(dealerAddress);
@@ -189,28 +210,18 @@ async function sendAlert({ lead, vehicle, dealer }: Run): Promise<void> {
   if (usable.length > 0 && usable.length < addresses.length) {
     console.warn("Alert address skipped:", { dealer: dealer.slug, code: "invalid_address" });
   }
-  await forgetIfRefused(lead, { alertSubject: null, alertText: null }, () =>
-    sendEmail({
+  try {
+    await sendEmail({
       from: fromAddress(dealer),
       to: usable.length > 0 ? usable : addresses,
       replyTo: lead.email,
       subject,
       text,
       idempotencyKey: keyFor(lead, "alert"),
-    }),
-  );
-  await markSent(lead, { dealerAlertStatus: "SENT", alertSubject: null, alertText: null });
-}
-
-/**
- * An email that may have gone out has to be repeated word for word, because its key is good for one
- * text. One that certainly didn't is written anew next time, so that it tells what is true by then.
- */
-async function forgetIfRefused(lead: Lead, saved: Partial<Lead>, send: () => Promise<unknown>): Promise<void> {
-  try {
-    await send();
+    });
   } catch (error) {
-    if (!(error instanceof EmailFailure && error.mayHaveGone)) await save(lead, saved);
+    if (!earlier && !mayHaveGone(error)) await save(lead, { alertSubject: null, alertText: null });
     throw error;
   }
+  await markSent(lead, { dealerAlertStatus: "SENT", alertSubject: null, alertText: null });
 }

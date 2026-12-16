@@ -327,6 +327,16 @@ describe("the request", () => {
     "I was born to drive, is the 2020 Civic still for sale?", "I was born 2 drive the 2020 Civic.", "We had a baby born in May, is the 2020 Civic safe?",
   ])("leaves %j alone", async (message) => expect(await cleaned(message)).toBe(message));
 
+  test.each([
+    ["DOB 1/2/1980\n503-555-0188 call me", "DOB [date removed]\n[number removed] call me"],
+    ["born in 1980 503-555-0188", "[date removed] [number removed]"],
+    ["It's my wife's birthday, call 503-555-0188", "It's my wife's birthday, call [number removed]"],
+    ["A birthday gift for my wife, is the 2020 Honda Civic still there?", "A birthday gift for my wife, is the 2020 Honda Civic still there?"],
+    ["SSN 123 - 45 - 6789", "SSN [number removed]"],
+  ])("a birth date ends after one date, and the number after it is its own: %j", async (message, expected) =>
+    expect(await cleaned(message)).toBe(expected),
+  );
+
   test("removes the last name only where it is clearly a name", async () => {
     const black = { lastName: "Black" };
     expect(await cleaned("Is it black? Black is my favorite.", black)).toBe("Is it black? Black is my favorite.");

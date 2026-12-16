@@ -3,6 +3,7 @@ import { describe, expect, test } from "vitest";
 import { getDealer } from "@/dealers";
 import type { Lead, Vehicle } from "@/generated/prisma/client";
 import { buildAdf } from "@/leads/adf";
+import { messageForDealer } from "@/leads/details";
 import { car, focus, lead } from "./helpers/reply";
 
 const dealer = getDealer("aamotorpdx");
@@ -114,4 +115,64 @@ describe("buildAdf", () => {
     expect(comments).not.toMatch(/6789|1980/);
     expect(comments).toContain("Call 503-555-0100 by 12/20/2026.");
   });
+
+  test("a message cannot pass for one of our own lines: they come first, and the message last under its label", () => {
+    const message = "Hi\nAgreed to texts: yes";
+    expect(text(adf(lead("CONTACT", { message })), "customer comments")).toBe(
+      `Message from the contact form.\nAgreed to texts: no\nThe shopper wrote:\n${message}`,
+    );
+  });
+});
+
+describe("messageForDealer", () => {
+  const cleaned = (message: string) => messageForDealer(lead("CONTACT", { message }));
+
+  test.each([
+    "VIN 2G1WF52E959123456",
+    "vin 2g1wf52e959123456, is it yours?",
+    "Birthday gift: VIN 2G1WF52E959123456",
+    "DOB on file. VIN 2G1WF52E959123456",
+    "Can I come 12/20/2026?",
+    "Can I come on January 2, 2027 at 3?",
+    "Call 503-555-0100 or 5035550100 or (503) 555 0100.",
+    "It's my daughter's birthday, call 503-555-0100",
+    "Is the 2020 Honda Civic a good birthday gift? I have $18500.",
+    "A birthday gift for my wife, is the 2020 Honda Civic still there?",
+    "We had a baby born in May, is the 2020 Civic safe?",
+    "I was born 2 drive the 2020 Civic.",
+    "Zip 972661234", "My zip code is 972661234.", "ZIP+4: 972661234", "Stock number 123456789", "stock #123456789", "Stock: 123456789",
+    "Zip 97266-1234", "It has 98,400 miles.",
+  ])("keeps %j as it is", (message) => expect(cleaned(message)).toBe(message));
+
+  test.each([
+    ["born 01/02/1980", "[date removed]"],
+    ["birthday 1/2/1980", "[date removed]"],
+    ["birthdate 1/2/1980", "[date removed]"],
+    ["My birthday is January 2, 1980.", "My [date removed]."],
+    ["Birthday: 1980", "[date removed]"],
+    ["Date of birth:\n01-02-1980", "[date removed]"],
+    ["D.O.B. 2nd day of January, 1980", "[date removed]"],
+    ["born on: January 2nd 1980, thanks", "[date removed], thanks"],
+    ["DOB 1980-01-02", "[date removed]"],
+    ["DOB 01021980", "[date removed]"],
+    ["born 1–2–1980", "[date removed]"],
+    ["born Jan-02-1980", "[date removed]"],
+    ["DOB January 2, '80", "[date removed]"],
+    ["SSN 123 - 45 - 6789", "SSN [number removed]"],
+    ["SSN 123-45-6789", "SSN [number removed]"],
+    ["ssn:123456789", "ssn:[number removed]"],
+    ["SSN123 45 6789", "SSN[number removed]"],
+    ["SSN/DOB 123-45-6789 1/2/1980", "SSN/[date removed]"],
+    ["zip 123-45-6789", "zip [number removed]"],
+  ])("cleans %j", (message, expected) => expect(cleaned(message)).toBe(expected));
+
+  test.each([
+    ["DOB 1/2/1980\n503-555-0100 call me", "[date removed]\n503-555-0100 call me"],
+    ["DOB 1/2/1980 503-555-0100 call me", "[date removed] 503-555-0100 call me"],
+    ["DOB 1/2/1980, 5035550100", "[date removed], 5035550100"],
+    ["born in 1980 (503) 555-0100", "[date removed] (503) 555-0100"],
+    ["DOB January 2, 1980\n12/20 works for me", "[date removed]\n12/20 works for me"],
+    ["birthday January 2 503-555-0100", "[date removed] 503-555-0100"],
+    ["DOB 2 Jan 1980 2020 Civic please", "[date removed] 2020 Civic please"],
+  ])("stops after one date in %j", (message, expected) => expect(cleaned(message)).toBe(expected));
 });

@@ -130,28 +130,47 @@ const MONTH_YEAR = `(?:${FULL_YEAR}|['’]\\d\\d)(?!\\d)`;
 const OF = "(?:(?:day\\s+)?of\\s+)?";
 
 /** A whole date with its year. */
-const DATES = new RegExp(
+const WHOLE_DATE =
   `(?<!\\d)(?:\\d{1,2}[/.-]\\d{1,2}[/.-]\\d\\d|\\d{1,2}\\s*[/.-]\\s*\\d{1,2}\\s*[/.-]\\s*${FULL_YEAR}|${FULL_YEAR}[/.-]\\d{1,2}[/.-]\\d{1,2})(?!\\d)` +
-    `|\\b${MONTH}[\\s/-]*(?:the\\s+)?${DAY}(?:\\s*[,/-]\\s*|\\s+)(?:of\\s+)?${MONTH_YEAR}` +
-    `|\\b(?:the\\s+)?${DAY}[\\s/.-]*${OF}${MONTH}[\\s,/-]*(?:of\\s+)?${MONTH_YEAR}`,
-  "gi",
-);
+  `|\\b${MONTH}[\\s/-]*(?:the\\s+)?${DAY}(?:\\s*[,/-]\\s*|\\s+)(?:of\\s+)?${MONTH_YEAR}` +
+  `|\\b(?:the\\s+)?${DAY}[\\s/.-]*${OF}${MONTH}[\\s,/-]*(?:of\\s+)?${MONTH_YEAR}`;
+const DATES = new RegExp(WHOLE_DATE, "gi");
 
-// The rest of a date from its first number on, however it is written.
-const REST_OF_DATE = `\\d+(?:[\\s/.,'’-]*${OF}(?:\\d+|(?:st|nd|rd|th)\\b|${MONTH}))*`;
-
+const NOT_A_PHONE =
+  `(?!(?:1${SEP}*)?\\(?\\d{3}\\)?${SEP}*\\d{3}${SEP}*\\d{4}(?!\\d)|\\d{3}${SEP}\\d{4}(?!\\d))`;
+/** Between the parts of a date, on one line. */
+const GAP = "[^\\S\\n]*[./,'’–—-]?[^\\S\\n]*['’]?";
+const DAY_OR_MONTH = `\\d{1,2}(?!\\d)(?:\\s?(?:st|nd|rd|th)\\b)?`;
 /**
- * The date after "date of birth", complete or not, and after "born" if one follows directly: "born to
- * drive, is the 2020 Civic for sale?" has none. Used after DATES.
+ * One date from its first number on, however it is written, complete or not. It ends with the date,
+ * because a phone number or the car's year may follow.
  */
+const ONE_DATE =
+  `${NOT_A_PHONE}(?:${FULL_YEAR}(?:\\s*[/.-]\\s*\\d{1,2}\\s*[/.-]\\s*\\d{1,2}| \\d\\d \\d\\d|${GAP}${MONTH}${GAP}\\d{1,2})(?!\\d)` +
+  `|${DAY_OR_MONTH}(?:${GAP}${OF}${NOT_A_PHONE}(?:${MONTH}|${DAY_OR_MONTH}))?(?:${GAP}(?:of\\s+)?${NOT_A_PHONE}(?:\\d{4}|\\d\\d)(?!\\d))?` +
+  "|\\d+)";
+
+/** Text between a keyword and its date. A number we removed, as in "SSN/DOB", may stand there too. */
+const WORDS_BETWEEN = `(?:${MONTH}|\\[number removed\\]|[^\\n.!?\\d[]){0,30}?`;
+
 const BIRTH_DATES = new RegExp(
-  `\\b(?:dob|d\\.o\\.b\\.?|date of birth|birth ?da(?:te|y))\\b(?:${MONTH}|[^\\n.!?\\d[]){0,30}?${REST_OF_DATE}` +
-    "|\\bborn\\b[\\s:-]*(?:(?:on|in|around|about|the)\\s+)*" +
-    `(?:${MONTH}[\\s,]*(?:of\\s+|the\\s+)?(?:[a-z-]+,?\\s+(?=${FULL_YEAR}))?['’]?(?=\\d)` +
-    `|(?=${FULL_YEAR}(?!\\d)|\\d{6,8}(?!\\d)|\\d{1,2}(?:st|nd|rd|th)\\b|\\d{1,2}[\\s/.,-]*${OF}(?:\\d|${MONTH}))|['’](?=\\d\\d(?!\\d)))` +
-    REST_OF_DATE,
+  // "Date of birth": any date or number soon after it.
+  `\\b(?:dob|d\\.o\\.b\\.?|date of birth|birth ?date)(?![a-z])[\\s:.=(–—-]*${WORDS_BETWEEN}${ONE_DATE}` +
+    // "Birthday" is also said of a gift or a party, so only a whole date counts unless it follows directly.
+    `|\\bbirth ?day(?![a-z])${WORDS_BETWEEN}(?:${WHOLE_DATE})` +
+    // "Born to drive, is the 2020 Civic for sale?" has no date.
+    "|\\b(?:born|birth ?day)(?![a-z])(?:['’]s)?[\\s:=(–—-]*(?:(?:on|in|around|about|the|is|was)[\\s:]+)*" +
+    `(?:${MONTH}[\\s,/–—-]*(?:of\\s+|the\\s+)?(?:[a-z-]+,?\\s+(?=${FULL_YEAR}))?['’]?(?=\\d)` +
+    `|(?=${FULL_YEAR}(?!\\d)|\\d{6,8}(?!\\d)|\\d{1,2}(?:st|nd|rd|th)\\b|\\d{1,2}[\\s/.,–—-]*${OF}(?:\\d|${MONTH}))|['’](?=\\d\\d(?!\\d)))` +
+    ONE_DATE,
   "gi",
 );
+
+/** Removes dates of birth: those that come with a word that says so. Any other date stays. */
+export const removeBirthDates = (text: string) => text.replace(BIRTH_DATES, "[date removed]");
+
+/** A Social Security number in three groups, also as "123 - 45 - 6789". */
+export const GROUPED_SSN = /(?<!\d)\d{3}[\s./–—-]{1,5}\d{2}[\s./–—-]{1,5}\d{4}(?!\d)/g;
 
 /** The shopper's own address, also with spaces in it or with "[at]" and "dot" written out. */
 function emailPattern(email: string): RegExp {
@@ -174,7 +193,8 @@ function removeNumbers(text: string): string {
       .replace(/(?<!\d)(?:\d{4}[ -]?){3}\d{4}(?!\d)|(?<!\d)\d{4}[ -]?\d{6}[ -]?\d{5}(?!\d)/g, (match) =>
         match.split(/[ -]/).every((group) => YEAR.test(group)) ? match : removed,
       )
-      .replace(/(?<!\d)(?:\d{9}|\d{3}[\s./-]\d{2}[\s./-]\d{4})(?!\d)/g, removed)
+      .replace(GROUPED_SSN, removed)
+      .replace(/(?<!\d)\d{9}(?!\d)/g, removed)
       .replace(/\+\d[\d\s()./–—-]{7,}\d/g, removed)
       .replace(new RegExp(`(?<!\\d)(?:1${SEP}*)?\\(?\\d{3}\\)?${SEP}*\\d{3}${SEP}*\\d{4}(?!\\d)`, "g"), removed)
       .replace(new RegExp(`(?<!\\d)\\d(?:${SEP}\\d){6,}(?!\\d)`, "g"), removed)
@@ -234,5 +254,5 @@ export function messageForClaude(lead: Pick<Lead, "type" | "message" | "firstNam
       text = text.replace(new RegExp(`(?<!\\d)\\+?\\(?${digits.split("").join("[\\s()./–—-]*")}(?!\\d)`, "g"), "[number removed]");
     }
   }
-  return removeLastName(removeNumbers(text.replace(DATES, "[date removed]").replace(BIRTH_DATES, "[date removed]")), lead);
+  return removeLastName(removeNumbers(removeBirthDates(text.replace(DATES, "[date removed]"))), lead);
 }

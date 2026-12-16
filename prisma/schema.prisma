@@ -100,6 +100,8 @@ model Lead {
   /// The reply as it is sent, saved before sending so that a retry sends the same text.
   replySubject      String?
   replyText         String?
+  /// The reply may have reached the shopper although no attempt was confirmed.
+  replyUnclear      Boolean     @default(false)
   /// The ADF and the alert, kept only while it is unclear whether the email provider took them: an
   /// idempotency key is good for one exact text.
   adfText           String?

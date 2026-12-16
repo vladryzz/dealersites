@@ -1,10 +1,10 @@
 import type { DealerConfig } from "@/dealers/schema";
 import type { Lead, Vehicle } from "@/generated/prisma/client";
 import { formatMiles, formatPrice, vehicleTitle } from "@/inventory/format";
-import { messageForDealer, oneLine, tradeDetails } from "./details";
+import { LINE_BREAK, messageForDealer, oneLine, tradeDetails } from "./details";
 
 /** Marks text that somebody else wrote, so nothing in it can pass for a line of ours. */
-const quote = (text: string) => text.split(/\r\n|[\r\n\u2028\u2029]/).map((line) => `> ${line}`.trimEnd()).join("\n");
+const quote = (text: string) => text.split(LINE_BREAK).map((line) => `> ${line}`.trimEnd()).join("\n");
 
 const section = (title: string, ...lines: (string | null | false | undefined)[]) =>
   [title, ...lines.filter(Boolean)].join("\n");
@@ -62,7 +62,11 @@ export function buildAlert({ lead, vehicle, dealer, willRetry }: {
   const blocks = [
     `A new lead from the ${dealer.name} website.`,
     lead.replyStatus !== "SENT" &&
-      `NOT ANSWERED: The shopper has NOT been answered yet. Please contact them yourself.${willRetry ? " We will keep trying to send the automatic reply." : ""}`,
+      `${
+        lead.replyUnclear
+          ? "NOT CONFIRMED: We could not confirm that the shopper got our reply."
+          : "NOT ANSWERED: The shopper has NOT been answered yet."
+      } Please contact them yourself.${willRetry ? " We will keep trying to send the automatic reply." : ""}`,
     lead.adfStatus !== "SENT" &&
       `NOT IN DEALERCENTER: DealerCenter has NOT received this lead. ${willRetry ? "We will keep trying. If it isn't there in two hours, please add it yourself." : "Please add it yourself."}`,
     `Press Reply to write to the shopper at ${lead.email}.`,

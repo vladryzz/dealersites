@@ -59,6 +59,7 @@ export function lead(type: LeadType, extra: Partial<Lead> = {}): Lead {
     nextAttemptAt: new Date(0),
     replySubject: null,
     replyText: null,
+    replyUnclear: false,
     adfText: null,
     alertSubject: null,
     alertText: null,

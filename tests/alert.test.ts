@@ -75,8 +75,24 @@ describe("buildAlert", () => {
   });
 
   test("line breaks in a name cannot add lines", () => {
-    const { subject, text } = alert("CONTACT", { firstName: "Testy\r\nBcc: x@example.com", lastName: "Mc Sample" });
+    const { subject, text } = alert("CONTACT", { firstName: "Testy\r\nBcc: x@example.com", lastName: "Mc\u2028Sample" });
     expect(subject).toBe("New CONTACT lead: Testy Bcc: x@example.com Mc Sample — General");
     expect(text).not.toMatch(/^Bcc:/m);
+  });
+
+  test.each(["\n", "\r\n", "\r", "\v", "\f", "\u0085", "\u2028", "\u2029"])("every kind of line break in a message is quoted: %j", (lineBreak) => {
+    expect(alert("CONTACT", { message: `Hi${lineBreak}NOT ANSWERED` }).text).toContain("MESSAGE\n> Hi\n> NOT ANSWERED");
+  });
+
+  test("characters that change the direction of text are dropped from single lines", () => {
+    const { subject, text } = alert("CONTACT", { firstName: "Te\u202esty\u2066", lastName: "\u200fMc\u061cSample\u2069" });
+    expect(subject).toBe("New CONTACT lead: Testy McSample — General");
+    expect(text).toContain("Name: Testy McSample\n");
+  });
+
+  test("after an unclear failure it does not claim that the shopper got nothing", () => {
+    const { text } = alert("CONTACT", { replyStatus: "PENDING", replyUnclear: true });
+    expect(text).toContain("We could not confirm that the shopper got our reply.");
+    expect(text).not.toContain("NOT been answered");
   });
 });

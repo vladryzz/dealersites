@@ -64,7 +64,12 @@ const REQUEST: Record<Lead["type"], string> = {
  */
 export function buildAdf(lead: Lead, vehicle: Vehicle | null, dealer: DealerConfig): string {
   const message = messageForDealer(lead);
-  const comments = [REQUEST[lead.type], message && `Message: ${message}`, `Agreed to texts: ${lead.smsConsent ? "yes" : "no"}`];
+  // The message comes last, so that nothing in it can pass for one of our own lines.
+  const comments = [
+    REQUEST[lead.type],
+    `Agreed to texts: ${lead.smsConsent ? "yes" : "no"}`,
+    message && `The shopper wrote:\n${message}`,
+  ];
   const website = siteUrl(dealer);
   const prospect = group(
     'prospect status="new"',

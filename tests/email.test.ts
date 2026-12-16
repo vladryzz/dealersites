@@ -104,7 +104,7 @@ describe("checks before anything is sent", () => {
     ["invalid_address", { from: "A&A MOTOR PDX" }],
     ["invalid_address", { from: "A&A MOTOR PDX <sales@>" }],
     ["line_break", { subject: "Hi\r\nBcc: x@example.com" }],
-    ["line_break", { subject: "Hi there" }],
+    ["line_break", { subject: "Hi\u2028there" }],
     ["line_break", { to: ["testy@example.com\nBcc: x@example.com"] }],
     ["line_break", { replyTo: "dealer@example.com\r\n" }],
     ["line_break", { from: "A&A\n <sales@mail.example.com>" }],

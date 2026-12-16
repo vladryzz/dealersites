@@ -414,6 +414,75 @@ describe("a step that fails", () => {
     expect((await read(id)).dealerAlertStatus).toBe("SENT");
   });
 
+  describe("attempt 1 is unclear, attempt 2 refused, attempt 3 goes through", () => {
+    const unclear = () => new EmailFailure("timeout", { mayHaveGone: true });
+
+    test("the alert keeps its text although the reply has gone out since", async () => {
+      provider.before = refuse("reply", () => new EmailFailure("resend_422"));
+      provider.after = refuse("alert", unclear); // accepted, but the answer is lost
+      const { id } = await newLead();
+      await processLead(id, { claude: fakeClaude().claude });
+      const sent = provider.step("alert");
+
+      provider.before = refuse("alert", () => new EmailFailure("resend_429", { retryNow: true }));
+      await makeDue(id);
+      await processLead(id);
+      expect(await read(id)).toMatchObject({ replyStatus: "SENT", dealerAlertStatus: "PENDING", alertText: sent.text });
+
+      provider.before = provider.after = () => {};
+      await makeDue(id);
+      await processLead(id);
+      expect(provider.requests.at(-1)).toEqual(sent);
+      expect(provider.steps.filter((step) => step === "alert")).toHaveLength(1);
+      expect(await read(id)).toMatchObject({ dealerAlertStatus: "SENT", lastError: null, alertSubject: null, alertText: null });
+    });
+
+    test("the ADF keeps its text although the feed has changed the car since", async () => {
+      const car = await addCar();
+      provider.after = refuse("adf", unclear);
+      const { id } = await newLead({ type: "VEHICLE", vehicleId: car.id });
+      await processLead(id, { claude: fakeClaude().claude });
+      const sent = provider.step("adf");
+      await prisma.vehicle.update({ where: { id: car.id }, data: { trim: "Touring" } });
+
+      provider.before = refuse("adf", () => new EmailFailure("resend_429", { retryNow: true }));
+      await makeDue(id);
+      await processLead(id);
+      expect(await read(id)).toMatchObject({ adfStatus: "PENDING", adfText: sent.text });
+
+      provider.before = provider.after = () => {};
+      await makeDue(id);
+      await processLead(id);
+      expect(provider.requests.at(-1)).toEqual(sent);
+      expect(provider.steps.filter((step) => step === "adf")).toHaveLength(1);
+      expect(await read(id)).toMatchObject({ adfStatus: "SENT", lastError: null, adfText: null });
+    });
+  });
+
+  test("the alert remembers an unclear reply, also when a later try is refused", async () => {
+    provider.before = (m) => {
+      throw stepOf(m) === "reply" ? new EmailFailure("timeout", { mayHaveGone: true }) : new EmailFailure("resend_422");
+    };
+    const { id } = await newLead();
+    await processLead(id, { claude: fakeClaude().claude });
+    expect((await read(id)).replyUnclear).toBe(true);
+    provider.before = refuse("reply", () => new EmailFailure("resend_429"));
+    await makeDue(id);
+    await processLead(id);
+    expect(provider.step("alert").text).toContain("We could not confirm that the shopper got our reply.");
+  });
+
+  test("a quick second try that is refused does not make the first one clear", async () => {
+    let calls = 0;
+    provider.before = (m) => {
+      if (stepOf(m) !== "reply") return;
+      throw ++calls === 1 ? new EmailFailure("network", { retryNow: true, mayHaveGone: true }) : new EmailFailure("resend_422");
+    };
+    const { id } = await newLead();
+    await processLead(id, { claude: fakeClaude().claude });
+    expect(provider.step("alert").text).toContain("We could not confirm that the shopper got our reply.");
+  });
+
   test("a placeholder address fails its own step only", async () => {
     config.dealer.dealercenter.leadEmail = PLACEHOLDER;
     const one = await newLead();
@@ -507,6 +576,17 @@ describe("retries", () => {
   });
 });
 
+test("a lead that is given up keeps no copy of its ADF or alert", async () => {
+  provider.before = (m) => {
+    if (stepOf(m) !== "reply") throw new EmailFailure("timeout", { mayHaveGone: true });
+  };
+  const { id } = await newLead({ attempts: 5 });
+  await processLead(id, { claude: fakeClaude().claude });
+  expect(await read(id)).toMatchObject({
+    adfStatus: "FAILED", dealerAlertStatus: "FAILED", adfText: null, alertSubject: null, alertText: null, replyText: AI_REPLY.text,
+  });
+});
+
 describe("retryDueLeads", () => {
   const old = (minutes: number, extra: Partial<Prisma.LeadUncheckedCreateInput> = {}) => {
     const at = new Date(Date.now() - minutes * MINUTE);
@@ -540,10 +620,11 @@ describe("retryDueLeads", () => {
   });
 
   test("a lead whose last attempt died is closed as FAILED instead of staying open", async () => {
-    const { id } = await old(90, { attempts: 6, replyStatus: "SENT" });
+    const { id } = await old(90, { attempts: 6, replyStatus: "SENT", adfText: "x", alertSubject: "x", alertText: "x" });
     expect(await retryDueLeads()).toBe(0);
     expect(await read(id)).toMatchObject({
       replyStatus: "SENT", adfStatus: "FAILED", dealerAlertStatus: "FAILED", lastError: "run:interrupted", nextAttemptAt: null,
+      adfText: null, alertSubject: null, alertText: null,
     });
     expect(provider.requests).toEqual([]);
     expect(error).toHaveBeenCalledWith("Leads given up after a dead last attempt", { count: 1 });
