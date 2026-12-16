@@ -5,7 +5,7 @@ import { authorizationText, CREDIT_STEPS, type CreditStep, dealerToday, parseSte
 import { submitCreditApp } from "@/credit/submit";
 import { buttonClass } from "../../button";
 import { Confirmation } from "../Confirmation";
-import { type Draft, EMPTY_DRAFT, isUntouched, stepOfField, tidyAll, toInput } from "./draft";
+import { type Draft, EMPTY_DRAFT, isUntouched, stepOfField, type TextName, tidy, tidyAll, toInput } from "./draft";
 import { prepareScan } from "./prepare-scan";
 import { ReviewStep } from "./ReviewStep";
 import { CreditCheckStep, HomeStep, IdStep, WorkStep, YouStep } from "./steps";
@@ -31,7 +31,17 @@ const noUpdates = () => () => {};
  */
 export function CreditApp({ fallback, ...props }: Props & { fallback: ReactNode }) {
   const isRunning = useSyncExternalStore(noUpdates, () => true, () => false);
-  return isRunning ? <CreditAppForm {...props} /> : fallback;
+  const [visit, setVisit] = useState(1);
+  // A page that comes back from the browser's memory must not show an application, or that one was
+  // sent, to the next person. A new key makes React start over with an empty form.
+  useEffect(() => {
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) setVisit((current) => current + 1);
+    };
+    window.addEventListener("pageshow", onPageShow);
+    return () => window.removeEventListener("pageshow", onPageShow);
+  }, []);
+  return isRunning ? <CreditAppForm key={visit} {...props} /> : fallback;
 }
 
 function CreditAppForm({ dealerName, phone, timeZone }: Props) {
@@ -55,20 +65,6 @@ function CreditAppForm({ dealerName, phone, timeZone }: Props) {
   const authorization = authorizationText(dealerName);
   useLeaveWarning(!sent && !isUntouched(draft));
 
-  // A page that comes back from the browser's memory must not show an application to the next person.
-  useEffect(() => {
-    const onPageShow = (event: PageTransitionEvent) => {
-      if (!event.persisted) return;
-      scanTurn.current++;
-      setDraft(EMPTY_DRAFT);
-      setErrors({});
-      setStep("you");
-      setIsEditing(false);
-    };
-    window.addEventListener("pageshow", onPageShow);
-    return () => window.removeEventListener("pageshow", onPageShow);
-  }, []);
-
   // Moving focus also makes screen readers read what is new.
   useEffect(() => {
     if (sent) confirmation.current?.focus();
@@ -79,7 +75,9 @@ function CreditAppForm({ dealerName, phone, timeZone }: Props) {
     if (!next || !form.current) return;
     if (next === "heading") {
       form.current.querySelector("h2")?.focus({ preventScroll: true });
-      if (form.current.getBoundingClientRect().top < 0) form.current.scrollIntoView();
+      // On phones the page above the form is longer on the first step than on the others.
+      const { top } = form.current.getBoundingClientRect();
+      if (top < 0 || top > window.innerHeight / 2) form.current.scrollIntoView();
       return;
     }
     const invalid = form.current.querySelector<HTMLElement>('[aria-invalid="true"]');
@@ -94,6 +92,10 @@ function CreditAppForm({ dealerName, phone, timeZone }: Props) {
     if (fixed.some((name) => errors[name])) {
       setErrors((current) => Object.fromEntries(Object.entries(current).filter(([name]) => !fixed.includes(name))));
     }
+  }
+
+  function tidyUp(name: TextName) {
+    setDraft((current) => ({ ...current, [name]: tidy(name, current[name]) }));
   }
 
   function goTo(next: CreditStep, editing = false) {
@@ -179,11 +181,13 @@ function CreditAppForm({ dealerName, phone, timeZone }: Props) {
 
   if (sent) {
     return (
-      <Confirmation
-        ref={confirmation}
-        text={`Thanks, ${sent.firstName}. We received your application and we're sending a confirmation to`}
-        email={sent.email}
-      />
+      <div data-credit-stage="sent">
+        <Confirmation
+          ref={confirmation}
+          text={`Thanks, ${sent.firstName}. We received your application and we're sending a confirmation to`}
+          email={sent.email}
+        />
+      </div>
     );
   }
 
@@ -192,10 +196,18 @@ function CreditAppForm({ dealerName, phone, timeZone }: Props) {
   const problem = errors.form ?? errors.scanUpload ?? (hasFieldError && "Please check the marked fields below.");
   const isIdEmpty = !draft.scan && !draft.noLicense && !draft.licenseNumber && !draft.licenseState && !draft.licenseExpires;
   const nextLabel = isEditing ? "Save and review" : step === "id" && isIdEmpty ? "Skip this step" : "Continue";
-  const props = { draft, errors, change };
+  const props = { draft, errors, change, tidyUp };
   return (
     // noValidate: our own checks give every problem the same look and wording.
-    <form ref={form} method="post" onSubmit={onSubmit} noValidate className="scroll-mt-4">
+    // The page around the form shows less once `data-credit-stage` says that the first step is done.
+    <form
+      ref={form}
+      data-credit-stage={index === 0 ? "first" : "later"}
+      method="post"
+      onSubmit={onSubmit}
+      noValidate
+      className="scroll-mt-4"
+    >
       <p id="credit-progress" className="text-ink-2">
         Step {index + 1} of {CREDIT_STEPS.length}
       </p>
@@ -225,7 +237,7 @@ function CreditAppForm({ dealerName, phone, timeZone }: Props) {
         {step === "work" && <WorkStep {...props} />}
         {step === "credit" && <CreditCheckStep {...props} />}
         {step === "review" && (
-          <ReviewStep {...props} authorization={authorization} titles={TITLES} onEdit={(at) => !isSending && goTo(at, true)} />
+          <ReviewStep {...props} isSending={isSending} authorization={authorization} titles={TITLES} onEdit={(at) => !isSending && goTo(at, true)} />
         )}
       </div>
 

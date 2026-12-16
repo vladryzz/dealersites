@@ -4,47 +4,87 @@ import { deleteIdScan, discardUpload } from "./storage";
 
 /** An upload without an application for this long has none coming: the host stops a request after a minute. */
 const STRAY_AFTER_MS = 60 * 60 * 1000;
+/** No deletion starts later than this. The last one may take 10 seconds, and the host stops the run after 300. */
+const BUDGET_MS = 240_000;
 
 /**
- * Deletes the applications whose time is up, and scans that were uploaded for an application that was
- * never saved. What fails stays as it is, so the next run tries it again.
+ * Clears the applications whose time is up, then deletes their ID scans and those that were uploaded
+ * for an application that was never saved. Clearing needs only the database, so a storage problem
+ * can't delay it. What fails or is left over stays noted for the next run.
  */
 export async function purgeCreditApps() {
-  const now = new Date();
-  const counts = { purged: 0, strayScans: 0, failed: 0 };
+  const start = Date.now();
+  const counts = { cleared: 0, scansDeleted: 0, strayScans: 0, failed: 0, left: 0, codes: [] as string[] };
+  const noteFailure = (message: string, what: object, error: unknown) => {
+    const code = errorCode(error);
+    counts.failed++;
+    if (!counts.codes.includes(code)) counts.codes.push(code);
+    console.error(message, { ...what, code });
+  };
 
+  const isDue = { purgeAfter: { lte: new Date(start) } };
   const due = await prisma.creditApp.findMany({
-    where: { purgedAt: null, purgeAfter: { lte: now } },
+    where: { ...isDue, NOT: { encrypted: "" } },
     select: { id: true, leadId: true, idScanKey: true },
     orderBy: { purgeAfter: "asc" },
   });
   for (const { id, leadId, idScanKey } of due) {
     try {
-      // First, because the key is needed to try again.
-      if (idScanKey) await deleteIdScan(idScanKey);
       const [{ count }] = await prisma.$transaction([
         prisma.creditApp.updateMany({
-          where: { id, purgedAt: null },
-          data: { encrypted: "", idScanKey: null, purgedAt: new Date() },
+          where: { id, NOT: { encrypted: "" } },
+          // With a scan it is purged once that is gone too.
+          data: { encrypted: "", ...(!idScanKey && { purgedAt: new Date() }) },
         }),
         // The old key was computed from the application.
         prisma.lead.update({ where: { id: leadId }, data: { idempotencyKey: `purged:${leadId}` }, select: { id: true } }),
       ]);
-      counts.purged += count;
+      counts.cleared += count;
     } catch (error) {
-      counts.failed++;
-      console.error("Credit application could not be purged", { creditApp: id, code: errorCode(error) });
+      noteFailure("Credit application could not be cleared", { creditApp: id }, error);
     }
   }
 
-  const strays = await prisma.idScanUpload.findMany({ where: { createdAt: { lt: new Date(now.getTime() - STRAY_AFTER_MS) } } });
-  for (const { key } of strays) {
-    try {
-      if (await discardUpload(key)) counts.strayScans++;
-    } catch (error) {
-      counts.failed++;
-      console.error("Stray ID scan could not be deleted", { key, code: errorCode(error) });
+  const cleared = await prisma.creditApp.findMany({
+    where: { ...isDue, encrypted: "", idScanKey: { not: null } },
+    select: { id: true, idScanKey: true },
+  });
+  const strays = await prisma.idScanUpload.findMany({ where: { createdAt: { lt: new Date(start - STRAY_AFTER_MS) } } });
+  const deletions = shuffled([
+    ...cleared.map(({ id, idScanKey }) => async () => {
+      try {
+        await deleteIdScan(idScanKey!);
+        // Only now, because the key is needed to try again.
+        const { count } = await prisma.creditApp.updateMany({ where: { id, idScanKey }, data: { idScanKey: null, purgedAt: new Date() } });
+        counts.scansDeleted += count;
+      } catch (error) {
+        noteFailure("ID scan could not be deleted", { creditApp: id }, error);
+      }
+    }),
+    ...strays.map(({ key }) => async () => {
+      try {
+        if (await discardUpload(key)) counts.strayScans++;
+      } catch (error) {
+        noteFailure("Stray ID scan could not be deleted", { key }, error);
+      }
+    }),
+  ]);
+  for (const [done, deleteNext] of deletions.entries()) {
+    if (Date.now() - start >= BUDGET_MS) {
+      counts.left = deletions.length - done;
+      break;
     }
+    await deleteNext();
   }
   return counts;
+}
+
+/** In a new order on every run, so that scans which hang each time can't always use up the time of the others. */
+function shuffled<T>(items: T[]): T[] {
+  const result = [...items];
+  for (let i = result.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [result[i], result[j]] = [result[j], result[i]];
+  }
+  return result;
 }

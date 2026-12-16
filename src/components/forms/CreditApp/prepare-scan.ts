@@ -5,8 +5,8 @@ const LONGEST_SIDE = 2400;
 
 /**
  * Gets a chosen file ready to send. Photos are drawn again as a JPEG, which makes them smaller and
- * leaves out what a camera stores with them, such as the place. A PDF, or a HEIC photo that this
- * browser can't open, stays as it is. The file's own name is never sent.
+ * leaves out what a camera stores with them, such as the place. A photo that can't be drawn is never
+ * sent. A PDF stays as it is, with whatever it says about itself. The file's own name is never sent.
  */
 export async function prepareScan(chosen: File): Promise<File | { error: string }> {
   try {
@@ -18,8 +18,9 @@ export async function prepareScan(chosen: File): Promise<File | { error: string 
       file = new File([chosen], "id.pdf", { type });
     } else {
       const photo = await redraw(chosen).catch(() => null);
-      if (!photo && type !== "image/heic") return { error: SCAN_ERRORS.unreadable };
-      file = photo ? new File([photo], "id.jpg", { type: "image/jpeg" }) : new File([chosen], "id.heic", { type });
+      // Only some browsers can open HEIC.
+      if (!photo) return { error: type === "image/heic" ? SCAN_ERRORS.heic : SCAN_ERRORS.unreadable };
+      file = new File([photo], "id.jpg", { type: "image/jpeg" });
     }
     return file.size <= MAX_SCAN_BYTES ? file : { error: SCAN_ERRORS.tooLarge };
   } catch {
@@ -27,19 +28,27 @@ export async function prepareScan(chosen: File): Promise<File | { error: string 
   }
 }
 
+/** Goes through an image element, which opens whatever the browser can show. */
 async function redraw(photo: File): Promise<Blob> {
-  const bitmap = await createImageBitmap(photo);
-  const scale = Math.min(1, LONGEST_SIDE / Math.max(bitmap.width, bitmap.height));
-  const canvas = document.createElement("canvas");
-  canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-  canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-  const context = canvas.getContext("2d");
-  if (!context) throw new Error("no canvas");
-  context.fillStyle = "#fff"; // behind a transparent PNG
-  context.fillRect(0, 0, canvas.width, canvas.height);
-  context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-  bitmap.close();
-  return new Promise((resolve, reject) =>
-    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("no image"))), "image/jpeg", 0.85),
-  );
+  const url = URL.createObjectURL(photo);
+  try {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    const { naturalWidth: width, naturalHeight: height } = image;
+    const scale = Math.min(1, LONGEST_SIDE / Math.max(width, height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(width * scale));
+    canvas.height = Math.max(1, Math.round(height * scale));
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("no canvas");
+    context.fillStyle = "#fff"; // behind a transparent PNG
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    return await new Promise((resolve, reject) =>
+      canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("no image"))), "image/jpeg", 0.85),
+    );
+  } finally {
+    URL.revokeObjectURL(url);
+  }
 }

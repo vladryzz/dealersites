@@ -4,13 +4,17 @@ import { errorCode } from "@/credit/error-code";
 import { purgeCreditApps } from "@/credit/purge";
 
 export const dynamic = "force-dynamic";
-/** Applications that are left when the time runs out are still due on the next run. */
+/** The purge stops by itself before this. */
 export const maxDuration = 300;
 
 export async function GET(request: NextRequest) {
   if (!isCronRequest(request)) return new NextResponse("Unauthorized", { status: 401 });
   try {
-    return NextResponse.json(await purgeCreditApps());
+    const counts = await purgeCreditApps();
+    const isComplete = counts.failed === 0 && counts.left === 0;
+    // A failed job is what the host's monitoring sees.
+    if (!isComplete) console.error("Purge incomplete", counts);
+    return NextResponse.json(counts, { status: isComplete ? 200 : 500 });
   } catch (error) {
     const code = errorCode(error);
     console.error("Purge stopped", { code });

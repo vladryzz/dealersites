@@ -59,10 +59,11 @@ async function submit(input: CreditAppInput, dealer: DealerConfig): Promise<Subm
   if (answer) return answer.ok ? { ok: true, leadId: answer.lead.id } : answer;
 
   const creditAppId = randomUUID();
+  const owner = { dealerSlug: dealer.slug, creditAppId };
   const idScanKey = scan.file && `id-scans/${dealer.slug}/${creditAppId}`;
   if (scan.file && idScanKey) {
     try {
-      await storeIdScan(idScanKey, scan.file.bytes, scan.file.contentType);
+      await storeIdScan(idScanKey, owner, scan.file.bytes, scan.file.contentType);
     } catch (error) {
       // It may have arrived all the same. Its note stays, so the purge deletes it.
       console.error("ID scan could not be stored", { dealer: dealer.slug, code: errorCode(error) });
@@ -75,7 +76,7 @@ async function submit(input: CreditAppInput, dealer: DealerConfig): Promise<Subm
     ...details,
     authorization: { text: details.authorization, agreedAt: new Date(now).toISOString() },
   };
-  const encrypted = encryptPII(stored);
+  const encrypted = encryptPII(stored, { kind: "credit-app", ...owner });
   const { result, isNew } = await saveOnce(form, async (tx) => {
     // Fails if the purge took the upload for a stray one.
     if (idScanKey) await tx.idScanUpload.delete({ where: { key: idScanKey } });

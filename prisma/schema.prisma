@@ -119,11 +119,12 @@ model Lead {
 model CreditApp {
   id         String    @id @default(cuid())
   leadId     String    @unique
-  /// Base64 AES-GCM payload. Empty once purged.
+  /// Base64 AES-GCM payload. Empty once its time is up, also while the ID scan can't be deleted yet.
   encrypted  String
   /// Where the encrypted ID scan is stored.
   idScanKey  String?
   purgeAfter DateTime
+  /// Set once both the payload and the ID scan are gone.
   purgedAt   DateTime?
 
   // Restrict: a lead with a credit app is never silently deleted.

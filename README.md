@@ -92,8 +92,10 @@ seconds is left to the run that its form started. To retry one right away, set i
 the past.
 
 `purge-pii` deletes credit applications and ID scans 90 days after they were sent, and scans whose application
-was never saved. It answers with counts, such as `{"purged":2,"strayScans":0,"failed":0}`. What failed is tried
-again on the next run.
+was never saved. It answers with counts, such as
+`{"cleared":2,"scansDeleted":1,"strayScans":0,"failed":0,"left":0,"codes":[]}`, where `left` is what it had no
+time for. If anything failed or was left, the status is 500 and the next run tries it again. The application
+itself is cleared even if its scan can't be deleted yet.
 
 ## Tests
 

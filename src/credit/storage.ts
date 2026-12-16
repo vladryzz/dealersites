@@ -2,7 +2,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { prisma } from "@/db/client";
 import { deleteObject, getObjectText, putObjectText } from "@/storage/bucket";
-import { decryptPII, encryptPII } from "./crypto";
+import { decryptPII, encryptPII, type PiiContext } from "./crypto";
 import type { ScanType } from "./scan";
 
 // ID scans, encrypted before they leave this process. `IdScanUpload` notes every upload that no credit
@@ -29,9 +29,13 @@ function localFile(key: string): string | null {
   return path.join(process.cwd(), isE2e ? ".id-scans-e2e" : ".id-scans", `${key.replace(/[^\w-]+/g, "-")}.txt`);
 }
 
+/** The application a scan belongs to. Its scan can't be read as any other's. */
+type ScanOwner = Omit<PiiContext, "kind">;
+const scanContext = ({ dealerSlug, creditAppId }: ScanOwner): PiiContext => ({ kind: "id-scan", dealerSlug, creditAppId });
+
 /** Encrypts a scan and stores it. From then on it must end up in a credit application or be discarded. */
-export async function storeIdScan(key: string, bytes: Buffer, contentType: ScanType): Promise<void> {
-  const payload = encryptPII({ contentType, data: bytes.toString("base64") });
+export async function storeIdScan(key: string, owner: ScanOwner, bytes: Buffer, contentType: ScanType): Promise<void> {
+  const payload = encryptPII({ contentType, data: bytes.toString("base64") }, scanContext(owner));
   const file = localFile(key);
   await prisma.idScanUpload.create({ data: { key } });
   if (!file) return putObjectText(key, payload);
@@ -39,10 +43,10 @@ export async function storeIdScan(key: string, bytes: Buffer, contentType: ScanT
   await writeFile(file, payload, { flag: "wx", mode: 0o600 });
 }
 
-export async function readIdScan(key: string): Promise<{ contentType: ScanType; data: Buffer }> {
+export async function readIdScan(key: string, owner: ScanOwner): Promise<{ contentType: ScanType; data: Buffer }> {
   const file = localFile(key);
   const payload = file ? await readFile(file, "utf8") : await getObjectText(key);
-  const { contentType, data } = decryptPII<{ contentType: ScanType; data: string }>(payload);
+  const { contentType, data } = decryptPII<{ contentType: ScanType; data: string }>(payload, scanContext(owner));
   return { contentType, data: Buffer.from(data, "base64") };
 }
 

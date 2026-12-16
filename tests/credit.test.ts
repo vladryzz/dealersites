@@ -88,7 +88,9 @@ async function errorsOf(input: unknown) {
   const result = await submitCreditApp(input as CreditAppInput);
   return result.ok ? {} : result.errors;
 }
-const details = (lead: Awaited<ReturnType<typeof submitted>>) => decryptPII<CreditAppDetails>(lead.creditApp!.encrypted);
+const ownerOf = (lead: Awaited<ReturnType<typeof submitted>>) => ({ dealerSlug: lead.dealerSlug, creditAppId: lead.creditApp!.id });
+const details = (lead: Awaited<ReturnType<typeof submitted>>) =>
+  decryptPII<CreditAppDetails>(lead.creditApp!.encrypted, { kind: "credit-app", ...ownerOf(lead) });
 
 beforeEach(async () => {
   await resetDb();
@@ -107,31 +109,40 @@ afterEach(() => {
 });
 
 describe("encryption", () => {
+  const CONTEXT = { kind: "credit-app", dealerSlug: "aamotorpdx", creditAppId: "app-1" } as const;
+
   test("encrypt/decrypt round-trips; ciphertext lacks plaintext", () => {
     const value = { ssn: SPECIMEN_SSN, name: "Zoë", nested: [1, null] };
-    const payload = encryptPII(value);
-    expect(decryptPII(payload)).toEqual(value);
+    const payload = encryptPII(value, CONTEXT);
+    expect(decryptPII(payload, CONTEXT)).toEqual(value);
     expect(payload).toMatch(/^[A-Za-z0-9+/]+=*$/);
     expect(payload + Buffer.from(payload, "base64").toString("latin1")).not.toContain("219");
-    expect(encryptPII(value)).not.toBe(payload); // a new IV each time
+    expect(encryptPII(value, CONTEXT)).not.toBe(payload); // a new IV each time
     // base64(iv | tag | ciphertext)
     expect(Buffer.from(payload, "base64")).toHaveLength(12 + 16 + Buffer.byteLength(JSON.stringify(value)));
   });
 
   test("tampered payload throws", () => {
-    const bytes = Buffer.from(encryptPII({ ssn: SPECIMEN_SSN }), "base64");
+    const bytes = Buffer.from(encryptPII({ ssn: SPECIMEN_SSN }, CONTEXT), "base64");
     for (const position of [0, 12, 28, bytes.length - 1]) {
       const changed = Buffer.from(bytes);
       changed[position] ^= 1;
-      expect(() => decryptPII(changed.toString("base64"))).toThrow("Could not decrypt");
+      expect(() => decryptPII(changed.toString("base64"), CONTEXT)).toThrow("Could not decrypt");
     }
-    for (const bad of ["", "AAAA", bytes.subarray(0, 20).toString("base64")]) expect(() => decryptPII(bad)).toThrow("Could not decrypt");
+    for (const bad of ["", "AAAA", bytes.subarray(0, 20).toString("base64")]) expect(() => decryptPII(bad, CONTEXT)).toThrow("Could not decrypt");
+  });
+
+  test("a payload opens only as what it was made for", () => {
+    const payload = encryptPII({ a: 1 }, CONTEXT);
+    for (const other of [{ kind: "id-scan" }, { dealerSlug: "other" }, { creditAppId: "app-2" }, { dealerSlug: "aamotorpdxapp", creditAppId: "-1" }] as const) {
+      expect(() => decryptPII(payload, { ...CONTEXT, ...other })).toThrow("Could not decrypt");
+    }
   });
 
   test("another key cannot decrypt", () => {
-    const payload = encryptPII({ a: 1 });
+    const payload = encryptPII({ a: 1 }, CONTEXT);
     vi.stubEnv("PII_ENCRYPTION_KEY", Buffer.alloc(32, 7).toString("base64"));
-    expect(() => decryptPII(payload)).toThrow("Could not decrypt");
+    expect(() => decryptPII(payload, CONTEXT)).toThrow("Could not decrypt");
   });
 
   test.each([
@@ -146,7 +157,7 @@ describe("encryption", () => {
   ])("a key that is %s is refused, and not quoted", (_, key) => {
     vi.stubEnv("PII_ENCRYPTION_KEY", key);
     expect(isPiiKeyReady()).toBe(false);
-    for (const use of [() => encryptPII({}), () => keyedHash("x"), () => decryptPII("x")]) {
+    for (const use of [() => encryptPII({}, CONTEXT), () => keyedHash("x"), () => decryptPII("x", CONTEXT)]) {
       expect(use).toThrow(/PII_ENCRYPTION_KEY|Could not decrypt/);
       if (key) expect(use).not.toThrow(key);
     }
@@ -429,10 +440,21 @@ describe("ID scan", () => {
       expect(text).not.toContain(SCAN_MARK);
       expect(text).not.toContain(Buffer.from(SCAN_MARK).toString("base64").slice(0, 12));
     }
-    const scan = await readIdScan(key);
+    const scan = await readIdScan(key, ownerOf(lead));
     expect(scan.contentType).toBe(contentType);
     expect(scan.data).toEqual(Buffer.from(await scans[kind]().arrayBuffer()));
     expect(await prisma.idScanUpload.count()).toBe(0);
+  });
+
+  test("details and scans swapped between two applications don't open", async () => {
+    const [a, b] = [await submitted(application({ idScan: scans.jpeg() })), await submitted(application({ idScan: scans.png() }))];
+    const [keyA, keyB] = [a.creditApp!.idScanKey!, b.creditApp!.idScanKey!];
+    expect(() => details({ ...a, creditApp: { ...a.creditApp!, encrypted: b.creditApp!.encrypted } })).toThrow("Could not decrypt");
+    await expect(readIdScan(keyB, ownerOf(a))).rejects.toThrow("Could not decrypt"); // the row points to the other scan
+    bucket.objects.set(keyA, bucket.objects.get(keyB)!);
+    await expect(readIdScan(keyA, ownerOf(a))).rejects.toThrow("Could not decrypt"); // the file was replaced
+    bucket.objects.set(keyB, a.creditApp!.encrypted);
+    await expect(readIdScan(keyB, ownerOf(b))).rejects.toThrow("Could not decrypt");
   });
 
   test.each([
@@ -464,10 +486,11 @@ describe("ID scan", () => {
 
     test("keeps encrypted files and deletes them, twice without complaint", async () => {
       const key = "id-scans/aamotorpdx/some-id";
-      await storeIdScan(key, Buffer.from(SCAN_MARK), "application/pdf");
+      const owner = { dealerSlug: "aamotorpdx", creditAppId: "some-id" };
+      await storeIdScan(key, owner, Buffer.from(SCAN_MARK), "application/pdf");
       const [name] = await readdir(folder);
       expect(await readFile(path.join(folder, name), "utf8")).not.toContain(SCAN_MARK);
-      expect((await readIdScan(key)).data.toString()).toBe(SCAN_MARK);
+      expect((await readIdScan(key, owner)).data.toString()).toBe(SCAN_MARK);
       await deleteIdScan(key);
       await deleteIdScan(key);
       expect(await readdir(folder)).toEqual([]);
@@ -475,7 +498,7 @@ describe("ID scan", () => {
     });
 
     test("refuses to run in production, and an unknown setting", async () => {
-      const store = () => storeIdScan("id-scans/a/b", Buffer.from("x"), "application/pdf");
+      const store = () => storeIdScan("id-scans/a/b", { dealerSlug: "a", creditAppId: "b" }, Buffer.from("x"), "application/pdf");
       vi.stubEnv("VERCEL", "1");
       await expect(store()).rejects.toMatchObject({ code: "file_storage_in_production" });
       vi.stubEnv("VERCEL", "");
@@ -602,6 +625,26 @@ describe("purge", () => {
   const result = async () => (await run()).json();
   const overdue = (id: string) => prisma.creditApp.update({ where: { id }, data: { purgeAfter: new Date(Date.now() - 1000) } });
 
+  const DONE = { cleared: 0, scansDeleted: 0, strayScans: 0, failed: 0, left: 0, codes: [] };
+
+  /** An application whose time is up, with or without a scan, made without the form and its hourly limit. */
+  async function dueApp(id: string, hasScan = true) {
+    const idScanKey = hasScan ? `id-scans/aamotorpdx/${id}` : null;
+    if (idScanKey) bucket.objects.set(idScanKey, "x");
+    await prisma.lead.create({
+      data: {
+        dealerSlug: "aamotorpdx", type: "FINANCE", idempotencyKey: `made-from-${id}`, firstName: "T", lastName: "M", email: "t@example.com",
+        creditApp: { create: { id, encrypted: "secret", idScanKey, purgeAfter: new Date(Date.now() - 1000) } },
+      },
+    });
+  }
+  async function strayScan(id: string) {
+    const key = `id-scans/aamotorpdx/${id}`;
+    bucket.objects.set(key, "x");
+    await prisma.idScanUpload.create({ data: { key, createdAt: new Date(Date.now() - 2 * HOUR) } });
+  }
+  const secretsLeft = () => prisma.creditApp.count({ where: { NOT: { encrypted: "" } } });
+
   beforeEach(() => vi.stubEnv("CRON_SECRET", "s3cret-value"));
 
   test("refuses a request without the secret", async () => {
@@ -615,7 +658,7 @@ describe("purge", () => {
     const due = await submitted(application({ idScan: scans.jpeg() }));
     const later = await submitted(application({ idScan: scans.png() }));
     await overdue(due.creditApp!.id);
-    expect(await result()).toEqual({ purged: 1, strayScans: 0, failed: 0 });
+    expect(await result()).toEqual({ ...DONE, cleared: 1, scansDeleted: 1 });
 
     expect(await prisma.creditApp.findUnique({ where: { id: due.creditApp!.id } })).toMatchObject({
       encrypted: "", idScanKey: null, purgedAt: expect.any(Date),
@@ -634,34 +677,134 @@ describe("purge", () => {
     await overdue(creditApp!.id);
     await Promise.all([run(), run()]);
     const purged = await prisma.creditApp.findFirstOrThrow();
-    expect(await result()).toEqual({ purged: 0, strayScans: 0, failed: 0 });
+    expect(await result()).toEqual(DONE);
     expect(await prisma.creditApp.findFirstOrThrow()).toEqual(purged);
   });
 
-  test("one failure doesn't stop the others, and is tried again on the next run", async () => {
-    const stuck = await submitted(application({ idScan: scans.jpeg() }));
-    const fine = await submitted(application({ idScan: scans.png() }));
-    for (const { creditApp } of [stuck, fine]) await overdue(creditApp!.id);
+  test("without a scan it is done in one go", async () => {
+    await dueApp("plain", false);
+    const response = await run();
+    expect([response.status, await response.json()]).toEqual([200, { ...DONE, cleared: 1 }]);
+    expect(await prisma.creditApp.findFirstOrThrow()).toMatchObject({ encrypted: "", purgedAt: expect.any(Date) });
+  });
+
+  test("one failure doesn't stop the others", async () => {
+    for (const id of ["stuck", "fine"]) await dueApp(id);
     bucket.remove.mockImplementation((key: string) => {
-      if (key === stuck.creditApp!.idScanKey) throw new Error(`cannot delete ${SENSITIVE.join(" ")}`);
+      if (key.endsWith("stuck")) throw new Error(`cannot delete ${SENSITIVE.join(" ")}`);
     });
-    const output = await outputOf(async () => expect(await result()).toEqual({ purged: 1, strayScans: 0, failed: 1 }));
-    expect(output).toContain(stuck.creditApp!.id);
+    const output = await outputOf(async () => {
+      const response = await run();
+      expect([response.status, await response.json()]).toEqual([500, { ...DONE, cleared: 2, scansDeleted: 1, failed: 1, codes: ["Error"] }]);
+    });
+    expect(output).toContain("stuck");
     expect(leaks(output)).toEqual([]);
-    // Its scan is still there, so it doesn't count as purged.
-    expect((await prisma.creditApp.findUnique({ where: { id: stuck.creditApp!.id } }))?.purgedAt).toBeNull();
+  });
+
+  test("when no scan can be deleted, all details go all the same, and the next run deletes the scans", async () => {
+    for (const id of ["a", "b", "c"]) await dueApp(id);
+    await dueApp("plain", false);
+    await strayScan("stray");
+    bucket.remove.mockRejectedValue(Object.assign(new Error("down"), { name: "ServiceUnavailable" }));
+    await outputOf(async () => {
+      const response = await run();
+      expect([response.status, await response.json()]).toEqual([500, { ...DONE, cleared: 4, failed: 4, codes: ["ServiceUnavailable"] }]);
+    });
+    for (const { id, leadId, encrypted, idScanKey, purgedAt } of await prisma.creditApp.findMany()) {
+      expect(encrypted).toBe("");
+      expect((await prisma.lead.findUniqueOrThrow({ where: { id: leadId } })).idempotencyKey).toBe(`purged:${leadId}`);
+      // The key stays until the scan is gone, and until then the application doesn't count as purged.
+      if (id === "plain") expect(purgedAt).not.toBeNull();
+      else expect([idScanKey, purgedAt]).toEqual([`id-scans/aamotorpdx/${id}`, null]);
+    }
 
     bucket.remove.mockReset();
-    expect(await result()).toEqual({ purged: 1, strayScans: 0, failed: 0 });
+    const response = await run();
+    expect([response.status, await response.json()]).toEqual([200, { ...DONE, scansDeleted: 3, strayScans: 1 }]);
     expect(bucket.objects.size).toBe(0);
+    expect(await prisma.creditApp.count({ where: { OR: [{ purgedAt: null }, { idScanKey: { not: null } }] } })).toBe(0);
+    expect(await result()).toEqual(DONE);
+  });
+
+  test("details that can't be cleared are reported, and their scan waits for them", async () => {
+    await dueApp("a");
+    vi.spyOn(prisma, "$transaction").mockRejectedValueOnce(Object.assign(new Error("x"), { code: "P2034" }));
+    await outputOf(async () => {
+      const response = await run();
+      expect([response.status, await response.json()]).toEqual([500, { ...DONE, failed: 1, codes: ["P2034"] }]);
+    });
+    expect(await result()).toEqual({ ...DONE, cleared: 1, scansDeleted: 1 });
+  });
+
+  describe("while the bucket hangs", () => {
+    const LIMIT = 10_000; // what bucket.ts allows one deletion
+    const isStuck = (key: string) => key.includes("stuck");
+    let hanging: number; // how many deletions have started to hang
+    const hang = () => {
+      hanging++;
+      return new Promise((_, reject) => setTimeout(() => reject(new DOMException("", "TimeoutError")), LIMIT));
+    };
+    beforeEach(() => {
+      hanging = 0;
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      bucket.remove.mockImplementation((key: string) => (isStuck(key) ? hang() : undefined));
+    });
+
+    /** Runs the job on a fake clock that stands still during database work. */
+    async function timedRun() {
+      const start = Date.now();
+      let response: Response | undefined;
+      let seen = hanging;
+      await outputOf(async () => {
+        const running = run().then((r) => (response = r));
+        while (!response) {
+          for (let i = 0; !response && hanging === seen; i++) {
+            if (i > 20_000) throw new Error("Nothing happened");
+            await new Promise((resolve) => setImmediate(resolve));
+          }
+          if (response) break;
+          seen = hanging;
+          await vi.advanceTimersByTimeAsync(LIMIT);
+        }
+        await running;
+      });
+      return { status: response!.status, counts: await response!.json(), seconds: (Date.now() - start) / 1000 };
+    }
+
+    test("every due application is cleared first, and the run ends in time and says what is left", async () => {
+      for (let i = 0; i < 30; i++) await dueApp(`stuck-${i}`);
+      await dueApp("plain", false);
+      let leftAtFirstDeletion: number | undefined;
+      bucket.remove.mockImplementation(async () => {
+        leftAtFirstDeletion ??= await secretsLeft();
+        return hang();
+      });
+      const { status, counts, seconds } = await timedRun();
+      expect(leftAtFirstDeletion).toBe(0);
+      expect(status).toBe(500);
+      expect(counts).toEqual({ ...DONE, cleared: 31, failed: 24, left: 6, codes: ["TimeoutError"] });
+      expect(seconds).toBe(240); // the host allows 300
+    });
+
+    test("the same hanging scans don't keep the others from being deleted", async () => {
+      for (let i = 0; i < 20; i++) await dueApp(`stuck-${i}`);
+      for (let i = 0; i < 10; i++) await strayScan(`stuck-stray-${i}`);
+      await dueApp("fine");
+      await strayScan("fine-stray");
+      const others = () => [...bucket.objects.keys()].filter((key) => !isStuck(key)).length;
+      // Each run reaches each scan with a chance of about 3 in 4.
+      for (let i = 0; i < 15 && others() > 0; i++) expect((await timedRun()).seconds).toBeLessThanOrEqual(250);
+      expect(others()).toBe(0);
+      expect(await prisma.creditApp.findUniqueOrThrow({ where: { id: "fine" } })).toMatchObject({ idScanKey: null, purgedAt: expect.any(Date) });
+    }, 60_000);
   });
 
   test("removes an upload that a crash left without an application, but not one in progress", async () => {
-    await storeIdScan("id-scans/aamotorpdx/crashed", Buffer.from("x"), "application/pdf");
-    await storeIdScan("id-scans/aamotorpdx/in-progress", Buffer.from("x"), "application/pdf");
+    await storeIdScan("id-scans/aamotorpdx/crashed", { dealerSlug: "aamotorpdx", creditAppId: "crashed" }, Buffer.from("x"), "application/pdf");
+    await storeIdScan("id-scans/aamotorpdx/in-progress", { dealerSlug: "aamotorpdx", creditAppId: "in-progress" }, Buffer.from("x"), "application/pdf");
     await prisma.idScanUpload.update({ where: { key: "id-scans/aamotorpdx/crashed" }, data: { createdAt: new Date(Date.now() - 2 * HOUR) } });
     const kept = await submitted(application({ idScan: scans.jpeg() }));
-    expect(await result()).toEqual({ purged: 0, strayScans: 1, failed: 0 });
+    expect(await result()).toEqual({ ...DONE, strayScans: 1 });
     expect([...bucket.objects.keys()].sort()).toEqual(["id-scans/aamotorpdx/in-progress", kept.creditApp!.idScanKey].sort());
     expect(await prisma.idScanUpload.count()).toBe(1);
   });

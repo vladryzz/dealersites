@@ -2,7 +2,7 @@ import { ChevronDown, Eye, EyeOff } from "lucide-react";
 import { type InputHTMLAttributes, type ReactNode, useState } from "react";
 import { Checkbox } from "../Checkbox";
 import { CONTROL, errorProps, FieldError, FieldFrame } from "../Field";
-import { type StepProps, type TextName, tidy } from "./draft";
+import type { StepProps, TextName } from "./draft";
 
 // No field has a `name`, except radio buttons, which need one to work as a group. Should the browser
 // ever submit the form by itself, it has nothing to send.
@@ -18,7 +18,7 @@ type TextProps = FieldProps & Pick<InputHTMLAttributes<HTMLInputElement>, "type"
  * Browser and password manager extras stay off unless `autoComplete` asks for them. Some browsers
  * send what is typed to an online spelling checker, so that is off everywhere.
  */
-export function TextField({ draft, errors, change, name, label, note, className, hidden = false, autoComplete = "off", children, ...input }: TextProps) {
+export function TextField({ draft, errors, change, tidyUp, name, label, note, className, hidden = false, autoComplete = "off", children, ...input }: TextProps) {
   return (
     <FieldFrame id={name} label={label} note={note} error={errors[name]} className={className}>
       <div className="relative">
@@ -28,7 +28,7 @@ export function TextField({ draft, errors, change, name, label, note, className,
           id={name}
           value={draft[name]}
           onChange={(event) => change({ [name]: event.target.value })}
-          onBlur={() => change({ [name]: tidy(name, draft[name]) })}
+          onBlur={() => tidyUp(name)}
           autoComplete={autoComplete}
           autoCorrect="off"
           spellCheck={false}

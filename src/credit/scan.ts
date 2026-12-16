@@ -6,6 +6,7 @@ export const MAX_SCAN_BYTES = 4 * 1024 * 1024;
 export const SCAN_ERRORS = {
   tooLarge: "That file is over 4 MB. Choose a smaller one, or take a photo of your ID instead.",
   wrongType: "Use a photo (JPEG, PNG or HEIC) or a PDF.",
+  heic: "We can't open this HEIC photo here. Please choose a JPEG or PNG instead.",
   unreadable: "We could not open that file. Try another photo or a PDF.",
 };
 

@@ -30,7 +30,7 @@ export default async function PrivacyPage() {
               <p>
                 When you send a form, we store what you entered: your name, email address, message, and your phone number
                 if you gave one. We also store the vehicle you asked about, the details of a car you want to sell, and
-                whether you asked for texts. A credit application is stored differently, as described below.
+                whether you asked for texts. The rest of a credit application is stored differently, as described below.
               </p>
               <p>Please do not put Social Security numbers or other sensitive details in a message.</p>
             </>
@@ -75,13 +75,17 @@ export default async function PrivacyPage() {
               </p>
               <p>
                 All of that, including the photo or PDF, is encrypted before it is stored and deleted after 90 days. Your
-                name, email address and phone number are stored like those on any other form and are not covered by that
-                limit.
+                name, email address and phone number, and the fact that you applied, are stored like any other form: that
+                encryption and that limit do not cover them.
               </p>
               <p>
                 Our emails and DealerCenter get only your name, email address and phone number, and the fact that you
                 applied. The AI service gets only your first name and that fact. The dealership uses your application to
                 check your credit and verify your employment with its lenders, as you authorize on the form.
+              </p>
+              <p>
+                A photo is redrawn before it is sent, without the place and other data a camera stores with it. A PDF is
+                sent as it is.
               </p>
               <p>While you fill in the application, it stays in your browser&apos;s memory until you send it.</p>
             </>

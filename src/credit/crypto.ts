@@ -29,21 +29,29 @@ export function isPiiKeyReady(): boolean {
   }
 }
 
-export function encryptPII(obj: unknown): string {
+/**
+ * What a payload is and whose. It is checked on decryption, so a payload that was copied to another
+ * application, dealer or purpose doesn't open there.
+ */
+export type PiiContext = { kind: "credit-app" | "id-scan"; dealerSlug: string; creditAppId: string };
+
+const boundTo = ({ kind, dealerSlug, creditAppId }: PiiContext) => Buffer.from(JSON.stringify([kind, dealerSlug, creditAppId]));
+
+export function encryptPII(obj: unknown, context: PiiContext): string {
   const iv = randomBytes(IV_BYTES);
-  const cipher = createCipheriv(CIPHER, encryptionKey(), iv);
+  const cipher = createCipheriv(CIPHER, encryptionKey(), iv).setAAD(boundTo(context));
   const ciphertext = Buffer.concat([cipher.update(JSON.stringify(obj), "utf8"), cipher.final()]);
   return Buffer.concat([iv, cipher.getAuthTag(), ciphertext]).toString("base64");
 }
 
-/** What `encryptPII` was given. Throws if the payload was changed or belongs to another key. */
-export function decryptPII<T>(payload: string): T {
+/** What `encryptPII` was given. Throws if the payload was changed, or belongs to another key or context. */
+export function decryptPII<T>(payload: string, context: PiiContext): T {
   const key = encryptionKey();
   try {
     const bytes = Buffer.from(payload, "base64");
     const tag = bytes.subarray(IV_BYTES, IV_BYTES + TAG_BYTES);
     const decipher = createDecipheriv(CIPHER, key, bytes.subarray(0, IV_BYTES), { authTagLength: TAG_BYTES });
-    decipher.setAuthTag(tag);
+    decipher.setAAD(boundTo(context)).setAuthTag(tag);
     const text = Buffer.concat([decipher.update(bytes.subarray(IV_BYTES + TAG_BYTES)), decipher.final()]);
     return JSON.parse(text.toString("utf8")) as T;
   } catch {

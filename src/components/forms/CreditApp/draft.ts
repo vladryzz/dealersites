@@ -21,7 +21,10 @@ export type TextName = keyof typeof TEXTS;
 export type StepProps = {
   draft: Draft;
   errors: Record<string, string>;
+  /** For what the visitor enters. The fields lose their errors. */
   change: (values: Partial<Draft>) => void;
+  /** Writes a text in its usual form once the visitor leaves its field. Errors stay. */
+  tidyUp: (name: TextName) => void;
 };
 
 export const isUntouched = (draft: Draft) =>

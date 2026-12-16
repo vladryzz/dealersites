@@ -73,8 +73,8 @@ async function fillCredit(page: Page) {
   await press(page, "Continue");
 }
 /** From the first step to the review, without anything for the ID step. */
-async function fillAll(page: Page) {
-  await page.goto("/finance");
+async function fillAll(page: Page, open = () => page.goto("/finance") as Promise<unknown>) {
+  await open();
   await fillYou(page);
   await fillHome(page);
   await press(page, "Skip this step");
@@ -87,7 +87,8 @@ const confirmation = (page: Page) => main(page).getByText(CONFIRMATION);
 
 const stored = async () => {
   const app = await prisma.creditApp.findFirstOrThrow({ include: { lead: true } });
-  return { app, details: decryptPII<CreditAppDetails>(app.encrypted) };
+  const owner = { dealerSlug: app.lead.dealerSlug, creditAppId: app.id };
+  return { app, owner, details: decryptPII<CreditAppDetails>(app.encrypted, { kind: "credit-app", ...owner }) };
 };
 
 const emptyScans = () => rm(SCANS, { recursive: true, force: true });
@@ -188,11 +189,14 @@ test("a large ID photo is shrunk, loses its name, can be checked and arrives enc
   await expect(confirmation(page)).toBeVisible();
   expect((await names).text()).toBe("files: id.jpg");
 
-  const { app, details } = await stored();
+  const { app, owner, details } = await stored();
   expect(details.licenseNumber).toBe("ZQ4471902");
   const [name] = await readdir(SCANS);
   expect(name).toContain(app.id);
-  const { contentType, data } = decryptPII<{ contentType: string; data: string }>(await readFile(path.join(SCANS, name), "utf8"));
+  const { contentType, data } = decryptPII<{ contentType: string; data: string }>(await readFile(path.join(SCANS, name), "utf8"), {
+    kind: "id-scan",
+    ...owner,
+  });
   expect(contentType).toBe("image/jpeg");
   expect(Buffer.from(data, "base64").subarray(0, 3)).toEqual(Buffer.from([0xff, 0xd8, 0xff]));
   for (const step of ["reply", "adf", "alert"]) expect(await readEmail(app.leadId, step)).not.toMatch(SECRETS);
@@ -201,7 +205,7 @@ test("a large ID photo is shrunk, loses its name, can be checked and arrives enc
   await prisma.creditApp.update({ where: { id: app.id }, data: { purgeAfter: new Date(0) } });
   const purge = (secret: string) => page.request.get("/api/cron/purge-pii", { headers: { authorization: `Bearer ${secret}` } });
   expect((await purge("wrong")).status()).toBe(401);
-  expect(await (await purge("e2e-cron-secret")).json()).toEqual({ purged: 1, strayScans: 0, failed: 0 });
+  expect(await (await purge("e2e-cron-secret")).json()).toEqual({ cleared: 1, scansDeleted: 1, strayScans: 0, failed: 0, left: 0, codes: [] });
   expect(await readdir(SCANS)).toEqual([]);
   expect((await prisma.creditApp.findFirstOrThrow()).encrypted).toBe("");
 });
@@ -214,12 +218,22 @@ test("a PDF of almost 4 MB gets through, and a larger one is refused before it i
   await expect(main(page).getByText(/^That file is over 4 MB/)).toBeVisible();
   await expect(main(page).locator("#idScan")).toBeFocused();
   await addScan(page, pdf(4 * 1024 * 1024), "id.pdf");
-  await expect(main(page).getByRole("status")).toContainText("PDF added, 4.2 MB");
+  await expect(main(page).getByRole("status")).toContainText("PDF added, 4.0 MB");
   await press(page, "Save and review");
   await agree(page);
   await press(page, "Send application");
   await expect(confirmation(page)).toBeVisible();
   expect((await stored()).app.idScanKey).not.toBeNull();
+});
+
+test("a HEIC photo that the browser can't open is not sent as it is", async ({ page }) => {
+  await fillAll(page);
+  await press(page, "Edit Your ID");
+  await expect(main(page).locator("#idScan-help")).toHaveText("JPEG, PNG, HEIC or PDF. Large photos are made smaller. A PDF can be up to 4 MB.");
+  await addScan(page, Buffer.from("\0\0\0\x18ftypheic\0\0\0\0mif1heic, made in Testville"), "id.heic");
+  await expect(main(page).getByText("We can't open this HEIC photo here. Please choose a JPEG or PNG instead.")).toBeVisible();
+  await expect(main(page).locator("#idScan")).toBeFocused();
+  await expect(main(page).getByRole("status")).toHaveText("");
 });
 
 test("when the ID photo can't be stored, the application can go without it", async ({ page }) => {
@@ -266,6 +280,42 @@ test("errors appear at their fields, are announced and take focus", async ({ pag
   await expect(main(page).getByRole("radiogroup", { name: "Do you rent or own?" })).toHaveAccessibleDescription("Choose one");
   await page.keyboard.press("Space");
   await expect(main(page).getByRole("radio", { name: "Rent" })).toBeChecked();
+});
+
+test("errors stay until their field is really edited", async ({ page }) => {
+  await page.goto("/finance");
+  const invalid = main(page).locator('[aria-invalid="true"]');
+  const alert = main(page).getByRole("alert");
+  await press(page, "Continue");
+  await expect(invalid).toHaveCount(4);
+  for (let i = 0; i < 8; i++) await page.keyboard.press("Tab");
+  await expect(invalid).toHaveCount(4);
+  await expect(alert).toHaveText("Please check the marked fields below.");
+
+  // Leaving a field may write its value differently, which fixes nothing.
+  const dob = field(page, /^Date of birth/);
+  await dob.fill("01012020");
+  await dob.press("Enter");
+  await expect(invalid).toHaveCount(4);
+  await dob.focus();
+  await page.keyboard.press("Tab");
+  await expect(dob).toHaveValue("01/01/2020");
+  await expect(dob).toHaveAccessibleDescription("You must be at least 18 to apply");
+
+  await fillYou(page);
+  await fillHome(page);
+  await press(page, "Skip this step");
+  await fillWork(page);
+  const ssn = main(page).getByRole("textbox", { name: "Social Security number" });
+  for (const typed of ["", "900-12-3456"]) {
+    await ssn.fill(typed);
+    await press(page, "Continue");
+    await expect(invalid).toHaveCount(2);
+    await field(page, /^Down payment/).focus();
+    for (let i = 0; i < 4; i++) await page.keyboard.press("Tab");
+    await expect(invalid).toHaveCount(2);
+    await expect(alert).toHaveText("Please check the marked fields below.");
+  }
 });
 
 test("Back and Edit keep what was entered", async ({ page }) => {
@@ -321,10 +371,17 @@ test("a double click sends one application", async ({ page }) => {
     }
     await route.continue();
   });
+  await field(page, "I have a car to trade in").check();
+  await field(page, "Year").fill("2015");
+  await field(page, "Make").fill("Subaru");
+  await field(page, "Model").fill("Outbackish");
+  await field(page, "Mileage").fill("98,765");
   await agree(page);
   await main(page).getByRole("button", { name: "Send application" }).dblclick();
   const sending = main(page).getByRole("button", { name: "Sending…" });
   await expect(sending).toHaveAttribute("aria-disabled", "true");
+  for (const label of ["Year", "Make", "Model", "Mileage", "I have a car to trade in"]) await expect(field(page, label)).toBeDisabled();
+  await expect(main(page).locator("#authorization")).toBeDisabled();
   await sending.click({ force: true });
   await expect(confirmation(page)).toBeVisible();
   expect(requests).toBe(1);
@@ -345,6 +402,7 @@ test("a lost answer keeps the form, and sending it again confirms the same appli
   await press(page, "Send application");
   await expect(main(page).getByRole("alert")).toContainText(`call us at ${PHONE}`);
   await expect(main(page).getByRole("alert").locator("[data-form-error]")).toBeFocused();
+  await expect(main(page).locator("#authorization")).toBeEnabled();
   expect(await prisma.lead.count()).toBe(1);
   await press(page, "Send application");
   await expect(confirmation(page)).toBeVisible();
@@ -383,7 +441,23 @@ test("leaving with entries asks first, and nothing is there after coming back", 
   await expect(field(page, "First name")).toHaveValue("");
 });
 
-test("after sending, the page can be left without a question", async ({ page }) => {
+for (const [how, isLink] of [["a link", true], ["its address", false]] as const) {
+  test(`opened by ${how}, after sending the first Back goes to the page before, without a question`, async ({ page }) => {
+    let asked = 0;
+    page.on("dialog", (dialog) => (asked++, dialog.accept()));
+    await page.goto("/faq");
+    await fillAll(page, isLink ? () => page.getByRole("banner").getByRole("link", { name: "Financing" }).click() : undefined);
+    await agree(page);
+    await press(page, "Send application");
+    await expect(confirmation(page)).toBeVisible();
+    await page.evaluate(() => history.back());
+    await expect(page).toHaveURL("/faq");
+    await expect(page.getByRole("heading", { level: 1 })).not.toHaveText("Apply for financing");
+    expect(asked).toBe(0);
+  });
+}
+
+test("after sending, a link leaves without a question", async ({ page }) => {
   let asked = 0;
   page.on("dialog", (dialog) => (asked++, dialog.accept()));
   await fillAll(page);
@@ -393,6 +467,63 @@ test("after sending, the page can be left without a question", async ({ page }) 
   await page.getByRole("banner").getByRole("link", { name: "Visit" }).click();
   await expect(page).toHaveURL("/visit");
   expect(asked).toBe(0);
+});
+
+test("a page from the browser's memory starts over, also after sending", async ({ page }) => {
+  // What the browser does when it brings the page back for the next person.
+  const comeBack = () => page.evaluate(() => void window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
+  await page.goto("/finance");
+  await fillYou(page);
+  await comeBack();
+  await expect(heading(page, "About you")).toBeVisible();
+  await expect(field(page, "First name")).toHaveValue("");
+
+  await fillAll(page);
+  await agree(page);
+  await press(page, "Send application");
+  await expect(confirmation(page)).toBeVisible();
+  await comeBack();
+  await expect(heading(page, "About you")).toBeVisible();
+  expect(await page.content()).not.toMatch(/Testy|testy@/);
+});
+
+test.describe("what the page says about the details", () => {
+  const NOTE = "Everything except your name, email address and phone number is encrypted before we save it, including the photo of your ID.";
+  const steps = (page: Page) => main(page).getByText("Six short steps.");
+  const policyLine = (page: Page) => main(page).getByRole("link", { name: "How we handle your details" });
+
+  test("on a phone it is there in full on the first step, and then the form comes first", async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.goto("/finance");
+    await expect(main(page).getByText(NOTE)).toBeVisible();
+    await expect(policyLine(page)).toBeHidden();
+    await fillYou(page);
+    await expect(heading(page, "Your home")).toBeInViewport();
+    await expect(main(page).getByText(NOTE)).toBeHidden();
+    await expect(steps(page)).toBeHidden();
+    await expect(policyLine(page)).toBeVisible();
+    await expect(policyLine(page)).toHaveAttribute("href", "/privacy");
+    await expect(page.getByRole("heading", { level: 1, name: "Apply for financing" })).toBeAttached();
+    expect((await main(page).locator("form").boundingBox())!.y).toBeLessThan(200);
+    await press(page, "Back");
+    await expect(heading(page, "About you")).toBeInViewport();
+    await expect(main(page).getByText(NOTE)).toBeVisible();
+  });
+
+  test("on a wide screen it stays, and after sending nothing speaks of steps", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/finance");
+    await expect(steps(page)).toBeVisible();
+    await fillAll(page);
+    await expect(main(page).getByText(NOTE)).toBeVisible();
+    await expect(steps(page)).toBeVisible();
+    await expect(policyLine(page)).toBeHidden();
+    await agree(page);
+    await press(page, "Send application");
+    await expect(confirmation(page)).toBeVisible();
+    await expect(steps(page)).toBeHidden();
+    await expect(main(page).getByText(NOTE)).toBeVisible();
+  });
 });
 
 test("the page is never stored, and every page has the security headers", async ({ request }) => {

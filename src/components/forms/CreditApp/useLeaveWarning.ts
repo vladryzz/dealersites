@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 
 const QUESTION = "Leave this page? What you entered will be lost.";
 /** Marks the extra history entry that catches the Back button. */
@@ -6,9 +6,10 @@ const MARK = "unsentApplication";
 
 /** While `active`, asks before a reload, a closed tab, a link or the Back button throws the entries away. */
 export function useLeaveWarning(active: boolean): void {
-  useEffect(() => {
-    if (!active) return;
+  /** The part after # in the page's address when the extra entry was made. Null while there is none. */
+  const guardedHash = useRef<string | null>(null);
 
+  useEffect(() => {
     const onBeforeUnload = (event: BeforeUnloadEvent) => event.preventDefault();
 
     // Links inside the site don't unload the page. In the capture phase this runs before Next's router.
@@ -23,24 +24,30 @@ export function useLeaveWarning(active: boolean): void {
       event.stopPropagation();
     };
 
-    // The Back button first returns to this same page, from an entry made for that.
-    const { hash } = location;
-    const pushGuard = () => history.pushState({ ...history.state, [MARK]: true }, "");
-    if (!history.state?.[MARK]) pushGuard();
+    // The Back button first returns to this same page, from an entry made for that. Once there is
+    // nothing left to lose, it goes one further by itself.
+    const pushGuard = () => {
+      history.pushState({ ...history.state, [MARK]: true }, "");
+      guardedHash.current = location.hash;
+    };
     const onPopState = () => {
-      if (history.state?.[MARK] || location.hash !== hash) return;
-      if (!window.confirm(QUESTION)) return pushGuard();
-      window.removeEventListener("popstate", onPopState);
+      if (history.state?.[MARK] || location.hash !== guardedHash.current) return;
+      if (active && !window.confirm(QUESTION)) return pushGuard();
+      guardedHash.current = null;
       window.removeEventListener("beforeunload", onBeforeUnload);
       history.back();
     };
-
-    window.addEventListener("beforeunload", onBeforeUnload);
     window.addEventListener("popstate", onPopState);
-    document.addEventListener("click", onClick, true);
+
+    if (active) {
+      if (history.state?.[MARK]) guardedHash.current ??= location.hash;
+      else pushGuard();
+      window.addEventListener("beforeunload", onBeforeUnload);
+      document.addEventListener("click", onClick, true);
+    }
     return () => {
-      window.removeEventListener("beforeunload", onBeforeUnload);
       window.removeEventListener("popstate", onPopState);
+      window.removeEventListener("beforeunload", onBeforeUnload);
       document.removeEventListener("click", onClick, true);
     };
   }, [active]);

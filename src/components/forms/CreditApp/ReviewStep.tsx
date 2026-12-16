@@ -43,7 +43,9 @@ function sectionsOf(draft: Draft): { step: CreditStep; rows: Row[] }[] {
   ];
 }
 
-export function ReviewStep({ authorization, titles, onEdit, ...props }: StepProps & {
+export function ReviewStep({ isSending, authorization, titles, onEdit, ...props }: StepProps & {
+  /** Nothing can be changed then, because it would not be in what is sent. */
+  isSending: boolean;
   /** The exact wording that is agreed to. It names the Privacy Policy. */
   authorization: string;
   titles: Record<CreditStep, string>;
@@ -80,37 +82,39 @@ export function ReviewStep({ authorization, titles, onEdit, ...props }: StepProp
         ))}
       </div>
 
-      <div className="space-y-4">
-        <CheckField id="hasTrade" checked={draft.hasTrade} onChange={(hasTrade) => change({ hasTrade })}>
-          I have a car to trade in
-        </CheckField>
-        {draft.hasTrade && (
-          <div className={`${FIELD_GRID} step-in`}>
-            <TextField {...props} name="trade.year" label="Year" inputMode="numeric" />
-            <TextField {...props} name="trade.make" label="Make" />
-            <TextField {...props} name="trade.model" label="Model" />
-            <TextField {...props} name="trade.mileage" label="Mileage" inputMode="numeric" />
-          </div>
-        )}
-      </div>
+      <fieldset disabled={isSending} className="min-w-0 space-y-6 transition-opacity disabled:opacity-70">
+        <div className="space-y-4">
+          <CheckField id="hasTrade" checked={draft.hasTrade} onChange={(hasTrade) => change({ hasTrade })}>
+            I have a car to trade in
+          </CheckField>
+          {draft.hasTrade && (
+            <div className={`${FIELD_GRID} step-in`}>
+              <TextField {...props} name="trade.year" label="Year" inputMode="numeric" />
+              <TextField {...props} name="trade.make" label="Make" />
+              <TextField {...props} name="trade.model" label="Model" />
+              <TextField {...props} name="trade.mileage" label="Mileage" inputMode="numeric" />
+            </div>
+          )}
+        </div>
 
-      <div className="rounded-lg bg-well p-4">
-        <CheckField id="authorization" checked={draft.agreed} onChange={(agreed) => change({ agreed })} error={errors.authorization}>
-          {beforePolicy}
-          <Link
-            href="/privacy"
-            target="_blank"
-            aria-describedby="policy-note"
-            className="font-medium underline underline-offset-4 hover:no-underline"
-          >
-            Privacy Policy
-          </Link>
-          {afterPolicy}
-        </CheckField>
-        <span id="policy-note" hidden>
-          Opens in a new tab
-        </span>
-      </div>
+        <div className="rounded-lg bg-well p-4">
+          <CheckField id="authorization" checked={draft.agreed} onChange={(agreed) => change({ agreed })} error={errors.authorization}>
+            {beforePolicy}
+            <Link
+              href="/privacy"
+              target="_blank"
+              aria-describedby="policy-note"
+              className="font-medium underline underline-offset-4 hover:no-underline"
+            >
+              Privacy Policy
+            </Link>
+            {afterPolicy}
+          </CheckField>
+          <span id="policy-note" hidden>
+            Opens in a new tab
+          </span>
+        </div>
+      </fieldset>
     </div>
   );
 }

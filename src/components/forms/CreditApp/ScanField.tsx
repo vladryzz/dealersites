@@ -6,8 +6,9 @@ import type { ScanDraft } from "./draft";
 
 const ACCEPT = "image/jpeg,image/png,image/heic,image/heif,application/pdf,.heic,.heif";
 
-/** "1.2 MB" */
-const fileSize = (bytes: number) => (bytes < 100_000 ? `${Math.ceil(bytes / 1000)} KB` : `${(bytes / 1_000_000).toFixed(1)} MB`);
+const KB = 1024;
+/** "1.2 MB", counted like the limit in scan.ts. */
+const fileSize = (bytes: number) => (bytes < 100 * KB ? `${Math.ceil(bytes / KB)} KB` : `${(bytes / KB / KB).toFixed(1)} MB`);
 
 /** A photo of the visitor's ID: choose it, check that it can be read, or take it away again. */
 export function ScanField({ scan, error, onChoose, onRemove }: {
@@ -23,7 +24,7 @@ export function ScanField({ scan, error, onChoose, onRemove }: {
         Photo of your ID
       </label>
       <p id="idScan-help" className="text-ink-2">
-        JPEG, PNG, HEIC or PDF, up to 4 MB.
+        JPEG, PNG, HEIC or PDF. Large photos are made smaller. A PDF can be up to 4&nbsp;MB.
       </p>
       <div className="mt-1.5 rounded-[10px] border border-dashed border-line-strong p-3 has-aria-invalid:border-bad has-focus-visible:outline-2 has-focus-visible:outline-offset-3 has-focus-visible:outline-ink sm:p-4">
         {isReady && <ScanPreview key={`${scan.size}-${scan.lastModified}`} file={scan} />}
