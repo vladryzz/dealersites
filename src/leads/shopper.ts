@@ -178,12 +178,14 @@ const SPACE = "[^\\S\\n]";
 const SSN_SEPARATORS = ["[-\\u2010-\\u2014]", "\\.", "/"].map((mark) => `${SPACE}*${mark}${SPACE}*`);
 /** One tight dash and one space, in either order. "$12,500 12-2026" is a price and a month. */
 const MIXED_SSN = ["[-\\u2010-\\u2014]\\d{2}" + SPACE + "+", SPACE + "+\\d{2}[-\\u2010-\\u2014]"].join("|");
+/** "SSN", "S.S.N.", "SS#", "SS number", "Social Security". Not "SS" alone, which is also a Camaro. */
+const SSN_LABEL = `(?:ssn|s\\.${SPACE}?s\\.${SPACE}?n|s\\.?s\\.?${SPACE}*(?:#|(?:number|num|no)(?![a-z]))|soc(?:ial|\\.)?(?:${SPACE}*sec(?:urity)?)?)`;
 /**
  * "BMW 328 06-2012" and "$500 12-2026" end in a month and a year. Unless the words before say that it
  * is a Social Security number, they stay.
  */
 const NOT_MONTH_AND_YEAR =
-  `(?:(?<=\\b(?:ssn|social(?:${SPACE}+security)?)(?![a-z])[^\\d\\n]{0,20}\\d{3})|(?!${SPACE}+(?:0[1-9]|1[0-2])[-\\u2010-\\u2014](?:19|20)\\d\\d(?!\\d)))`;
+  `(?:(?<=\\b${SSN_LABEL}(?![a-z])[^\\d\\n]{0,20}(?:\\n\\s*)?\\d{3})|(?!${SPACE}+(?:0[1-9]|1[0-2])[-\\u2010-\\u2014](?:19|20)\\d\\d(?!\\d)))`;
 /** A Social Security number in three groups: "123-45-6789", "123 - 45 - 6789", "123.45.6789", "123-45 6789". */
 export const GROUPED_SSN = new RegExp(
   `(?<!\\d)\\d{3}(?:${[...SSN_SEPARATORS, `${SPACE}+`].map((between) => `${between}\\d{2}${between}`).join("|")}|(?<!\\d,\\d{3})${NOT_MONTH_AND_YEAR}(?:${MIXED_SSN}))\\d{4}(?!\\d)`,

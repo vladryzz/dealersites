@@ -326,6 +326,7 @@ describe("the request", () => {
     "Is it a 2018/2019/2020?", "Is it like the Chrysler 300 2014?", "It has 98,400 miles.", "Can I come at 2 on 12/20?",
     "I was born to drive, is the 2020 Civic still for sale?", "I was born 2 drive the 2020 Civic.", "We had a baby born in May, is the 2020 Civic safe?",
     "Is the BMW 328 06-2012 still there?", "I have $500 12-2026.",
+    "Is the Camaro SS 350 06-2012 still there?", "I won't send my SSN.\nIs the BMW 328 06-2012 still there?",
   ])("leaves %j alone", async (message) => expect(await cleaned(message)).toBe(message));
 
   test.each([
@@ -339,6 +340,10 @@ describe("the request", () => {
     ["SSN 123-45 6789", "SSN [number removed]"],
     ["SSN 123 45-6789", "SSN [number removed]"],
     ["SSN 123 06-2012", "SSN [number removed]"],
+    ["SS# 123 06-2012", "SS# [number removed]"],
+    ["SS number 123 06-2012", "SS number [number removed]"],
+    ["S.S.N. 123 06-2012", "S.S.N. [number removed]"],
+    ["SSN:\n123 06-2012", "SSN:\n[number removed]"],
   ])("a birth date ends after one date, and the number after it is its own: %j", async (message, expected) =>
     expect(await cleaned(message)).toBe(expected),
   );
