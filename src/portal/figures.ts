@@ -1,3 +1,4 @@
+import { STRAY_AFTER_MS } from "@/credit/purge";
 import { prisma } from "@/db/client";
 import { allDealers, type DealerConfig } from "@/dealers";
 import type { ImportRun } from "@/generated/prisma/client";
@@ -9,6 +10,15 @@ export const FIGURE_DAYS = 30;
 const HOUR_MS = 60 * 60 * 1000;
 /** Imports run every 3 hours (vercel.json), and one may start a little late. */
 const IMPORT_OVERDUE_MS = 3.5 * HOUR_MS;
+
+/**
+ * After this an unsent step is trouble, whatever its status says: a first run takes a minute at most, the
+ * retry job comes within the next, and its own run takes one too. A step is marked FAILED only after six
+ * attempts, and never if that job is dead.
+ */
+const LATE_MS = 3 * 60_000;
+/** The purge runs once a day, so whatever is this much over its time was missed by it. */
+const DELETION_OVERDUE_MS = 24 * HOUR_MS;
 
 /**
  * The figures of some leads. Null means that there is nothing to count. A lead without a reply is late
@@ -41,18 +51,41 @@ export function importState(last: Pick<ImportRun, "startedAt" | "ok"> | null, no
   return last.ok ? "ok" : "failed";
 }
 
+/** Credit applications and ID scans that the purge should have deleted more than a day ago. */
+async function overdueDeletions(dealerSlug: string, now: Date): Promise<number> {
+  const missed = now.getTime() - DELETION_OVERDUE_MS;
+  const applications = await prisma.creditApp.count({
+    where: { lead: { dealerSlug }, purgeAfter: { lt: new Date(missed) }, OR: [{ NOT: { encrypted: "" } }, { idScanKey: { not: null } }] },
+  });
+  // Scans that no application holds.
+  const strays = await prisma.idScanUpload.count({
+    where: { key: { startsWith: `id-scans/${dealerSlug}/` }, createdAt: { lt: new Date(missed - STRAY_AFTER_MS) } },
+  });
+  return applications + strays;
+}
+
 async function overviewOf(dealer: DealerConfig, now: Date) {
   const { slug: dealerSlug } = dealer;
   const newestRun = { orderBy: { startedAt: "desc" }, select: { startedAt: true, ok: true } } as const;
   const leads = await prisma.lead.findMany({
     where: { dealerSlug, createdAt: { gt: new Date(now.getTime() - FIGURE_DAYS * 24 * HOUR_MS) } },
-    select: { createdAt: true, replyStatus: true, replySentAt: true, replyUnclear: true, adfStatus: true, dealerAlertStatus: true },
+    select: { createdAt: true, replyStatus: true, replySentAt: true, replyUnclear: true, adfStatus: true, adfUnclear: true, dealerAlertStatus: true, alertUnclear: true },
+  });
+  // However old they are: an old one still needs somebody.
+  const lateLeads = await prisma.lead.count({
+    where: {
+      dealerSlug,
+      createdAt: { lt: new Date(now.getTime() - LATE_MS) },
+      OR: [{ replyStatus: "PENDING" }, { adfStatus: "PENDING" }, { dealerAlertStatus: "PENDING" }],
+    },
   });
   const lastImport = await prisma.importRun.findFirst({ where: { dealerSlug }, ...newestRun });
   const lastGood = await prisma.importRun.findFirst({ where: { dealerSlug, ok: true }, ...newestRun });
   return {
     dealer,
     ...leadFigures(leads, now),
+    lateLeads,
+    overdueDeletions: await overdueDeletions(dealerSlug, now),
     importState: importState(lastImport, now),
     lastImport: lastImport?.startedAt ?? null,
     lastGoodImport: lastGood?.startedAt ?? null,

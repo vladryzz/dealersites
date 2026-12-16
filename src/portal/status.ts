@@ -1,40 +1,47 @@
 import type { Lead } from "@/generated/prisma/client";
 import { formatDuration } from "./format";
 
-export type StepLead = Pick<Lead, "createdAt" | "replyStatus" | "replySentAt" | "replyUnclear" | "adfStatus" | "dealerAlertStatus">;
+export type StepLead = Pick<
+  Lead,
+  "createdAt" | "replyStatus" | "replySentAt" | "replyUnclear" | "adfStatus" | "adfUnclear" | "dealerAlertStatus" | "alertUnclear"
+>;
 
 /** "late": we are still trying. "failed": we gave up, and somebody has to act. */
 export type StepTone = "done" | "waiting" | "late" | "failed";
 /** `label` fits in a table; `detail` says what it means and what to do. */
 export type StepState = { name: string; tone: StepTone; label: string; detail: string };
 
+const MAYBE = "May not have arrived";
+
 /** A normal run is over by then. */
 const NORMAL_MS = 60_000;
 
 function replyState(lead: StepLead, isNew: boolean): Omit<StepState, "name"> {
-  const maybe = "The shopper may have received our reply, but we couldn't confirm it.";
+  const maybe = "The shopper may not have received our reply.";
   if (lead.replyStatus === "SENT") {
     const label = lead.replySentAt ? formatDuration(lead.replySentAt.getTime() - lead.createdAt.getTime()) : "Sent";
     return { tone: "done", label, detail: lead.replySentAt ? `Sent in ${label}.` : "Sent." };
   }
   if (lead.replyStatus === "FAILED") {
     return lead.replyUnclear
-      ? { tone: "failed", label: "Not confirmed", detail: `${maybe} Please contact them yourself.` }
-      : { tone: "failed", label: "Not answered", detail: "Our reply could not be sent. Please contact the shopper yourself." };
+      ? { tone: "failed", label: MAYBE, detail: `${maybe} Please email them yourself to be sure.` }
+      : { tone: "failed", label: "Not sent", detail: "The shopper got no reply from us. Please email or call them yourself." };
   }
   if (isNew) return { tone: "waiting", label: "Sending", detail: "Our reply is on its way." };
   return lead.replyUnclear
-    ? { tone: "late", label: "Not confirmed", detail: `${maybe} We are still trying.` }
-    : { tone: "late", label: "Not answered yet", detail: "Our reply hasn't gone out. We are still trying, but you can contact the shopper now." };
+    ? { tone: "late", label: MAYBE, detail: `${maybe} We are still trying.` }
+    : { tone: "late", label: "Not sent yet", detail: "Our reply hasn't gone out. We are still trying, but you can email or call the shopper now." };
 }
 
-function emailState(status: Lead["adfStatus"], isNew: boolean, texts: { sent: string; failed: string }): Omit<StepState, "name"> {
+type EmailTexts = { sent: string; notSent: string; maybe: string };
+function emailState(status: Lead["adfStatus"], isUnclear: boolean, isNew: boolean, texts: EmailTexts): Omit<StepState, "name"> {
   if (status === "SENT") return { tone: "done", label: "Sent", detail: texts.sent };
-  // Whether the last attempt arrived after all isn't known, so it isn't called "not sent".
-  if (status === "FAILED") return { tone: "failed", label: "Not confirmed", detail: texts.failed };
+  if (status === "FAILED") {
+    return isUnclear ? { tone: "failed", label: MAYBE, detail: texts.maybe } : { tone: "failed", label: "Not sent", detail: texts.notSent };
+  }
   return isNew
     ? { tone: "waiting", label: "Sending", detail: "On its way." }
-    : { tone: "late", label: "Trying again", detail: "It hasn't gone out yet. We are still trying." };
+    : { tone: "late", label: "Trying again", detail: "It didn't work the first time. We are still trying." };
 }
 
 /** What happened to a lead, in the order of the table's columns. */
@@ -43,17 +50,19 @@ export function stepStates(lead: StepLead, now = new Date()): StepState[] {
   return [
     { name: "Reply to the shopper", ...replyState(lead, isNew) },
     {
-      name: "Sent to DealerCenter",
-      ...emailState(lead.adfStatus, isNew, {
+      name: "Lead to DealerCenter",
+      ...emailState(lead.adfStatus, lead.adfUnclear, isNew, {
         sent: "DealerCenter's mailbox accepted it.",
-        failed: "We couldn't confirm that DealerCenter got this lead. Look there first, and add it yourself if it's missing.",
+        notSent: "DealerCenter didn't get this lead. Please enter it there yourself.",
+        maybe: "DealerCenter may not have this lead. Check there, and enter it yourself if it isn't there.",
       }),
     },
     {
       name: "Alert email",
-      ...emailState(lead.dealerAlertStatus, isNew, {
+      ...emailState(lead.dealerAlertStatus, lead.alertUnclear, isNew, {
         sent: "Sent to the dealership's alert address.",
-        failed: "We couldn't confirm that the alert email reached the dealership.",
+        notSent: "The dealership got no email about this lead. Make sure that somebody answers the shopper.",
+        maybe: "The dealership may have got no email about this lead. Make sure that somebody answers the shopper.",
       }),
     },
   ];

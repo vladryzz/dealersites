@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, test, vi } from "vit
 import { prisma } from "@/db/client";
 import type { User } from "@/generated/prisma/client";
 import { resetDb } from "./helpers/db";
-import { fakeRequest, nextHeaders, outcome } from "./helpers/request";
+import { consoleOf, fakeRequest, nextHeaders, outcome } from "./helpers/request";
 
 const compared = vi.hoisted(() => vi.fn());
 vi.mock("next/headers", () => nextHeaders());
@@ -23,7 +23,8 @@ const { passwordProblem } = await import("@/auth/password");
 const { safeReturnPath } = await import("@/auth/return-path");
 const { saveUser } = await import("@/auth/users");
 const { signIn } = await import("@/auth/sign-in");
-const { ATTEMPT_LIMITS, WINDOW_MS } = await import("@/auth/limit");
+const { ATTEMPT_LIMITS, startAttempt, WINDOW_MS } = await import("@/auth/limit");
+const { default: LoginPage } = await import("@/app/(platform)/login/page");
 const { POST: logoutRoute } = await import("@/app/(platform)/logout/route");
 
 const DEALER = { email: "pat@dealer.example", password: "quiet-harbor-52", role: "DEALER" as const, dealerSlug: "aamotorpdx" };
@@ -37,6 +38,12 @@ const tryTo = async (email: string, password: string) => {
 };
 async function failTimes(times: number, email = DEALER.email) {
   for (let i = 0; i < times; i++) expect(await tryTo(email, "wrong-password-1")).toBe("wrong");
+}
+/** Failed attempts at the dealer's account, each from an address of its own. Through the login they would take long. */
+async function failedElsewhere(count: number) {
+  await startAttempt({ email: DEALER.email, address: "198.51.100.1" });
+  const { accountKey, at } = await prisma.loginAttempt.findFirstOrThrow({ orderBy: { at: "desc" } });
+  await prisma.loginAttempt.createMany({ data: Array.from({ length: count - 1 }, (_, i) => ({ accountKey, addressKey: `elsewhere-${i}`, at })) });
 }
 const form = (fields: Record<string, string>) => {
   const data = new FormData();
@@ -175,11 +182,11 @@ describe("login limits", () => {
     expect([...ownBrowser.keys()]).toEqual(["browser"]);
 
     fakeRequest.cookies.clear();
-    for (let i = 0; i < ATTEMPT_LIMITS.account; i++) {
-      from(`198.51.100.${i}`);
-      expect(await tryTo(DEALER.email, "wrong-password-1")).toBe("wrong");
-    }
-    from("198.51.100.200");
+    expect(ATTEMPT_LIMITS.account).toBe(500);
+    await failedElsewhere(499);
+    expect(await startAttempt({ email: DEALER.email, address: "198.51.110.1" })).toBe(true);
+    expect(await startAttempt({ email: DEALER.email, address: "198.51.110.2" })).toBe(false);
+    from("198.51.110.200");
     expect(await tryTo(DEALER.email, DEALER.password)).toBe("blocked");
 
     for (const [name, cookie] of ownBrowser) fakeRequest.cookies.set(name, cookie);
@@ -204,6 +211,55 @@ describe("login limits", () => {
     expect(await tryTo(DEALER.email, DEALER.password)).toBe("blocked");
     from("2001:db8:1:3::1");
     expect(await tryTo(DEALER.email, DEALER.password)).toBe("in");
+  });
+
+  test("ten addresses that use up their own limits don't keep a new browser out", { timeout: 30_000 }, async () => {
+    for (let i = 0; i < 10; i++) {
+      for (let j = 0; j <= ATTEMPT_LIMITS.accountAndAddress; j++) await startAttempt({ email: DEALER.email, address: `198.51.100.${i}` });
+    }
+    expect(await prisma.loginAttempt.count()).toBe(50);
+    expect(await tryTo(DEALER.email, DEALER.password)).toBe("in");
+  });
+
+  test("neither does one customer with a whole /48 of IPv6 addresses", { timeout: 30_000 }, async () => {
+    const tries: boolean[] = [];
+    for (let i = 0; i < 30; i++) tries.push(await startAttempt({ email: DEALER.email, address: `2001:db8:1:${i.toString(16)}::1` }));
+    expect(tries.filter(Boolean)).toHaveLength(ATTEMPT_LIMITS.accountAndNetwork);
+    from("2001:db8:2::1"); // the neighbor
+    expect(await tryTo(DEALER.email, DEALER.password)).toBe("in");
+
+    // Nor can it go through many accounts.
+    let accounts = 0;
+    for (let i = 0; i < 90; i++) if (await startAttempt({ email: `user${i}@dealer.example`, address: `2001:db8:1:${i.toString(16)}::1` })) accounts++;
+    expect(accounts).toBe(ATTEMPT_LIMITS.network - ATTEMPT_LIMITS.accountAndNetwork);
+  });
+
+  test("on Vercel the address comes from Vercel's own header, whatever else is sent", async () => {
+    vi.stubEnv("VERCEL", "1");
+    for (let i = 0; i < ATTEMPT_LIMITS.accountAndAddress; i++) {
+      fakeRequest.open("/login", { "x-vercel-forwarded-for": "198.51.100.7", "x-forwarded-for": `203.0.113.${i}` });
+      await failTimes(1);
+    }
+    fakeRequest.open("/login", { "x-vercel-forwarded-for": "198.51.100.7", "x-forwarded-for": "203.0.113.99" });
+    expect(await tryTo(DEALER.email, DEALER.password)).toBe("blocked");
+    fakeRequest.open("/login", { "x-vercel-forwarded-for": "198.51.100.8", "x-forwarded-for": "203.0.113.99" });
+    expect(await tryTo(DEALER.email, DEALER.password)).toBe("in");
+  });
+
+  test("without an address strangers don't share a limit, the account's limit holds, and a code is logged", { timeout: 30_000 }, async () => {
+    for (const address of ["", "not an address"]) {
+      await prisma.loginAttempt.deleteMany();
+      from(address);
+      const output = await consoleOf(async () => {
+        await failTimes(ATTEMPT_LIMITS.accountAndAddress + 1);
+        for (let i = 0; i < ATTEMPT_LIMITS.address; i++) await tryTo(`user${i}@dealer.example`, "wrong-password-1");
+        expect(await tryTo("another@dealer.example", "wrong-password-1")).toBe("wrong");
+      });
+      expect(output).toContain("no_address");
+      expect(output).not.toMatch(/dealer\.example|not an address/);
+    }
+    await failedElsewhere(ATTEMPT_LIMITS.account);
+    await consoleOf(async () => expect(await tryTo(DEALER.email, DEALER.password)).toBe("blocked"));
   });
 
   test("simultaneous guesses don't get past the limit", async () => {
@@ -264,6 +320,49 @@ describe("sessions", () => {
   });
 });
 
+describe("logout", () => {
+  const session = "session";
+  test("ends the session on the server: a copied cookie is dead, on every device, and nobody else is signed out", async () => {
+    await saveUser(OWNER);
+    await login(OWNER.email, OWNER.password);
+    const owner = fakeRequest.cookies.get(session)!;
+    await login(DEALER.email, DEALER.password);
+    const copy = fakeRequest.cookies.get(session)!;
+    await login(DEALER.email, DEALER.password); // another device
+    await logout();
+    expect(fakeRequest.cookies.has(session)).toBe(false);
+    fakeRequest.cookies.set(session, copy);
+    expect(await currentUser()).toBeNull();
+    fakeRequest.cookies.set(session, owner);
+    expect(await currentUser()).toMatchObject({ role: "OWNER" });
+    fakeRequest.cookies.delete(session);
+    expect(await tryTo(DEALER.email, DEALER.password)).toBe("in");
+    expect(await currentUser()).toMatchObject({ role: "DEALER" });
+  });
+
+  test("a dead cookie can't sign anybody out", async () => {
+    await login(DEALER.email, DEALER.password);
+    const copy = fakeRequest.cookies.get(session)!;
+    await logout();
+    await login(DEALER.email, DEALER.password);
+    const fresh = fakeRequest.cookies.get(session)!;
+    fakeRequest.cookies.set(session, copy);
+    await logout();
+    fakeRequest.cookies.set(session, fresh);
+    expect(await currentUser()).not.toBeNull();
+  });
+
+  test("when the database is down the cookie goes all the same, and only a code is logged", async () => {
+    await login(DEALER.email, DEALER.password);
+    vi.spyOn(prisma.user, "updateMany").mockRejectedValueOnce(Object.assign(new Error(`secret ${DEALER.email}`), { code: "P1001" }));
+    const output = await consoleOf(() => logout());
+    vi.restoreAllMocks();
+    expect(fakeRequest.cookies.has(session)).toBe(false);
+    expect(output).toContain("P1001");
+    expect(output).not.toContain(DEALER.email);
+  });
+});
+
 describe("access", () => {
   test("without a session requireUser goes to the login and remembers the page", async () => {
     fakeRequest.open(PORTAL_LEAD);
@@ -306,6 +405,13 @@ describe("after login", () => {
     expect(await signedInTo({ ...DEALER, next: "" })).toBe("/portal");
     expect(await signedInTo({ ...OWNER, next: "" })).toBe("/admin");
     expect(await signedInTo({ ...OWNER, next: "/admin/dealers/aamotorpdx?before=abc" })).toBe("/admin/dealers/aamotorpdx?before=abc");
+  });
+
+  test("somebody who is signed in already goes there too", async () => {
+    await login(DEALER.email, DEALER.password);
+    const opened = (next?: string | string[]) => outcome(() => LoginPage({ searchParams: Promise.resolve({ next }) }));
+    expect(await opened(PORTAL_LEAD)).toBe(PORTAL_LEAD);
+    for (const next of ["/admin", "https://evil.example", [PORTAL_LEAD, "//evil.example"], undefined]) expect(await opened(next)).toBe("/portal");
   });
 
   test.each([

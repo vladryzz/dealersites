@@ -60,6 +60,8 @@ export function lead(type: LeadType, extra: Partial<Lead> = {}): Lead {
     replySubject: null,
     replyText: null,
     replyUnclear: false,
+    adfUnclear: false,
+    alertUnclear: false,
     adfText: null,
     alertSubject: null,
     alertText: null,

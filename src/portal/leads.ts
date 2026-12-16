@@ -1,4 +1,5 @@
 import { dealerScope, type SessionUser } from "@/auth/session";
+import { isExpired } from "@/credit/expired";
 import { prisma } from "@/db/client";
 import { isLeadId } from "@/leads/lead-id";
 
@@ -26,7 +27,8 @@ export async function listLeads(user: SessionUser, { before, dealerSlug }: { bef
     take: LEADS_PER_PAGE + 1,
     select: {
       id: true, type: true, firstName: true, lastName: true, tradeInfo: true, createdAt: true,
-      replyStatus: true, replySentAt: true, replyUnclear: true, adfStatus: true, dealerAlertStatus: true,
+      replyStatus: true, replySentAt: true, replyUnclear: true, adfStatus: true, adfUnclear: true,
+      dealerAlertStatus: true, alertUnclear: true,
       vehicle: { select: { year: true, make: true, model: true, trim: true } },
     },
   });
@@ -48,7 +50,9 @@ export async function getLead(user: SessionUser, id: string) {
   });
   if (!found) return null;
   const { creditApp, ...lead } = found;
-  const hasDetails = creditApp !== null && creditApp.encrypted !== "";
-  const scan = !creditApp?.idScanKey ? "none" : hasDetails ? "stored" : "deleting";
-  return { lead, application: creditApp && { hasDetails, scan, deleteAt: creditApp.purgeAfter } as const };
+  if (!creditApp) return { lead, application: null };
+  // "expired": its time is up, but the purge hasn't deleted it yet.
+  const state = !isExpired(creditApp) ? "stored" : creditApp.encrypted === "" ? "deleted" : "expired";
+  const scan = !creditApp.idScanKey ? "none" : state === "stored" ? "stored" : "deleting";
+  return { lead, application: { state, scan, deleteAt: creditApp.purgeAfter } as const };
 }

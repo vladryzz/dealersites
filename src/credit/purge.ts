@@ -1,20 +1,22 @@
+import { deleteOldAttempts } from "@/auth/limit";
 import { prisma } from "@/db/client";
 import { errorCode } from "./error-code";
 import { deleteIdScan, discardUpload } from "./storage";
 
 /** An upload without an application for this long has none coming: the host stops a request after a minute. */
-const STRAY_AFTER_MS = 60 * 60 * 1000;
+export const STRAY_AFTER_MS = 60 * 60 * 1000;
 /** No deletion starts later than this. The last one may take 10 seconds, and the host stops the run after 300. */
 const BUDGET_MS = 240_000;
 
 /**
  * Clears the applications whose time is up, then deletes their ID scans and those that were uploaded
  * for an application that was never saved. Clearing needs only the database, so a storage problem
- * can't delay it. What fails or is left over stays noted for the next run.
+ * can't delay it. What fails or is left over stays noted for the next run. Login attempts that no
+ * longer count are deleted here too.
  */
 export async function purgeCreditApps() {
   const start = Date.now();
-  const counts = { cleared: 0, scansDeleted: 0, strayScans: 0, failed: 0, left: 0, codes: [] as string[] };
+  const counts = { cleared: 0, scansDeleted: 0, strayScans: 0, loginAttempts: 0, failed: 0, left: 0, codes: [] as string[] };
   const noteFailure = (message: string, what: object, error: unknown) => {
     const code = errorCode(error);
     counts.failed++;
@@ -43,6 +45,12 @@ export async function purgeCreditApps() {
     } catch (error) {
       noteFailure("Credit application could not be cleared", { creditApp: id }, error);
     }
+  }
+
+  try {
+    counts.loginAttempts = await deleteOldAttempts();
+  } catch (error) {
+    noteFailure("Old login attempts could not be deleted", {}, error);
   }
 
   const cleared = await prisma.creditApp.findMany({

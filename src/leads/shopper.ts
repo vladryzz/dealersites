@@ -178,19 +178,27 @@ const SPACE = "[^\\S\\n]";
 const SSN_SEPARATORS = ["[-\\u2010-\\u2014]", "\\.", "/"].map((mark) => `${SPACE}*${mark}${SPACE}*`);
 /** One tight dash and one space, in either order. "$12,500 12-2026" is a price and a month. */
 const MIXED_SSN = ["[-\\u2010-\\u2014]\\d{2}" + SPACE + "+", SPACE + "+\\d{2}[-\\u2010-\\u2014]"].join("|");
-/** "SSN", "S.S.N.", "SS#", "SS number", "Social Security". Not "SS" alone, which is also a Camaro. */
-const SSN_LABEL = `(?:ssn|s\\.${SPACE}?s\\.${SPACE}?n|s\\.?s\\.?${SPACE}*(?:#|(?:number|num|no)(?![a-z]))|soc(?:ial|\\.)?(?:${SPACE}*sec(?:urity)?)?)`;
-/**
- * "BMW 328 06-2012" and "$500 12-2026" end in a month and a year. Unless the words before say that it
- * is a Social Security number, they stay.
- */
-const NOT_MONTH_AND_YEAR =
-  `(?:(?<=\\b${SSN_LABEL}(?![a-z])[^\\d\\n]{0,20}(?:\\n\\s*)?\\d{3})|(?!${SPACE}+(?:0[1-9]|1[0-2])[-\\u2010-\\u2014](?:19|20)\\d\\d(?!\\d)))`;
-/** A Social Security number in three groups: "123-45-6789", "123 - 45 - 6789", "123.45.6789", "123-45 6789". */
-export const GROUPED_SSN = new RegExp(
-  `(?<!\\d)\\d{3}(?:${[...SSN_SEPARATORS, `${SPACE}+`].map((between) => `${between}\\d{2}${between}`).join("|")}|(?<!\\d,\\d{3})${NOT_MONTH_AND_YEAR}(?:${MIXED_SSN}))\\d{4}(?!\\d)`,
-  "gi",
+/** "SSN", "S.S.", "SS#", "SS number", "Social Security". Not "SS" alone, which is also a Camaro. */
+const SSN_LABEL = new RegExp(
+  `\\b(?:ssns?|s\\.${SPACE}?s\\.(?:${SPACE}?n)?|s\\.?s\\.?${SPACE}*(?:#|(?:number|num|no)(?![a-z]))|soc(?:ial(?!\\s+(?:media|network))|\\.)?(?:${SPACE}*sec(?:urity)?)?)(?![a-z])`,
+  "i",
 );
+/** "BMW 328 06-2012" and "$500 12-2026" end in a month and a year. */
+const NOT_MONTH_AND_YEAR = `(?!${SPACE}+(?:0[1-9]|1[0-2])[-\\u2010-\\u2014](?:19|20)\\d\\d(?!\\d))`;
+/** Three groups: "123-45-6789", "123 - 45 - 6789", "123.45.6789", "123-45 6789". */
+const threeGroups = (unless: string) =>
+  new RegExp(
+    `(?<!\\d)\\d{3}(?:${[...SSN_SEPARATORS, `${SPACE}+`].map((between) => `${between}\\d{2}${between}`).join("|")}|(?<!\\d,\\d{3})${unless}(?:${MIXED_SSN}))\\d{4}(?!\\d)`,
+    "g",
+  );
+const CLEAR_SSN = threeGroups(NOT_MONTH_AND_YEAR);
+const ANY_SSN = threeGroups("");
+
+/**
+ * Finds Social Security numbers written in groups. One can look like a car with its month and year: that
+ * stays, unless the message mentions such a number. Then better a car too few than a number too many.
+ */
+export const groupedSsnIn = (message: string) => (SSN_LABEL.test(message) ? ANY_SSN : CLEAR_SSN);
 
 /** The shopper's own address, also with spaces in it or with "[at]" and "dot" written out. */
 function emailPattern(email: string): RegExp {
@@ -213,7 +221,7 @@ function removeNumbers(text: string): string {
       .replace(/(?<!\d)(?:\d{4}[ -]?){3}\d{4}(?!\d)|(?<!\d)\d{4}[ -]?\d{6}[ -]?\d{5}(?!\d)/g, (match) =>
         match.split(/[ -]/).every((group) => YEAR.test(group)) ? match : removed,
       )
-      .replace(GROUPED_SSN, removed)
+      .replace(groupedSsnIn(text), removed)
       .replace(/(?<!\d)\d{9}(?!\d)/g, removed)
       .replace(/\+\d[\d\s()./–—-]{7,}\d/g, removed)
       .replace(new RegExp(`(?<!\\d)(?:1${SEP}*)?\\(?\\d{3}\\)?${SEP}*\\d{3}${SEP}*\\d{4}(?!\\d)`, "g"), removed)

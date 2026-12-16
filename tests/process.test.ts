@@ -576,6 +576,27 @@ describe("retries", () => {
   });
 });
 
+test("a lead that is given up says which emails certainly never went out", async () => {
+  const given = { attempts: 5, replyStatus: "SENT" } as const;
+  const refused = () => new EmailFailure("resend_422");
+  const lost = () => new EmailFailure("network", { mayHaveGone: true });
+  const outcomeOf = async (adf: () => Error, alert: () => Error, extra: object = {}) => {
+    provider.before = (m) => {
+      refuse("adf", adf)(m);
+      refuse("alert", alert)(m);
+    };
+    const { id } = await newLead({ ...given, ...extra });
+    await processLead(id);
+    const { adfStatus, dealerAlertStatus, adfUnclear, alertUnclear } = await read(id);
+    expect([adfStatus, dealerAlertStatus]).toEqual(["FAILED", "FAILED"]);
+    return { adfUnclear, alertUnclear };
+  };
+  expect(await outcomeOf(refused, refused)).toEqual({ adfUnclear: false, alertUnclear: false });
+  expect(await outcomeOf(lost, refused)).toEqual({ adfUnclear: true, alertUnclear: false });
+  // Refused this time, but an earlier attempt may have arrived.
+  expect(await outcomeOf(refused, refused, { alertSubject: "x", alertText: "x" })).toEqual({ adfUnclear: false, alertUnclear: true });
+});
+
 test("a lead that is given up keeps no copy of its ADF or alert", async () => {
   provider.before = (m) => {
     if (stepOf(m) !== "reply") throw new EmailFailure("timeout", { mayHaveGone: true });
@@ -617,6 +638,12 @@ describe("retryDueLeads", () => {
     await retryDueLeads();
     expect(await read(good.id)).toMatchObject({ replyStatus: "SENT", adfStatus: "SENT", dealerAlertStatus: "SENT" });
     expect((await read(bad.id)).lastError).toBe("run:unknown_dealer");
+  });
+
+  test("of a lead whose last attempt died, only what was about to be sent may have arrived", async () => {
+    const { id } = await old(90, { attempts: 6, replyStatus: "SENT", adfText: "x" });
+    await retryDueLeads();
+    expect(await read(id)).toMatchObject({ adfStatus: "FAILED", adfUnclear: true, dealerAlertStatus: "FAILED", alertUnclear: false });
   });
 
   test("a lead whose last attempt died is closed as FAILED instead of staying open", async () => {

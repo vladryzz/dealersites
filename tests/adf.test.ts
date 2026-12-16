@@ -143,7 +143,7 @@ describe("messageForDealer", () => {
     "Zip 972661234", "My zip code is 972661234.", "ZIP+4: 972661234", "Stock number 123456789", "stock #123456789", "Stock: 123456789",
     "Zip 97266-1234", "It has 98,400 miles.",
     "BMW 328 - 06/2012", "It costs $12,500. 12/2026 works too.", "I have $12,500 12-2026 at the latest.",
-    "BMW 328 06-2012", "Is it a 328 11\u20112019?", "I have $500 12-2026 and not before.",
+    "BMW 328 06-2012", "Is the Camaro SS 350 06-2012 on social media?", "Is it a 328 11\u20112019?", "I have $500 12-2026 and not before.",
   ])("keeps %j as it is", (message) => expect(cleaned(message)).toBe(message));
 
   test.each([
@@ -190,6 +190,11 @@ describe("messageForDealer", () => {
     ["SSN:\n123 06-2012", "SSN:\n[number removed]"],
     ["My SSN is\n\n 123 06-2012", "My SSN is\n\n [number removed]"],
     ["SS#\n123 06-2012", "SS#\n[number removed]"],
+    ["SSN for the credit application is 123 06-2012", "SSN for the credit application is [number removed]"],
+    ["S.S. 123 06-2012", "S.S. [number removed]"],
+    ["123 06-2012 is my social security number", "[number removed] is my social security number"],
+    ["I won't send my SSN.\nIs the BMW 328 06-2012 still there?", "I won't send my SSN.\nIs the BMW [number removed] still there?"],
+    ["My SSN. VIN 2G1WF52E959123456 and 123 06-2012", "My SSN. VIN 2G1WF52E959123456 and [number removed]"],
     ["bday 3/4/1975", "[date removed]"],
     ["Date-of-birth 3/4/1975", "[date removed]"],
     ["DOBs 3/4/1975", "[date removed]"],

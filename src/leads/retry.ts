@@ -30,6 +30,9 @@ export async function retryDueLeads(): Promise<number> {
 async function closeInterrupted(now: Date): Promise<void> {
   const dead = { nextAttemptAt: { lte: now }, attempts: { gte: MAX_ATTEMPTS } };
   const results = await prisma.$transaction([
+    // While the texts still say which emails may have arrived.
+    prisma.lead.updateMany({ where: { ...dead, adfStatus: { not: "SENT" }, adfText: { not: null } }, data: { adfUnclear: true } }),
+    prisma.lead.updateMany({ where: { ...dead, dealerAlertStatus: { not: "SENT" }, alertText: { not: null } }, data: { alertUnclear: true } }),
     ...STEPS.map(({ status }) =>
       prisma.lead.updateMany({ where: { ...dead, [status]: { not: "SENT" } }, data: { [status]: "FAILED" } }),
     ),

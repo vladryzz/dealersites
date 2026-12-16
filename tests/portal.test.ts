@@ -41,6 +41,8 @@ const { default: PortalPage } = await import("@/app/(platform)/portal/page");
 const { default: AdminPage } = await import("@/app/(platform)/admin/page");
 const { default: AdminDealerPage } = await import("@/app/(platform)/admin/dealers/[slug]/page");
 
+const { default: NotFound } = await import("@/app/(platform)/not-found");
+
 const PASSWORD = "quiet-harbor-52";
 const HOST = "app.platform.example.com";
 const accesses = () => prisma.creditAppAccess.findMany({ orderBy: { at: "asc" } });
@@ -94,7 +96,10 @@ beforeEach(async () => {
   vi.stubEnv("PII_ENCRYPTION_KEY", TEST_KEY);
   vi.stubEnv("ID_SCAN_STORAGE", "");
 });
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+});
 afterAll(() => prisma.$disconnect());
 
 describe("whose leads", () => {
@@ -159,6 +164,17 @@ describe("whose leads", () => {
     expect(await outcome(() => dealerPage())).toBeNull();
     expect(await outcome(() => dealerPage("nope"))).toBe(404);
     expect(await outcome(() => openPortal())).toBe("/admin");
+  });
+});
+
+describe("the 404 page", () => {
+  test("leads to what fits whoever is looking", async () => {
+    const link = async () => inspect(await NotFound(), { depth: null }).match(/href: '([^']+)'/)?.[1];
+    expect(await link()).toBe("/login");
+    await signInAs("ours");
+    expect(await link()).toBe("/portal");
+    await signInAs("owner");
+    expect(await link()).toBe("/admin");
   });
 });
 
@@ -248,10 +264,38 @@ describe("credit application", () => {
       const response = await askForScan(lead.id);
       expect([response.status, await response.json()]).toEqual([410, { state: "deleted" }]);
       const user = await signInAs("ours");
-      expect((await getLead(user, lead.id))!.application).toMatchObject({ hasDetails: false, scan });
+      expect((await getLead(user, lead.id))!.application).toMatchObject({ state: "deleted", scan });
     }
     expect(bucket.get).not.toHaveBeenCalled();
     expect(await accesses()).toEqual([]);
+  });
+
+  test("from the moment its 90 days are over nothing opens, even if the purge never ran", async () => {
+    const { lead, creditApp } = await withScan(scans.jpeg());
+    const user = await signInAs("ours");
+    const state = async () => [(await viewCreditApp(lead.id)).state, (await askForScan(lead.id)).status];
+    const shown = async () => (await getLead(user, lead.id))!.application!.state;
+    const end = Date.now() + 60 * 60 * 1000;
+    await prisma.creditApp.update({ where: { id: creditApp.id }, data: { purgeAfter: new Date(end) } });
+    vi.useFakeTimers({ toFake: ["Date"], now: end - 1 });
+    expect(await state()).toEqual(["open", 200]);
+    expect(await accesses()).toHaveLength(2);
+    expect(await shown()).toBe("stored");
+    decrypted.mockClear();
+    bucket.get.mockClear();
+    for (const now of [end, end + 1, end + 40 * 24 * 60 * 60 * 1000]) {
+      vi.setSystemTime(now);
+      fakeRequest.cookies.clear();
+      await signInAs("ours");
+      expect(await state()).toEqual(["deleted", 410]);
+      expect(await shown()).toBe("expired");
+      const page = inspect(await openLeadPage(lead.id), { depth: null });
+      expect(page).toContain("is being deleted");
+      expect(page).not.toContain("Stored encrypted until");
+    }
+    expect(decrypted).not.toHaveBeenCalled();
+    expect(bucket.get).not.toHaveBeenCalled();
+    expect(await accesses()).toHaveLength(2);
   });
 
   test("details that can't be decrypted say so, and the reason never holds any of them", async () => {

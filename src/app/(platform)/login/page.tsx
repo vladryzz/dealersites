@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
-import { startPage } from "@/auth/return-path";
+import { safeReturnPath } from "@/auth/return-path";
 import { currentUser, platformPath } from "@/auth/session";
 import { LoginForm } from "@/components/portal/LoginForm";
 import { TellOtherTabs } from "@/components/portal/PrivatePage";
@@ -10,9 +10,9 @@ export const metadata: Metadata = { title: "Sign in" };
 
 export default async function LoginPage({ searchParams }: { searchParams: Promise<{ next?: string | string[] }> }) {
   if ((await platformPath()) === null) notFound();
-  const user = await currentUser();
-  if (user) redirect(startPage(user.role));
   const { next } = await searchParams;
+  const user = await currentUser();
+  if (user) redirect(safeReturnPath(next, user.role));
   return (
     <main className="mx-auto max-w-md px-5 pt-12 pb-16 sm:pt-[18vh]">
       <TellOtherTabs />

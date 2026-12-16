@@ -108,6 +108,9 @@ model Lead {
   replyText         String?
   /// The reply may have reached the shopper although no attempt was confirmed.
   replyUnclear      Boolean     @default(false)
+  /// The same for the other two emails, set when we give up on them.
+  adfUnclear        Boolean     @default(false)
+  alertUnclear      Boolean     @default(false)
   /// The ADF and the alert, kept only while it is unclear whether the email provider took them: an
   /// idempotency key is good for one exact text.
   adfText           String?
@@ -166,6 +169,8 @@ model User {
   passwordHash String
   role         Role
   dealerSlug   String?
+  /// Part of every session of this user. Logging out raises it, which ends them all.
+  sessionVersion Int @default(0)
 
   accesses CreditAppAccess[]
 }
@@ -181,6 +186,8 @@ model ImportRun {
   updated    Int
   sold       Int
   error      String?
+
+  @@index([dealerSlug, startedAt])
 }
 
 /// A failed login, or one that is being checked. Counted to limit guessing and deleted soon after.
@@ -188,12 +195,16 @@ model ImportRun {
 model LoginAttempt {
   id         String   @id @default(cuid())
   accountKey String
-  addressKey String
+  /// Null if the host didn't say where the request came from.
+  addressKey String?
+  /// The /48 network of an IPv6 address.
+  networkKey String?
   /// Only from a browser that signed in to this account before.
   browserKey String?
   at         DateTime
 
   @@index([accountKey, at])
   @@index([addressKey, at])
+  @@index([networkKey, at])
   @@index([at])
 }

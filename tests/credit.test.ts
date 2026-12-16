@@ -625,7 +625,7 @@ describe("purge", () => {
   const result = async () => (await run()).json();
   const overdue = (id: string) => prisma.creditApp.update({ where: { id }, data: { purgeAfter: new Date(Date.now() - 1000) } });
 
-  const DONE = { cleared: 0, scansDeleted: 0, strayScans: 0, failed: 0, left: 0, codes: [] };
+  const DONE = { cleared: 0, scansDeleted: 0, strayScans: 0, loginAttempts: 0, failed: 0, left: 0, codes: [] };
 
   /** An application whose time is up, with or without a scan, made without the form and its hourly limit. */
   async function dueApp(id: string, hasScan = true) {
@@ -686,6 +686,19 @@ describe("purge", () => {
     const response = await run();
     expect([response.status, await response.json()]).toEqual([200, { ...DONE, cleared: 1 }]);
     expect(await prisma.creditApp.findFirstOrThrow()).toMatchObject({ encrypted: "", purgedAt: expect.any(Date) });
+  });
+
+  test("old login attempts go too, and a failure there shows", async () => {
+    const attempt = (hours: number) => ({ accountKey: "a", addressKey: "b", at: new Date(Date.now() - hours * HOUR) });
+    await prisma.loginAttempt.createMany({ data: [attempt(0.1), attempt(0.3), attempt(50)] });
+    await dueApp("plain", false);
+    vi.spyOn(prisma.loginAttempt, "deleteMany").mockRejectedValueOnce(Object.assign(new Error("down"), { code: "P1001" }));
+    await outputOf(async () => {
+      const response = await run();
+      expect([response.status, await response.json()]).toEqual([500, { ...DONE, cleared: 1, failed: 1, codes: ["P1001"] }]);
+    });
+    expect(await result()).toEqual({ ...DONE, loginAttempts: 2 });
+    expect(await prisma.loginAttempt.count()).toBe(1);
   });
 
   test("one failure doesn't stop the others", async () => {

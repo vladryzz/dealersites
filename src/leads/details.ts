@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { Lead } from "@/generated/prisma/client";
-import { GROUPED_SSN, removeBirthDates } from "./shopper";
+import { groupedSsnIn, removeBirthDates } from "./shopper";
 
 // What the dealer and DealerCenter get to see of a lead. Unlike shopper.ts, this keeps what was typed.
 
@@ -23,10 +23,10 @@ const VIN = /(?<![a-z\d])([a-hj-npr-z\d]{17})(?![a-z\d])/i;
 const NINE_DIGITS =
   /(\b(?:zip|zipcode|postal|stock|stk)(?![a-z])(?:[\s#:=.-]|\+\s?4(?!\d)|code|number|num|no|is)*)?(?<!\d)\d{9}(?!\d)/gi;
 
-function withoutIdentityNumbers(text: string): string {
+function withoutIdentityNumbers(text: string, message: string): string {
   const removed = "[number removed]";
   return removeBirthDates(
-    text.replace(GROUPED_SSN, removed).replace(NINE_DIGITS, (match, label?: string) => (label ? match : removed)),
+    text.replace(groupedSsnIn(message), removed).replace(NINE_DIGITS, (match, label?: string) => (label ? match : removed)),
   );
 }
 
@@ -37,9 +37,10 @@ function withoutIdentityNumbers(text: string): string {
 export function messageForDealer(lead: Pick<Lead, "type" | "message">): string | null {
   if (!lead.message || lead.type === "FINANCE") return null;
   // Every second part is a VIN, which must arrive as it is.
-  return lead.message
+  const { message } = lead;
+  return message
     .split(VIN)
-    .map((part, index) => (index % 2 ? part : withoutIdentityNumbers(part)))
+    .map((part, index) => (index % 2 ? part : withoutIdentityNumbers(part, message)))
     .join("");
 }
 

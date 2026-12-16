@@ -1,7 +1,7 @@
 "use client";
 
 import { Eye, EyeOff, IdCard } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { SCAN_FILES } from "@/credit/scan-headers";
 import { type CreditAppDetails, HOUSING, TIME, WORK_STATUS } from "@/credit/schema";
@@ -9,67 +9,89 @@ import { viewCreditApp } from "@/credit/view";
 import { formatMiles } from "@/inventory/format";
 import { buttonClass } from "../button";
 import { Facts, type Fact } from "./Facts";
+import { useIdle } from "./useIdle";
 
 const TELL_US = "Please tell the company that runs your website.";
 const PROBLEMS: Record<string, string> = {
   missing: "There is nothing to open here any more.",
-  deleted: "This was deleted a moment ago. Applications are kept for 90 days.",
+  deleted: "This can't be opened any more. Applications are kept for 90 days.",
   unreadable: `This can't be decrypted, and trying again won't help. ${TELL_US}`,
   unavailable: "The ID scan can't be loaded right now. Please try again in a few minutes.",
   failed: "This couldn't be opened right now. Please try again in a minute.",
 };
 const problemOf = (state: string) => PROBLEMS[state] ?? PROBLEMS.failed;
 
+const IDLE_MINUTES = 10;
+
 type Scan = { url: string } | { downloaded: true };
 type Part<T> = { open?: T; problem?: string; isLoading?: boolean };
 
 /**
  * The decrypted details exist only in this component's memory, after the button was pressed. They are
- * gone when it is closed or the page is left, also from the copy that browsers keep for "Back".
+ * gone when it is closed, the page is left or nobody has touched it for IDLE_MINUTES, also from the copy
+ * that browsers keep for "Back". What is still loading then is dropped when it arrives.
  */
 export function CreditApplication({ leadId, hasScan, timeZone }: { leadId: string; hasScan: boolean; timeZone: string }) {
   const [details, setDetails] = useState<Part<CreditAppDetails>>({});
   const [scan, setScan] = useState<Part<Scan>>({});
   const heading = useRef<HTMLHeadingElement>(null);
+  const [isIdle, setIsIdle] = useState(false);
   const scanUrl = useRef<string>(undefined);
+  /** Everything that is loading belongs to it. Aborted when the application is closed. */
+  const opening = useRef<AbortController>(undefined);
 
-  function close() {
+  const forget = useCallback(() => {
+    opening.current?.abort();
+    opening.current = undefined;
     if (scanUrl.current) URL.revokeObjectURL(scanUrl.current);
     scanUrl.current = undefined;
+  }, []);
+  const close = useCallback(() => {
+    forget();
     setDetails({});
     setScan({});
+    setIsIdle(false);
+  }, [forget]);
+  function startOpening(): AbortSignal {
+    setIsIdle(false);
+    opening.current ??= new AbortController();
+    return opening.current.signal;
   }
   useEffect(() => {
     const onLeave = () => flushSync(close);
     window.addEventListener("pagehide", onLeave);
     return () => {
       window.removeEventListener("pagehide", onLeave);
-      if (scanUrl.current) URL.revokeObjectURL(scanUrl.current);
+      forget();
     };
-  }, []);
+  }, [close, forget]);
   useEffect(() => {
     if (details.open) heading.current?.focus();
   }, [details.open]);
 
   async function openDetails() {
     if (details.isLoading) return; // a double click would be logged as two openings
+    const signal = startOpening();
     setDetails({ isLoading: true });
     const result = await viewCreditApp(leadId).catch(() => ({ state: "failed" as const }));
+    if (signal.aborted) return;
     if (result.state === "signed-out") return window.location.reload();
     setDetails(result.state === "open" ? { open: result.details } : { problem: problemOf(result.state) });
   }
 
   async function openScan() {
     if (scan.isLoading) return;
+    const signal = startOpening();
     setScan({ isLoading: true });
     try {
-      const response = await fetch(`/portal/leads/${leadId}/id-scan`, { method: "POST", cache: "no-store" });
+      const response = await fetch(`/portal/leads/${leadId}/id-scan`, { method: "POST", cache: "no-store", signal });
       if (response.status === 401) return window.location.reload();
       if (!response.ok) {
         const { state } = await response.json();
         return setScan({ problem: problemOf(state) });
       }
       const blob = await response.blob();
+      if (signal.aborted) return;
       const url = URL.createObjectURL(blob);
       const [, name] = /filename="([\w.-]+)"/.exec(SCAN_FILES[blob.type as keyof typeof SCAN_FILES] ?? "") ?? [];
       if (response.headers.get("content-disposition")?.startsWith("inline")) {
@@ -83,12 +105,15 @@ export function CreditApplication({ leadId, hasScan, timeZone }: { leadId: strin
       setTimeout(() => URL.revokeObjectURL(url), 60_000);
       setScan({ open: { downloaded: true } });
     } catch {
-      setScan({ problem: problemOf("failed") });
+      if (!signal.aborted) setScan({ problem: problemOf("failed") });
     }
   }
 
-  const isBusy = details.isLoading || scan.isLoading;
   const isOpen = Boolean(details.open || (scan.open && "url" in scan.open));
+  useIdle(isOpen, IDLE_MINUTES * 60_000, () => {
+    close();
+    setIsIdle(true);
+  });
   return (
     <div>
       <div className="mt-4 flex flex-wrap gap-3">
@@ -113,13 +138,19 @@ export function CreditApplication({ leadId, hasScan, timeZone }: { leadId: strin
             {scan.isLoading ? "Opening…" : "View ID scan"}
           </button>
         )}
-        {isOpen && !isBusy && (
+        {isOpen && (
           <button type="button" onClick={close} className={`${buttonClass("quiet")} cursor-pointer max-sm:w-full`}>
             Close application
           </button>
         )}
       </div>
 
+      <p role="status" className="text-ink-2 not-empty:mt-4">
+        {isIdle && `Closed after ${IDLE_MINUTES} minutes without activity.`}
+        {scan.open &&
+          "downloaded" in scan.open &&
+          "The ID scan was downloaded, because browsers can't show this kind of file safely here. Please delete the file when you no longer need it."}
+      </p>
       <div role="alert">
         {[details.problem, scan.problem].filter(Boolean).map((problem) => (
           <p key={problem} className="mt-4 rounded-lg border border-bad px-3.5 py-3 text-bad">
@@ -128,17 +159,10 @@ export function CreditApplication({ leadId, hasScan, timeZone }: { leadId: strin
         ))}
       </div>
 
-      {scan.open && (
+      {scan.open && "url" in scan.open && (
         <div className="step-in mt-6">
-          {"url" in scan.open ? (
-            // eslint-disable-next-line @next/next/no-img-element -- in memory only; it must not reach an image service
-            <img src={scan.open.url} alt="ID scan" className="max-h-[70vh] w-full rounded-lg bg-well object-contain" />
-          ) : (
-            <p role="status">
-              The ID scan was downloaded, because browsers can&apos;t show this kind of file safely here. Please delete the file
-              when you no longer need it.
-            </p>
-          )}
+          {/* eslint-disable-next-line @next/next/no-img-element -- in memory only; it must not reach an image service */}
+          <img src={scan.open.url} alt="ID scan" className="max-h-[70vh] w-full rounded-lg bg-well object-contain" />
         </div>
       )}
 

@@ -11,7 +11,8 @@ import { formatDuration } from "@/portal/format";
 export const metadata: Metadata = { title: "Dealers" };
 
 const NO_DATA = <span className="text-ink-2">No data</span>;
-const needsAttention = ({ failedSteps, importState }: DealerOverview) => failedSteps > 0 || importState !== "ok";
+const needsAttention = ({ failedSteps, lateLeads, overdueDeletions, importState }: DealerOverview) =>
+  failedSteps > 0 || lateLeads > 0 || overdueDeletions > 0 || importState !== "ok";
 
 export default async function AdminPage() {
   const user = await requireUser("OWNER");
@@ -29,7 +30,7 @@ export default async function AdminPage() {
         <thead className={HEAD}>
           <tr>
             <th scope="col" className={HEAD_CELL}>Dealer</th>
-            {["Leads", "Typical reply", "Answered in 30 s", "Failed steps"].map((name) => (
+            {["Leads", "Typical reply", "Answered in 30 s", "Failed steps", "Not finished"].map((name) => (
               <th key={name} scope="col" className={`${HEAD_CELL} text-right`}>{name}</th>
             ))}
             <th scope="col" className={HEAD_CELL}>Last inventory import</th>
@@ -43,6 +44,11 @@ export default async function AdminPage() {
             >
               <th scope="row" className={`${CELL} font-semibold max-lg:col-span-2`}>
                 <Link href={`/admin/dealers/${row.dealer.slug}`} prefetch={false} className={ROW_LINK}>{row.dealer.name}</Link>
+                {row.overdueDeletions > 0 && (
+                  <span className="mt-1 block font-normal">
+                    <Status tone="failed" label={`Deletions overdue: ${row.overdueDeletions}`} />
+                  </span>
+                )}
               </th>
               <td className={number}>
                 <span className={`${CELL_LABEL} block`}>Leads</span>
@@ -59,6 +65,10 @@ export default async function AdminPage() {
               <td className={number}>
                 <span className={`${CELL_LABEL} block`}>Failed steps</span>
                 {row.leads === 0 ? NO_DATA : row.failedSteps === 0 ? 0 : <Status tone="failed" label={String(row.failedSteps)} />}
+              </td>
+              <td className={number}>
+                <span className={`${CELL_LABEL} block`}>Not finished</span>
+                {row.lateLeads === 0 ? 0 : <Status tone="late" label={String(row.lateLeads)} />}
               </td>
               <td className={`${CELL} max-lg:col-span-2`}>
                 <span className={`${CELL_LABEL} block`}>Last inventory import</span>

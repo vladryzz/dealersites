@@ -1,10 +1,20 @@
-import { afterAll, beforeEach, describe, expect, test } from "vitest";
+import { inspect } from "node:util";
+import { afterAll, afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { prisma } from "@/db/client";
 import { dealerOverview, importState, leadFigures } from "@/portal/figures";
 import { formatDuration, formatTime } from "@/portal/format";
 import { stepStates, type StepLead } from "@/portal/status";
 import { resetDb } from "./helpers/db";
-import { makeLead } from "./helpers/leads";
+import { makeApplication, makeLead } from "./helpers/leads";
+import { TEST_KEY } from "./helpers/credit";
+import { fakeRequest } from "./helpers/request";
+
+vi.mock("next/headers", async () => (await import("./helpers/request")).nextHeaders());
+vi.mock("@/auth/session", async (original) => ({
+  ...(await original<typeof import("@/auth/session")>()),
+  requireUser: async () => ({ id: "u", email: "sam@example.com", role: "OWNER", dealerSlug: null }),
+}));
+const { default: AdminPage } = await import("@/app/(platform)/admin/page");
 
 const NOW = new Date("2026-12-15T20:00:00Z");
 const ago = (seconds: number) => new Date(NOW.getTime() - seconds * 1000);
@@ -15,6 +25,8 @@ const lead = (age: number, replyAfter: number | null, extra: Partial<StepLead> =
   replyUnclear: false,
   adfStatus: "SENT",
   dealerAlertStatus: "SENT",
+  adfUnclear: false,
+  alertUnclear: false,
   ...extra,
 });
 
@@ -87,6 +99,54 @@ describe("dealer overview", () => {
   });
 });
 
+describe("what needs attention", () => {
+  const MINUTE = 60_000;
+  const DAY = 24 * 60 * MINUTE;
+  const before = (ms: number) => new Date(Date.now() - ms);
+  const headline = async () => /[^']*(?:attention|running fine)/.exec(inspect(await AdminPage(), { depth: null }).replace(/\s+/g, " "))![0];
+  const ours = async () => (await dealerOverview())[0];
+  beforeEach(async () => {
+    vi.stubEnv("PII_ENCRYPTION_KEY", TEST_KEY);
+    await resetDb();
+    fakeRequest.reset();
+    await prisma.importRun.create({ data: { dealerSlug: "aamotorpdx", ok: true, rows: 1, added: 0, updated: 0, sold: 0 } });
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  test("nothing, when imports work and leads are handled", async () => {
+    await makeLead();
+    await makeLead({ createdAt: before(2.5 * MINUTE), replyStatus: "PENDING", replySentAt: null }); // may be the retry
+    await makeApplication({ app: { purgeAfter: before(0.9 * DAY) } }); // the purge runs once a day
+    await prisma.idScanUpload.create({ data: { key: "id-scans/aamotorpdx/fresh", createdAt: before(0.9 * DAY) } });
+    expect(await ours()).toMatchObject({ lateLeads: 0, overdueDeletions: 0, importState: "ok" });
+    expect(await headline()).toContain("running fine");
+  });
+
+  test.each([
+    ["reply", { replyStatus: "PENDING", replySentAt: null }],
+    ["DealerCenter", { adfStatus: "PENDING" }],
+    ["alert", { dealerAlertStatus: "PENDING" }],
+  ] as const)("a lead whose %s step hasn't gone out after 3 minutes, also if the retry job is dead", async (_step, pending) => {
+    await makeLead({ createdAt: before(3.1 * MINUTE), ...pending });
+    await makeLead({ createdAt: before(45 * DAY), ...pending, nextAttemptAt: before(45 * DAY) });
+    await makeLead({ dealerSlug: "other", createdAt: before(DAY), ...pending });
+    expect(await ours()).toMatchObject({ lateLeads: 2, failedSteps: 0, importState: "ok" });
+    expect(await headline()).toContain("attention");
+  });
+
+  test("applications and scans that should have been deleted more than a day ago", async () => {
+    const late = before(1.1 * DAY);
+    await makeApplication({ app: { purgeAfter: late } });
+    await makeApplication({ app: { purgeAfter: late, encrypted: "", idScanKey: "id-scans/aamotorpdx/stuck" } });
+    await makeApplication({ app: { purgeAfter: late, encrypted: "", purgedAt: new Date() } }); // done
+    await makeApplication({ lead: { dealerSlug: "other" }, app: { purgeAfter: late } });
+    await prisma.idScanUpload.create({ data: { key: "id-scans/aamotorpdx/stray", createdAt: before(1.1 * DAY) } });
+    await prisma.idScanUpload.create({ data: { key: "id-scans/other/stray", createdAt: before(1.1 * DAY) } });
+    expect(await ours()).toMatchObject({ lateLeads: 0, overdueDeletions: 3 });
+    expect(await headline()).toContain("attention");
+  });
+});
+
 describe("step states", () => {
   const states = (of: StepLead) => stepStates(of, NOW).map(({ tone, label }) => [tone, label]);
   test("what went well is quiet, with the reply time as its label", () => {
@@ -94,19 +154,28 @@ describe("step states", () => {
   });
   test("a failed step is never called anything milder", () => {
     const failed = { replyStatus: "FAILED", adfStatus: "FAILED", dealerAlertStatus: "FAILED" } as const;
-    expect(states(lead(9000, null, failed))).toEqual([["failed", "Not answered"], ["failed", "Not confirmed"], ["failed", "Not confirmed"]]);
+    expect(states(lead(9000, null, failed))).toEqual([["failed", "Not sent"], ["failed", "Not sent"], ["failed", "Not sent"]]);
   });
   test("an unconfirmed reply says that the shopper may have it", () => {
     const [tried] = stepStates(lead(9000, null, { replyStatus: "FAILED", replyUnclear: true }), NOW);
-    expect(tried).toMatchObject({ tone: "failed", label: "Not confirmed", detail: expect.stringContaining("may have received") });
+    expect(tried).toMatchObject({ tone: "failed", label: "May not have arrived", detail: expect.stringMatching(/may not have received.*email them yourself/) });
     const [trying] = stepStates(lead(90, null, { replyUnclear: true }), NOW);
-    expect(trying).toMatchObject({ tone: "late", label: "Not confirmed", detail: expect.stringContaining("may have received") });
+    expect(trying).toMatchObject({ tone: "late", label: "May not have arrived", detail: expect.stringContaining("may not have received") });
+  });
+  test("an email that may have arrived isn't called unsent, and every failure says what to do", () => {
+    const failed = { replyStatus: "FAILED", adfStatus: "FAILED", dealerAlertStatus: "FAILED" } as const;
+    const [, crm, alert] = stepStates(lead(9000, null, { ...failed, adfUnclear: true, alertUnclear: true }), NOW);
+    expect([crm.label, alert.label]).toEqual(["May not have arrived", "May not have arrived"]);
+    expect(crm.detail).toMatch(/Check there, and enter it yourself/);
+    const [reply, unsent] = stepStates(lead(9000, null, failed), NOW);
+    expect(reply.detail).toMatch(/email or call/);
+    expect(unsent.detail).toMatch(/enter it there yourself/);
   });
   test("a new lead is in progress, an older one late", () => {
     expect(states(lead(5, null, { replyUnclear: true, adfStatus: "PENDING", dealerAlertStatus: "PENDING" }))).toEqual([
       ["waiting", "Sending"], ["waiting", "Sending"], ["waiting", "Sending"],
     ]);
-    expect(states(lead(300, null, { adfStatus: "PENDING" })).slice(0, 2)).toEqual([["late", "Not answered yet"], ["late", "Trying again"]]);
+    expect(states(lead(300, null, { adfStatus: "PENDING" })).slice(0, 2)).toEqual([["late", "Not sent yet"], ["late", "Trying again"]]);
   });
 });
 

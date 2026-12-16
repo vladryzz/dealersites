@@ -4,8 +4,8 @@ import type { StepTone } from "@/portal/status";
 const LOOKS: Record<StepTone, { icon: LucideIcon; className: string }> = {
   done: { icon: Check, className: "text-ink-2" },
   waiting: { icon: Clock, className: "text-ink-2" },
-  late: { icon: Clock, className: "-my-0.5 rounded-md bg-warn/10 px-2 py-0.5 font-medium text-warn" },
-  failed: { icon: CircleAlert, className: "-my-0.5 rounded-md bg-bad/10 px-2 py-0.5 font-medium text-bad" },
+  late: { icon: Clock, className: "lg:-my-0.5 rounded-md bg-warn/10 px-2 py-0.5 font-medium text-warn" },
+  failed: { icon: CircleAlert, className: "lg:-my-0.5 rounded-md bg-bad/10 px-2 py-0.5 font-medium text-bad" },
 };
 
 /** A state in an icon and words, so never by color alone. What went well stays quiet. */

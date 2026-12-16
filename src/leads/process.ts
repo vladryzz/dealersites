@@ -122,6 +122,11 @@ async function finish(lead: Lead, problems: string[]): Promise<void> {
     ...statuses,
     replySentAt: lead.replySentAt,
     lastError: problems.join(", ") || null,
+    // Their texts are kept only while those emails may have arrived.
+    ...(givenUp && {
+      adfUnclear: lead.adfStatus !== "SENT" && lead.adfText !== null,
+      alertUnclear: lead.dealerAlertStatus !== "SENT" && lead.alertText !== null,
+    }),
     ...(!waits && { adfText: null, alertSubject: null, alertText: null }),
     nextAttemptAt: waits ? new Date(Date.now() + RETRY_DELAYS_MINUTES[lead.attempts - 1] * 60_000) : null,
   });

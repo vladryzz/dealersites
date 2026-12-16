@@ -51,9 +51,14 @@ pnpm user <email>                   # a new password for an existing user
 ```
 
 The command asks for the password (at least 12 characters) without showing it, and prints which database it
-writes to: the one in `DATABASE_URL`. A new password signs the user out everywhere at once. To end somebody's
+writes to: the one in `DATABASE_URL`. A new password signs the user out everywhere at once, and so does "Log out":
+it ends that user's sessions on all their devices, not only in the browser where it was pressed. To end somebody's
 access, give them a new password that nobody knows. A user who opened a credit application can't be deleted,
 because the record of who opened it has to stay.
+
+An open credit application closes after 10 minutes without activity. The owner's page counts as "not finished"
+every lead with an email that still hasn't gone out 3 minutes after the form, and shows deletions that the daily
+purge missed by more than a day.
 
 `SESSION_SECRET` (at least 32 characters, `openssl rand -base64 32`) is required on the host.
 
@@ -112,10 +117,11 @@ seconds is left to the run that its form started. To retry one right away, set i
 the past.
 
 `purge-pii` deletes credit applications and ID scans 90 days after they were sent, and scans whose application
-was never saved. It answers with counts, such as
-`{"cleared":2,"scansDeleted":1,"strayScans":0,"failed":0,"left":0,"codes":[]}`, where `left` is what it had no
-time for. If anything failed or was left, the status is 500 and the next run tries it again. The application
-itself is cleared even if its scan can't be deleted yet.
+was never saved. It also deletes login attempts that no longer count. It answers with counts, such as
+`{"cleared":2,"scansDeleted":1,"strayScans":0,"loginAttempts":12,"failed":0,"left":0,"codes":[]}`, where `left`
+is what it had no time for. If anything failed or was left, the status is 500 and the next run tries it again. The
+application itself is cleared even if its scan can't be deleted yet. The portal opens nothing that is past its 90
+days, even if the purge hasn't run.
 
 ## Tests
 

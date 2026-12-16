@@ -114,6 +114,9 @@ describe("TODO_FROM_OWNER placeholders", () => {
   });
 });
 
+/** The headers the page gets. Without this list Next passes on everything the client sent, so it must be there. */
+const passedOn = (res: Response) => res.headers.get("x-middleware-override-headers")?.split(",");
+
 describe("middleware", () => {
   const req = (host: string, path = "/", headers: Record<string, string> = {}) =>
     new NextRequest(`http://${host}${path}`, { headers: { host, ...headers } });
@@ -141,8 +144,9 @@ describe("middleware", () => {
     expect(forwarded(res, "x-dealer-slug")).toBeNull();
   });
   test("strips a client-sent x-dealer-slug on a cron path", () => {
-    const res = middleware(req("cron.vercel.example", "/api/cron/x", { "x-dealer-slug": "aamotorpdx" }));
-    expect(res.headers.get("x-middleware-override-headers") ?? "").not.toContain("x-dealer-slug");
+    const res = middleware(req("cron.vercel.example", "/api/cron/x", { accept: "*/*", "x-dealer-slug": "aamotorpdx" }));
+    expect(passedOn(res)).toContain("accept");
+    expect(passedOn(res)).not.toContain("x-dealer-slug");
   });
   test("exempts nothing else: unknown host still 404s on lookalike and other API paths", () => {
     for (const path of ["/", "/api/cron", "/api/cronx/a", "/api/other", "/x/api/cron/a", "/api/cron/../leads"]) {
@@ -194,8 +198,9 @@ describe("middleware on the platform host", () => {
   });
   test("a client can't claim to be on the platform host", () => {
     for (const [host, path] of [["aamotorpdx.com", "/"], ["cron.example.com", "/api/cron/x"]]) {
-      const res = middleware(req(host, path, { "x-platform-path": "/portal" }));
-      expect(res.headers.get("x-middleware-override-headers") ?? "", host).not.toContain("x-platform-path");
+      const res = middleware(req(host, path, { accept: "*/*", "x-platform-path": "/portal" }));
+      expect(passedOn(res), host).toContain("accept");
+      expect(passedOn(res), host).not.toContain("x-platform-path");
     }
   });
   test("unknown hosts and lookalikes get a 404", () => {

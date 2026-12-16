@@ -1,8 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
+import { isIP } from "node:net";
 import { sealData, unsealData } from "iron-session";
 import { cookies, headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 import { cache } from "react";
+import { errorCode } from "@/credit/error-code";
 import { prisma } from "@/db/client";
 import type { Role, User } from "@/generated/prisma/client";
 import { clearAttempts, startAttempt, type LoginSource } from "./limit";
@@ -15,7 +17,7 @@ export type SessionUser = Pick<User, "id" | "email" | "role" | "dealerSlug">;
 
 /** The two cookies. Both are encrypted and hold only ids. */
 const COOKIES = {
-  /** Who is signed in. `stamp` belongs to the password, so a new password ends every session. */
+  /** Who is signed in. `stamp` changes with the password and with each logout, which ends every session. */
   session: { seconds: 8 * 60 * 60 },
   /** A browser that signed in to an account before. Opens nothing; see ATTEMPT_LIMITS. */
   browser: { seconds: 180 * 24 * 60 * 60 },
@@ -45,14 +47,23 @@ async function writeCookie<K extends keyof CookieData>(kind: K, data: CookieData
   });
 }
 
-const stampOf = (passwordHash: string) => createHash("sha256").update(passwordHash).digest("base64url").slice(0, 22);
+const stampOf = ({ passwordHash, sessionVersion }: Pick<User, "passwordHash" | "sessionVersion">) =>
+  createHash("sha256").update(`${sessionVersion}:${passwordHash}`).digest("base64url").slice(0, 22);
 
 /** One address always compares equal to itself. */
 export const normalizeEmail = (email: string) => email.trim().toLowerCase();
 
-/** The address the request came from. The host sets this header itself, so a visitor can't choose it. */
-async function visitorAddress(): Promise<string> {
-  return (await headers()).get("x-forwarded-for")?.split(",")[0].trim() || "unknown";
+/**
+ * The address the request came from, or null if that isn't known. Vercel writes its own header, also
+ * with a proxy in front: https://vercel.com/docs/headers/request-headers. Elsewhere a visitor could
+ * forge that one, so there it isn't read.
+ */
+async function visitorAddress(): Promise<string | null> {
+  const name = process.env.VERCEL ? "x-vercel-forwarded-for" : "x-forwarded-for";
+  const address = (await headers()).get(name)?.split(",")[0].trim() ?? "";
+  if (isIP(address)) return address;
+  console.warn("Login without a visitor's address", { code: "no_address" });
+  return null;
 }
 
 type LoginResult = { ok: true; user: SessionUser } | { ok: false; blocked: boolean };
@@ -70,26 +81,38 @@ export async function login(typedEmail: string, password: string): Promise<Login
   if (!(await passwordMatches(password, user?.passwordHash)) || !user) return { ok: false, blocked: false };
 
   await clearAttempts(source);
-  await writeCookie("session", { userId: user.id, stamp: stampOf(user.passwordHash) });
+  await writeCookie("session", { userId: user.id, stamp: stampOf(user) });
   await writeCookie("browser", { userId: user.id, browserId: source.browserId ?? randomUUID() });
   return { ok: true, user: { id: user.id, email: user.email, role: user.role, dealerSlug: user.dealerSlug } };
 }
 
-export const logout = () => writeCookie("session", null);
+/**
+ * Ends every session of whoever is signed in, on all their devices, so that a copied cookie is worthless
+ * too. Without the database at least this browser forgets its cookie.
+ */
+export async function logout(): Promise<void> {
+  try {
+    const user = await currentUser();
+    if (user) await prisma.user.updateMany({ where: { id: user.id }, data: { sessionVersion: { increment: 1 } } });
+  } catch (error) {
+    console.error("Sessions not ended", { code: errorCode(error) });
+  }
+  await writeCookie("session", null);
+}
 
 /** The path the middleware let through on the platform host, or null on any other host. */
 export const platformPath = async () => (await headers()).get(PLATFORM_PATH_HEADER);
 
 /**
- * Who is signed in, read from the database once per request: a removed user, another role and a new
- * password count at once. Pages, actions and routes each ask for it, because an action can be posted to
- * any path.
+ * Who is signed in, read from the database once per request: a removed user, another role, a new
+ * password and a logout elsewhere count at once. Pages, actions and routes each ask for it, because an
+ * action can be posted to any path.
  */
 export const currentUser = cache(async (): Promise<SessionUser | null> => {
   const { userId, stamp } = await readCookie("session");
   if (!userId || !stamp || (await platformPath()) === null) return null;
   const user = await prisma.user.findUnique({ where: { id: userId } });
-  if (!user || stampOf(user.passwordHash) !== stamp) return null;
+  if (!user || stampOf(user) !== stamp) return null;
   return { id: user.id, email: user.email, role: user.role, dealerSlug: user.dealerSlug };
 });
 

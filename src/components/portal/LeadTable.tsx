@@ -44,7 +44,7 @@ export function LeadTable({ leads, timeZone, now }: { leads: ListedLead[]; timeZ
           return (
             <tr
               key={lead.id}
-              className="relative transition-colors hover:bg-well max-lg:flex max-lg:flex-wrap max-lg:items-baseline max-lg:gap-x-3 max-lg:gap-y-1 max-lg:py-4 max-lg:not-first:border-t max-lg:not-first:border-line"
+              className="relative transition-colors hover:bg-well max-lg:flex max-lg:flex-wrap max-lg:items-baseline max-lg:gap-x-3 max-lg:gap-y-1.5 max-lg:py-4 max-lg:not-first:border-t max-lg:not-first:border-line"
             >
               <td className={`${CELL} whitespace-nowrap text-ink-2 tabular-nums max-lg:order-2 max-lg:text-sm`}>
                 {formatTime(lead.createdAt, timeZone, now)}

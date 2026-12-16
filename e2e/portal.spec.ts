@@ -66,7 +66,8 @@ test("dealer logs in and sees their lead with reply time", async ({ page }) => {
   await expect(page).toHaveURL(`${APP}/portal/leads/${lead.id}`);
   await expect(page.getByRole("heading", { level: 1, name: "Marisol Trentham" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Call 503-555-0147" })).toHaveAttribute("href", "tel:+15035550147");
-  await expect(page.getByRole("link", { name: "testy@example.com" })).toHaveAttribute("href", "mailto:testy@example.com");
+  await expect(page.getByRole("link", { name: "Email Marisol" })).toHaveAttribute("href", "mailto:testy@example.com");
+  await expect(page.getByText("testy@example.com")).toBeVisible();
   await expect(page.getByText("Is it still there?")).toBeVisible();
   await expect(page.getByText("Hi Marisol,")).toBeVisible();
 
@@ -190,13 +191,25 @@ test("the request behind the button opens nothing for anybody else, wherever it 
   await expect(page.getByText("07/23/1984")).toBeVisible();
 
   const stranger = await playwright.request.newContext();
-  for (const [base, at] of [[APP, "/login"], [APP, `/portal/leads/${lead.id}`], [SITE, "/"], [SITE, "/finance"]]) {
-    const reply = await stranger.post(base + at, { data: request.postData()!, headers: { ...headers, origin: base }, maxRedirects: 0 });
-    expect(leaks(await reply.text()), base + at).toEqual([]);
-  }
+  const post = (base: string, at: string, cookie?: string) =>
+    stranger.post(base + at, { data: request.postData()!, headers: { ...headers, origin: base, ...(cookie && { cookie }) }, maxRedirects: 0 });
+  const session = (await page.context().cookies()).find(({ name }) => name === "__Host-session")!;
+  const cookie = `${session.name}=${session.value}`;
+  // The same request with the dealer's cookie does open it, so what follows isn't refused for being malformed.
+  expect(leaks(await (await post(APP, `/portal/leads/${lead.id}`, cookie)).text())).not.toEqual([]);
+  expect(await prisma.creditAppAccess.count()).toBe(2);
+
+  for (const at of ["/login", `/portal/leads/${lead.id}`]) expect(leaks(await (await post(APP, at)).text()), at).toEqual([]);
+  for (const at of ["/", "/finance", `/portal/leads/${lead.id}`]) expect(leaks(await (await post(SITE, at, cookie)).text()), at).toEqual([]);
+  expect((await stranger.post(`${SITE}/portal/leads/${lead.id}/id-scan`, { headers: { origin: SITE, cookie } })).status()).toBe(404);
   expect((await stranger.post(`${APP}/portal/leads/${lead.id}/id-scan`, { headers: { origin: APP } })).status()).toBe(401);
   expect((await stranger.get(`${APP}/portal/leads/${lead.id}/id-scan`)).status()).toBe(405);
-  expect(await prisma.creditAppAccess.count()).toBe(1);
+  expect(await prisma.creditAppAccess.count()).toBe(2);
+
+  await button(page, "Log out").click();
+  await expect(page).toHaveURL(`${APP}/login`);
+  expect(leaks(await (await post(APP, `/portal/leads/${lead.id}`, cookie)).text())).toEqual([]); // a copy made before
+  expect(await prisma.creditAppAccess.count()).toBe(2);
   await stranger.dispose();
 });
 
@@ -211,6 +224,73 @@ test("a PDF is downloaded under a neutral name", async ({ page }) => {
   await expect(page.getByRole("status")).toContainText("The ID scan was downloaded");
 });
 
+test("an open application closes after 10 minutes without activity, and opening it again is recorded", async ({ page }) => {
+  const { lead, creditApp } = await makeApplication();
+  await addScan(creditApp, PNG, "image/png");
+  await page.clock.install();
+  await signIn(page);
+  await page.goto(`${APP}/portal/leads/${lead.id}`);
+  await view(page).click();
+  await button(page, "View ID scan").click();
+  await expect(page.getByText("07/23/1984")).toBeVisible();
+  await expect(page.getByAltText("ID scan")).toBeVisible();
+  await page.clock.fastForward("09:30");
+  await page.mouse.move(200, 300); // somebody is there
+  await page.clock.fastForward("09:30");
+  await expect(page.getByText("07/23/1984")).toBeVisible();
+  await page.clock.fastForward("00:45");
+  await expect(page.getByText("Closed after 10 minutes without activity.")).toBeVisible();
+  await expect(page.getByAltText("ID scan")).toHaveCount(0);
+  expect(leaks(await page.content())).toEqual([]);
+
+  expect(await prisma.creditAppAccess.count()).toBe(2);
+  await view(page).click();
+  await expect(page.getByText("07/23/1984")).toBeVisible();
+  await expect(page.getByText("Closed after 10 minutes")).toHaveCount(0);
+  expect(await prisma.creditAppAccess.count()).toBe(3);
+  // A computer that slept: the first movement afterwards must not count as activity.
+  await page.clock.pauseAt(Date.now() + 60 * 60_000);
+  await page.mouse.move(250, 350);
+  await expect(page.getByText("Closed after 10 minutes without activity.")).toBeVisible();
+  expect(leaks(await page.content())).toEqual([]);
+});
+
+test("a scan that is still loading when the application is left or closed never arrives", async ({ page }) => {
+  const { lead, creditApp } = await makeApplication();
+  await addScan(creditApp, Buffer.from(await scans.pdf().arrayBuffer()), "application/pdf");
+  await page.addInitScript(() => {
+    const create = URL.createObjectURL;
+    Object.assign(window, { made: 0 });
+    URL.createObjectURL = (blob) => ((window as unknown as { made: number }).made++, create(blob as Blob));
+  });
+  let release = () => {};
+  await page.route(/id-scan$/, async (route) => {
+    await new Promise<void>((resolve) => (release = resolve));
+    await route.continue().catch(() => {});
+  });
+  const downloads: string[] = [];
+  page.on("download", (download) => downloads.push(download.suggestedFilename()));
+  await signIn(page);
+  const leaving = {
+    "the page is left": () => page.getByRole("main").getByRole("link", { name: "Leads" }).click(),
+    "the page is hidden": () => page.evaluate(() => void window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }))),
+    "it is closed": () => button(page, "Close application").click(),
+  };
+  for (const [how, leave] of Object.entries(leaving)) {
+    await page.goto(`${APP}/portal/leads/${lead.id}`);
+    await view(page).click();
+    await expect(page.getByText("07/23/1984")).toBeVisible();
+    const asked = page.waitForRequest(/id-scan$/);
+    await button(page, "View ID scan").click();
+    await asked;
+    await leave();
+    release();
+    await page.waitForTimeout(700);
+    expect(await page.evaluate(() => (window as unknown as { made: number }).made), how).toBe(0);
+    expect(downloads, how).toEqual([]);
+  }
+});
+
 test("each way an application can't be opened has its own words", async ({ page }) => {
   const purged = await makeApplication({ app: { encrypted: "", purgedAt: new Date() } });
   const waiting = await makeApplication({ app: { encrypted: "", idScanKey: "id-scans/aamotorpdx/waiting" } });
@@ -223,6 +303,10 @@ test("each way an application can't be opened has its own words", async ({ page 
     await expect(view(page)).toHaveCount(0);
     await expect(button(page, "View ID scan")).toHaveCount(0);
   }
+  const expired = await makeApplication({ app: { purgeAfter: new Date(Date.now() - 1000) } });
+  await page.goto(`${APP}/portal/leads/${expired.lead.id}`);
+  await expect(page.getByText("This one can't be opened any more and is being deleted.")).toBeVisible();
+  await expect(view(page)).toHaveCount(0);
   await page.goto(`${APP}/portal/leads/${changed.lead.id}`);
   await view(page).click();
   await expect(page.getByRole("alert").getByText("This can't be decrypted")).toBeVisible();
@@ -240,8 +324,12 @@ test("public pages don't exist on the platform host, nor private ones on a deale
   // In the dealer's own browser.
   expect((await page.goto(`${APP}/admin`))!.status()).toBe(404);
   expect((await page.goto(`${APP}/portal/leads/c000000000000000000000000`))!.status()).toBe(404);
+  await expect(page.getByRole("link", { name: "See your leads" })).toHaveAttribute("href", "/portal");
   await page.goto(APP);
   await expect(page).toHaveURL(`${APP}/portal`);
+  await page.context().clearCookies();
+  expect((await page.goto(`${APP}/portal/nothing/here`))!.status()).toBe(404);
+  await expect(page.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/login");
 });
 
 test("the owner sees what needs attention, and every lead", async ({ page }) => {
@@ -255,7 +343,7 @@ test("the owner sees what needs attention, and every lead", async ({ page }) => 
   await row.click();
   await expect(page.getByText("No import has run yet.")).toBeVisible();
   await page.getByRole("link", { name: "Waiting Shopper" }).click();
-  await expect(page.getByText("Our reply could not be sent. Please contact the shopper yourself.")).toBeVisible();
+  await expect(page.getByText("The shopper got no reply from us. Please email or call them yourself.")).toBeVisible();
 });
 
 test("the list fits a phone, with the failed steps in view", async ({ page }) => {
@@ -263,7 +351,7 @@ test("the list fits a phone, with the failed steps in view", async ({ page }) =>
   await makeLead({ firstName: "Maximiliana-Alexandria", lastName: "Featherstonehaugh-Cholmondeley", adfStatus: "FAILED" });
   await makeLead({ type: "TRADE", tradeInfo: { year: 2015, make: "Subaru", model: "Outback 3.6R Limited with everything", mileage: 98765 } });
   await signIn(page);
-  await expect(page.getByText("Not confirmed")).toBeInViewport();
+  await expect(page.getByText("Not sent")).toBeInViewport();
   for (const at of ["/portal", `/portal/leads/${(await prisma.lead.findFirstOrThrow()).id}`]) {
     await page.goto(APP + at);
     expect(await page.evaluate(() => document.documentElement.scrollWidth), at).toBe(375);

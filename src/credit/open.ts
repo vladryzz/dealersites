@@ -4,6 +4,7 @@ import type { AccessPart } from "@/generated/prisma/client";
 import { isLeadId } from "@/leads/lead-id";
 import { DecryptError, decryptPII, isPiiKeyReady } from "./crypto";
 import { errorCode } from "./error-code";
+import { isExpired } from "./expired";
 import type { ScanType } from "./scan";
 import type { CreditAppDetails } from "./schema";
 import { readIdScan } from "./storage";
@@ -20,7 +21,7 @@ const findApplication = async (user: SessionUser, leadId: unknown) =>
   isLeadId(leadId)
     ? prisma.creditApp.findFirst({
         where: { lead: { id: leadId, ...dealerScope(user) } },
-        select: { id: true, encrypted: true, idScanKey: true, lead: { select: { dealerSlug: true } } },
+        select: { id: true, encrypted: true, idScanKey: true, purgeAfter: true, lead: { select: { dealerSlug: true } } },
       })
     : null;
 
@@ -37,7 +38,7 @@ export async function openDetails(user: SessionUser, leadId: unknown): Promise<O
   try {
     app = await findApplication(user, leadId);
     if (!app) return { state: "missing" };
-    if (app.encrypted === "") return { state: "deleted" };
+    if (isExpired(app)) return { state: "deleted" };
     await logAccess(user, app.id, "DETAILS");
   } catch (error) {
     note("Credit application not opened", app?.id, error);
@@ -57,8 +58,7 @@ export async function openIdScan(user: SessionUser, leadId: unknown): Promise<Op
   try {
     app = await findApplication(user, leadId);
     if (!app) return { state: "missing" };
-    // Its time is up as well, even if it couldn't be deleted yet.
-    if (app.encrypted === "") return { state: "deleted" };
+    if (isExpired(app)) return { state: "deleted" };
     if (!app.idScanKey) return { state: "missing" };
     await logAccess(user, app.id, "ID_SCAN");
   } catch (error) {

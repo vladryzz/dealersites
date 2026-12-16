@@ -43,9 +43,10 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
   const trade = tradeDetails(lead);
   const message = messageForDealer(lead);
   const phone = lead.phone && oneLine(lead.phone);
+  const hasApplication = application?.state === "stored";
   // One accent per screen: the application if there is one to open, or else the quickest way to answer.
-  const call = buttonClass(application?.hasDetails ? "quiet" : "primary");
-  const email = buttonClass(application?.hasDetails || phone ? "quiet" : "primary");
+  const call = buttonClass(hasApplication ? "quiet" : "primary");
+  const email = buttonClass(hasApplication || phone ? "quiet" : "primary");
   const carFacts: Fact[] = vehicle
     ? [
         ["Price", formatPrice(vehicle.price) ?? "Call for price"],
@@ -79,17 +80,18 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
         )}
         <a href={`mailto:${encodeURIComponent(lead.email).replace("%40", "@")}`} className={`${email} h-auto min-h-12 gap-2.5 py-2 max-sm:w-full`}>
           <Mail aria-hidden className="size-4.5 shrink-0" strokeWidth={1.5} />
-          <span className="min-w-0 wrap-anywhere">{lead.email}</span>
+          <span className="min-w-0 wrap-anywhere">Email {oneLine(lead.firstName)}</span>
         </a>
       </div>
-      <p className="mt-3 text-ink-2">{lead.smsConsent ? "Agreed to texts." : "Didn't agree to texts."}{!phone && " Gave no phone number."}</p>
+      <p className="mt-3 wrap-anywhere">{lead.email}</p>
+      <p className="mt-1 text-ink-2">{lead.smsConsent ? "Agreed to texts." : "Didn't agree to texts."}{!phone && " Gave no phone number."}</p>
 
       <div className="mt-8 grid gap-x-16 lg:grid-cols-[7fr_4fr]">
         <div className="min-w-0">
           {application && (
             <section className="mb-8 rounded-xl border border-line bg-surface p-5 sm:p-6">
               <h2 className={SECTION_TITLE}>Credit application</h2>
-              {application.hasDetails ? (
+              {application.state === "stored" ? (
                 <>
                   <p className="mt-1 text-ink-2">
                     Stored encrypted until {formatDay(application.deleteAt, timeZone)}, then deleted. Every opening is recorded.
@@ -98,8 +100,10 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
                 </>
               ) : (
                 <p className="mt-1 text-ink-2">
-                  The details were deleted, as they are for every application after 90 days.
-                  {application.scan === "deleting" && " The ID scan is still being deleted and can't be opened any more."}
+                  {application.state === "expired"
+                    ? "Applications are kept for 90 days. This one can't be opened any more and is being deleted."
+                    : "The details were deleted, as they are for every application after 90 days."}
+                  {application.state === "deleted" && application.scan === "deleting" && " The ID scan is still being deleted and can't be opened any more."}
                 </p>
               )}
             </section>
