@@ -1,8 +1,216 @@
+import { prisma } from "@/db/client";
+import { getDealer, type DealerConfig } from "@/dealers";
+import type { Lead, Prisma, Vehicle } from "@/generated/prisma/client";
+import { similarVehicles } from "@/inventory/query";
+import { buildAdf } from "./adf";
+import { buildAlert } from "./alert";
+import type { ClaudeLike } from "./claude";
+import { oneLine } from "./details";
+import { dealerAddress, EMAIL_TIMEOUT_MS, EmailFailure, fromAddress, isEmailAddress, sendEmail, type EmailMessage } from "./email";
+import { templateReply, writeReply, type ReplyContext } from "./reply";
+
+/** The wait after each failed attempt. One more attempt follows the last wait, and then we give up. */
+export const RETRY_DELAYS_MINUTES = [1, 2, 5, 15, 60];
+export const MAX_ATTEMPTS = RETRY_DELAYS_MINUTES.length + 1;
+
 /**
- * Processes a saved lead: replies to the shopper, sends it to DealerCenter and alerts the dealer.
- *
- * Does nothing yet. Task 8 of the launch plan replaces this body; until then every step of a lead
- * stays PENDING in the database.
+ * How long a run has a lead to itself. The longest run takes about 46 seconds (16 to write the reply,
+ * up to 30 since the form was sent for the reply to go out, then 8 each for the ADF and the alert),
+ * and the host stops the first run after 60 (`maxDuration` in the site's layout).
  */
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
-export async function processLead(leadId: string): Promise<void> {}
+export const LEASE_MS = 90_000;
+
+/** Every shopper is promised a reply this soon after sending the form. */
+const REPLY_DEADLINE_MS = 30_000;
+
+type Deps = { claude?: ClaudeLike };
+type Run = {
+  /** Kept up to date with what this run has done. */
+  lead: Lead;
+  vehicle: Vehicle | null;
+  dealer: DealerConfig;
+  claude?: ClaudeLike;
+};
+
+/** Another run has taken the lead over, so this one must stop. */
+class LeaseLost extends Error {}
+
+/** In the order they run. */
+export const STEPS = [
+  { name: "reply", status: "replyStatus", send: sendReply },
+  { name: "adf", status: "adfStatus", send: sendAdf },
+  { name: "alert", status: "dealerAlertStatus", send: sendAlert },
+] as const;
+
+/**
+ * Processes a saved lead: replies to the shopper, sends the lead to DealerCenter and alerts the
+ * dealer. Does nothing if the lead isn't due, is finished or is being processed elsewhere. Never
+ * throws: what could not be sent stays due, and the cron job calls this again later.
+ */
+export async function processLead(leadId: string, deps: Deps = {}): Promise<void> {
+  try {
+    const claimed = await claim(leadId);
+    if (claimed) await runSteps(claimed, deps);
+  } catch (error) {
+    // Either way the lead is safe: the other run finishes it, or the lease passes and it is due again.
+    if (error instanceof LeaseLost) console.info("Lead taken over by another run", { lead: leadId });
+    else console.error("Lead run stopped", { lead: leadId, code: (error as { code?: string })?.code ?? "unexpected" });
+  }
+}
+
+/** Takes the lead for LEASE_MS in one atomic update, so of several runs only one gets it. */
+async function claim(id: string) {
+  const now = new Date();
+  const { count } = await prisma.lead.updateMany({
+    where: { id, nextAttemptAt: { lte: now }, attempts: { lt: MAX_ATTEMPTS } },
+    data: { nextAttemptAt: new Date(now.getTime() + LEASE_MS), attempts: { increment: 1 } },
+  });
+  return count === 1 ? prisma.lead.findUnique({ where: { id }, include: { vehicle: true } }) : null;
+}
+
+async function runSteps({ vehicle, ...lead }: Lead & { vehicle: Vehicle | null }, { claude }: Deps): Promise<void> {
+  let dealer: DealerConfig;
+  try {
+    dealer = getDealer(lead.dealerSlug);
+  } catch {
+    return finish(lead, ["run:unknown_dealer"]);
+  }
+  const run: Run = { lead, vehicle, dealer, claude };
+  const problems: string[] = [];
+  for (const step of STEPS) {
+    if (lead[step.status] === "SENT") continue;
+    try {
+      await step.send(run);
+    } catch (error) {
+      if (error instanceof LeaseLost) throw error;
+      // Only codes: any other error's message could hold personal details.
+      problems.push(`${step.name}:${error instanceof EmailFailure ? error.reason : "unexpected"}`);
+    }
+  }
+  await finish(lead, problems);
+}
+
+/** Saves something before it is used. Fails if this run no longer holds the lead. */
+async function save(lead: Lead, data: Partial<Lead>): Promise<void> {
+  const { count } = await prisma.lead.updateMany({
+    where: { id: lead.id, nextAttemptAt: lead.nextAttemptAt },
+    data: data as Prisma.LeadUpdateManyMutationInput,
+  });
+  if (count === 0) throw new LeaseLost();
+  Object.assign(lead, data);
+}
+
+/** Notes that an email was accepted. True whoever holds the lead now, so it needs no lease. */
+async function markSent(lead: Lead, data: Partial<Lead>): Promise<void> {
+  Object.assign(lead, data);
+  // If this write fails, `finish` writes the same again. If that fails too, the next run repeats the
+  // email with the same key, and the provider doesn't send it twice.
+  await prisma.lead
+    .updateMany({ where: { id: lead.id }, data: data as Prisma.LeadUpdateManyMutationInput })
+    .catch(() => {});
+}
+
+/** Closes the run: the lead is done, due again later, or given up. */
+async function finish(lead: Lead, problems: string[]): Promise<void> {
+  const unsent = STEPS.filter((step) => lead[step.status] !== "SENT");
+  const givenUp = unsent.length > 0 && lead.attempts >= MAX_ATTEMPTS;
+  const waits = unsent.length > 0 && !givenUp;
+  const statuses = Object.fromEntries(
+    STEPS.map((step) => [step.status, lead[step.status] !== "SENT" && givenUp ? "FAILED" : lead[step.status]]),
+  );
+  await save(lead, {
+    ...statuses,
+    replySentAt: lead.replySentAt,
+    lastError: problems.join(", ") || null,
+    nextAttemptAt: waits ? new Date(Date.now() + RETRY_DELAYS_MINUTES[lead.attempts - 1] * 60_000) : null,
+  });
+  if (givenUp) console.error("Lead given up after the last attempt", { lead: lead.id, unsent: unsent.map((s) => s.name) });
+  else if (waits) console.warn("Lead steps to retry", { lead: lead.id, attempt: lead.attempts, problems });
+}
+
+const keyFor = (lead: Lead, step: (typeof STEPS)[number]["name"]) => `lead/${lead.id}/${step}`;
+
+async function composeReply({ lead, vehicle, dealer, claude }: Run) {
+  const context: ReplyContext = { dealer, lead, vehicle, similar: vehicle ? await similarVehicles(vehicle) : [] };
+  if (process.env.AI_REPLIES === "off") return { ...templateReply(context), source: "TEMPLATE" as const };
+  return writeReply(context, { client: claude });
+}
+
+async function sendReply(run: Run): Promise<void> {
+  const { lead, dealer } = run;
+  if (lead.replyText === null || lead.replySubject === null) {
+    const { subject, text, source } = await composeReply(run);
+    await save(lead, { replySubject: oneLine(subject), replyText: text, replySource: source });
+  }
+  // A reply without a reply-to address is better than none. The alert step reports the bad address.
+  const replyTo = dealerAddress(dealer.notifyEmails[0]);
+  const message: EmailMessage = {
+    from: fromAddress(dealer),
+    to: [lead.email],
+    ...(isEmailAddress(replyTo) && { replyTo }),
+    subject: lead.replySubject!,
+    text: lead.replyText!,
+    idempotencyKey: keyFor(lead, "reply"),
+  };
+  try {
+    await sendEmail(message);
+  } catch (error) {
+    const endsInTime = Date.now() - lead.createdAt.getTime() + EMAIL_TIMEOUT_MS <= REPLY_DEADLINE_MS;
+    if (!(error instanceof EmailFailure && error.retryNow && endsInTime)) throw error;
+    await sendEmail(message);
+  }
+  await markSent(lead, { replyStatus: "SENT", replySentAt: new Date() });
+}
+
+async function sendAdf({ lead, vehicle, dealer }: Run): Promise<void> {
+  const text = lead.adfText ?? buildAdf(lead, vehicle, dealer);
+  await save(lead, { adfText: text });
+  await forgetIfRefused(lead, { adfText: null }, () =>
+    sendEmail({
+      from: fromAddress(dealer),
+      to: [dealer.dealercenter.leadEmail],
+      subject: oneLine(`Website lead for ${dealer.name}`),
+      text,
+      idempotencyKey: keyFor(lead, "adf"),
+    }),
+  );
+  await markSent(lead, { adfStatus: "SENT", adfText: null });
+}
+
+async function sendAlert({ lead, vehicle, dealer }: Run): Promise<void> {
+  const { subject, text } =
+    lead.alertSubject !== null && lead.alertText !== null
+      ? { subject: lead.alertSubject, text: lead.alertText }
+      : buildAlert({ lead, vehicle, dealer, willRetry: lead.attempts < MAX_ATTEMPTS });
+  await save(lead, { alertSubject: subject, alertText: text });
+
+  const addresses = dealer.notifyEmails.map(dealerAddress);
+  const usable = addresses.filter(isEmailAddress);
+  if (usable.length > 0 && usable.length < addresses.length) {
+    console.warn("Alert address skipped:", { dealer: dealer.slug, code: "invalid_address" });
+  }
+  await forgetIfRefused(lead, { alertSubject: null, alertText: null }, () =>
+    sendEmail({
+      from: fromAddress(dealer),
+      to: usable.length > 0 ? usable : addresses,
+      replyTo: lead.email,
+      subject,
+      text,
+      idempotencyKey: keyFor(lead, "alert"),
+    }),
+  );
+  await markSent(lead, { dealerAlertStatus: "SENT", alertSubject: null, alertText: null });
+}
+
+/**
+ * An email that may have gone out has to be repeated word for word, because its key is good for one
+ * text. One that certainly didn't is written anew next time, so that it tells what is true by then.
+ */
+async function forgetIfRefused(lead: Lead, saved: Partial<Lead>, send: () => Promise<unknown>): Promise<void> {
+  try {
+    await send();
+  } catch (error) {
+    if (!(error instanceof EmailFailure && error.mayHaveGone)) await save(lead, saved);
+    throw error;
+  }
+}

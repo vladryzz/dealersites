@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { prisma } from "@/db/client";
-import { byVin, collectErrors, seedInventory } from "./helpers";
+import { byVin, collectErrors, emptyMailbox, readEmail, seedInventory } from "./helpers";
 
 const CAR = "/cars/2020-honda-civic-000001";
 const PHONE = "(503) 386-2867";
@@ -23,6 +23,7 @@ async function fillContact(page: Page, email = "testy@example.com") {
 }
 
 test.beforeEach(seedInventory);
+test.beforeAll(emptyMailbox);
 test.afterAll(() => prisma.$disconnect());
 
 test("a question about a car is saved and confirmed", async ({ page }) => {
@@ -50,6 +51,38 @@ test("a question about a car is saved and confirmed", async ({ page }) => {
     }),
   ]);
   expect(errors).toEqual([]);
+});
+
+test("a question about a car sends the reply, the ADF and the dealer's alert", async ({ page }) => {
+  await page.goto(CAR);
+  await fillContact(page);
+  await field(page, "Phone").fill("503-555-0100");
+  await field(page, "Message").fill("Can I see it on Saturday?");
+  await submit(page, "Check availability").click();
+  await expect(confirmation(page)).toBeVisible();
+  const { id } = await prisma.lead.findFirstOrThrow();
+
+  const reply = await readEmail(id, "reply");
+  expect(reply).toContain(
+    "From: A&A MOTOR PDX <sales@platform.example.com>\nTo: testy@example.com\nReply-To: dealer@example.com\n" +
+      "Subject: About the 2020 Honda Civic",
+  );
+  expect(reply).toContain("This is A&A MOTOR PDX, writing back about the 2020 Honda Civic");
+
+  const adf = await readEmail(id, "adf");
+  expect(adf).toContain("<vin>TSTSAMPLE00000001</vin>");
+  expect(adf).toContain("<email>testy@example.com</email>");
+
+  const alert = await readEmail(id, "alert");
+  expect(alert).toContain("To: dealer@example.com\nReply-To: testy@example.com\nSubject: New VEHICLE lead: Testy McSample — 2020 Honda Civic");
+  expect(alert).toContain("> Can I see it on Saturday?");
+  expect(alert).not.toContain("NOT ANSWERED");
+
+  await expect
+    .poll(() => prisma.lead.findUnique({ where: { id } }))
+    .toMatchObject({ replyStatus: "SENT", replySource: "TEMPLATE", adfStatus: "SENT", dealerAlertStatus: "SENT", lastError: null, nextAttemptAt: null });
+  const { createdAt, replySentAt } = await prisma.lead.findUniqueOrThrow({ where: { id } });
+  expect(replySentAt!.getTime() - createdAt.getTime()).toBeLessThan(30_000);
 });
 
 test("errors appear at their fields, keep what was typed and move focus to the first", async ({ page }) => {

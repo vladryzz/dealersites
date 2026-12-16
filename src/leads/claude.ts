@@ -1,5 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
 import type { z } from "zod";
+import { withTimeout } from "./timeout";
 
 type MessageParams = Anthropic.Beta.Messages.MessageCreateParamsNonStreaming;
 
@@ -69,23 +70,12 @@ async function request<T>(client: ClaudeLike, question: Question<T>, signal: Abo
 
 /** Asks Claude one question. Fails with a ClaudeFailure, at the latest after `timeoutMs`. */
 export async function askClaude<T>(client: ClaudeLike, question: Question<T>, timeoutMs: number): Promise<T> {
-  const controller = new AbortController();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  // Raced as well as aborted, because a hung client may ignore the signal.
-  const timeout = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(() => {
-      reject(new ClaudeFailure("timeout"));
-      controller.abort();
-    }, timeoutMs);
-  });
   try {
-    return await Promise.race([request(client, question, controller.signal), timeout]);
+    return await withTimeout(timeoutMs, () => new ClaudeFailure("timeout"), (signal) => request(client, question, signal));
   } catch (error) {
     if (error instanceof ClaudeFailure) throw error;
     if (error instanceof Anthropic.APIConnectionTimeoutError) throw new ClaudeFailure("timeout");
     if (error instanceof Anthropic.APIError && error.status) throw new ClaudeFailure(`api_${error.status}`);
     throw new ClaudeFailure("api_error");
-  } finally {
-    clearTimeout(timer);
   }
 }

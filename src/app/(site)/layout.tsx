@@ -4,6 +4,12 @@ import { JsonLd } from "@/components/JsonLd";
 import { currentDealer } from "@/dealers";
 import { dealerJsonLd } from "@/inventory/json-ld";
 
+/**
+ * Seconds a request may take on the host, including what runs after the response. A form on any of these
+ * pages starts `processLead`, whose longest run is about 46 seconds. Must stay below its LEASE_MS.
+ */
+export const maxDuration = 60;
+
 export default async function SiteLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   const dealer = await currentDealer();
   return (

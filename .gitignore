@@ -50,6 +50,10 @@ next-env.d.ts
 # generated Prisma client
 /src/generated/
 
+# emails written by the local file mailbox
+/.emails/
+/.emails-e2e/
+
 # e2e build and Playwright output
 /.next-e2e/
 /test-results/

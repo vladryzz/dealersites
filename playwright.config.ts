@@ -21,7 +21,19 @@ export default defineConfig({
   },
   webServer: {
     command: `pnpm exec next build && pnpm exec next start -p ${PORT}`,
-    env: { DATABASE_URL, E2E_BUILD: "1", ALLOW_PLACEHOLDER_CONFIG: "1" },
+    env: {
+      DATABASE_URL,
+      E2E_BUILD: "1",
+      ALLOW_PLACEHOLDER_CONFIG: "1",
+      // Emails go to files in .emails-e2e, and neither Claude nor the email provider is ever called,
+      // whatever keys .env holds.
+      EMAIL_TRANSPORT: "file",
+      PLACEHOLDER_EMAIL: "dealer@example.com",
+      PLATFORM_SENDING_DOMAIN: "platform.example.com",
+      AI_REPLIES: "off",
+      ANTHROPIC_API_KEY: "",
+      RESEND_API_KEY: "",
+    },
     port: PORT,
     reuseExistingServer: false,
     timeout: 180_000,

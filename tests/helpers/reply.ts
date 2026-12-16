@@ -56,6 +56,12 @@ export function lead(type: LeadType, extra: Partial<Lead> = {}): Lead {
     dealerAlertStatus: "PENDING",
     attempts: 0,
     lastError: null,
+    nextAttemptAt: new Date(0),
+    replySubject: null,
+    replyText: null,
+    adfText: null,
+    alertSubject: null,
+    alertText: null,
     ...extra,
   };
 }

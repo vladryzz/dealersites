@@ -1,5 +1,5 @@
-import { createHash, timingSafeEqual } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
+import { isCronRequest } from "@/auth/cron";
 import { allDealers } from "@/dealers";
 import { parseFeed } from "@/inventory/feed";
 import { importInventory, recordFailedImport } from "@/inventory/import";
@@ -7,18 +7,10 @@ import { getObjectText } from "@/storage/bucket";
 
 export const dynamic = "force-dynamic";
 
-/** Constant-time check of `Authorization: Bearer ${CRON_SECRET}`. An unset or empty secret refuses all. */
-function authorized(request: NextRequest): boolean {
-  const secret = process.env.CRON_SECRET;
-  if (!secret) return false;
-  const digest = (s: string) => createHash("sha256").update(s).digest();
-  return timingSafeEqual(digest(request.headers.get("authorization") ?? ""), digest(`Bearer ${secret}`));
-}
-
 type DealerSummary = { dealer: string; ok: boolean; added: number; updated: number; sold: number; skipped: number; error?: string };
 
 export async function GET(request: NextRequest) {
-  if (!authorized(request)) return new NextResponse("Unauthorized", { status: 401 });
+  if (!isCronRequest(request)) return new NextResponse("Unauthorized", { status: 401 });
 
   const dealers: DealerSummary[] = [];
   for (const dealer of allDealers()) {

@@ -92,13 +92,26 @@ model Lead {
   adfStatus         StepStatus  @default(PENDING)
   dealerAlertStatus StepStatus  @default(PENDING)
   attempts          Int         @default(0)
+  /// Short codes only, like "adf:timeout". Never anything a person typed.
   lastError         String?
+  /// When the next run may work on this lead. A run moves it ahead while it works, so no other run
+  /// takes the lead; if that run dies, the time passes and the lead is due again. Null: nothing left to do.
+  nextAttemptAt     DateTime?   @default(now())
+  /// The reply as it is sent, saved before sending so that a retry sends the same text.
+  replySubject      String?
+  replyText         String?
+  /// The ADF and the alert, kept only while it is unclear whether the email provider took them: an
+  /// idempotency key is good for one exact text.
+  adfText           String?
+  alertSubject      String?
+  alertText         String?
 
   // A deleted vehicle must never delete or block its leads.
   vehicle   Vehicle?   @relation(fields: [vehicleId], references: [id], onDelete: SetNull)
   creditApp CreditApp?
 
   @@index([dealerSlug, createdAt])
+  @@index([nextAttemptAt])
 }
 
 model CreditApp {

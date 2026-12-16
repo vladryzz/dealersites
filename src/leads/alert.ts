@@ -1,0 +1,91 @@
+import type { DealerConfig } from "@/dealers/schema";
+import type { Lead, Vehicle } from "@/generated/prisma/client";
+import { formatMiles, formatPrice, vehicleTitle } from "@/inventory/format";
+import { messageForDealer, oneLine, tradeDetails } from "./details";
+
+/** Marks text that somebody else wrote, so nothing in it can pass for a line of ours. */
+const quote = (text: string) => text.split(/\r\n|[\r\n\u2028\u2029]/).map((line) => `> ${line}`.trimEnd()).join("\n");
+
+const section = (title: string, ...lines: (string | null | false | undefined)[]) =>
+  [title, ...lines.filter(Boolean)].join("\n");
+
+/** Where the dealer opens a lead once signed in. Null if the platform's domain isn't set. */
+function portalUrl(lead: Lead): string | null {
+  const domain = process.env.PLATFORM_SENDING_DOMAIN;
+  return domain ? `https://app.${domain}/portal/leads/${lead.id}` : null;
+}
+
+function carSection(lead: Lead, vehicle: Vehicle | null): { title: string; text: string } | null {
+  const trade = tradeDetails(lead);
+  if (trade) {
+    const title = oneLine(`${trade.year} ${trade.make} ${trade.model}`);
+    const text = section(
+      "CAR TO SELL OR TRADE IN",
+      title,
+      `Mileage: ${formatMiles(trade.mileage) ?? "0 miles"}`,
+      `VIN: ${trade.vin ? oneLine(trade.vin) : "not given"}`,
+    );
+    return { title, text };
+  }
+  if (!vehicle) return null;
+  const title = oneLine(vehicleTitle(vehicle));
+  const miles = formatMiles(vehicle.mileage);
+  const text = section(
+    "CAR THEY ASKED ABOUT",
+    title,
+    `VIN: ${vehicle.vin}`,
+    vehicle.stockNumber && `Stock number: ${vehicle.stockNumber}`,
+    `Price: ${formatPrice(vehicle.price) ?? "Call for price"}`,
+    miles && `Mileage: ${miles}`,
+    vehicle.status === "SOLD" && "This car is marked as sold.",
+  );
+  return { title, text };
+}
+
+/**
+ * The email that tells the dealer about a lead. It has everything we know except what a credit
+ * application holds, so a lead is never lost even if the reply and DealerCenter both failed.
+ */
+export function buildAlert({ lead, vehicle, dealer, willRetry }: {
+  /** With the state its reply and ADF have now. */
+  lead: Lead;
+  vehicle: Vehicle | null;
+  dealer: DealerConfig;
+  /** Whether a step that failed will be tried again. */
+  willRetry: boolean;
+}): { subject: string; text: string } {
+  const name = oneLine(`${lead.firstName} ${lead.lastName}`);
+  const car = carSection(lead, vehicle);
+  const message = messageForDealer(lead);
+  const portal = portalUrl(lead);
+
+  const blocks = [
+    `A new lead from the ${dealer.name} website.`,
+    lead.replyStatus !== "SENT" &&
+      `NOT ANSWERED: The shopper has NOT been answered yet. Please contact them yourself.${willRetry ? " We will keep trying to send the automatic reply." : ""}`,
+    lead.adfStatus !== "SENT" &&
+      `NOT IN DEALERCENTER: DealerCenter has NOT received this lead. ${willRetry ? "We will keep trying. If it isn't there in two hours, please add it yourself." : "Please add it yourself."}`,
+    `Press Reply to write to the shopper at ${lead.email}.`,
+    section(
+      "CONTACT",
+      `Name: ${name}`,
+      `Email: ${lead.email}`,
+      `Phone: ${lead.phone ? oneLine(lead.phone) : "not given"}`,
+      `Agreed to texts: ${lead.smsConsent ? "yes" : "no"}`,
+    ),
+    lead.type === "FINANCE" &&
+      section(
+        "CREDIT APPLICATION",
+        "Credit application received. Its details are never sent by email.",
+        portal ? `Open it here: ${portal}` : "Open it in the dealer portal.",
+      ),
+    car?.text,
+    message && section("MESSAGE", quote(message)),
+    lead.replyStatus === "SENT" &&
+      section("REPLY WE SENT TO THE SHOPPER", quote(`Subject: ${lead.replySubject}\n\n${lead.replyText}`)),
+  ];
+  return {
+    subject: `New ${lead.type} lead: ${name} — ${car?.title ?? "General"}`,
+    text: blocks.filter(Boolean).join("\n\n"),
+  };
+}

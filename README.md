@@ -37,6 +37,40 @@ pnpm dev                 # then open http://aamotorpdx.localhost:3000
 
 The dealer comes from the host name, so plain `localhost:3000` is a 404.
 
+### Reading emails locally
+
+Without an email account, put this in `.env` and restart `pnpm dev`:
+
+```bash
+EMAIL_TRANSPORT=file
+PLATFORM_SENDING_DOMAIN=platform.example.com
+PLACEHOLDER_EMAIL=dealer@example.com
+```
+
+Every form you send then writes three text files to `.emails/` (git-ignored): `lead-<id>-reply.txt` to the
+shopper, `lead-<id>-adf.txt` to DealerCenter and `lead-<id>-alert.txt` to the dealer.
+`PLACEHOLDER_EMAIL` stands in for dealer addresses that are still `TODO_FROM_OWNER`; without it those
+emails fail with `placeholder_address`. Without `ANTHROPIC_API_KEY`, or with `AI_REPLIES=off`, the reply
+is the dealer's template. The file mailbox refuses to run in production.
+
+With neither `EMAIL_TRANSPORT` nor `RESEND_API_KEY` set, emails fail with `no_transport` (see the lead's
+`lastError`) and the lead stays due for a retry.
+
+### Running the cron jobs locally
+
+On the host, `vercel.json` calls `/api/cron/retry-leads` every minute and `/api/cron/import-inventory`
+every 3 hours. Locally nothing calls them. Set `CRON_SECRET` in `.env` to any value, restart `pnpm dev`,
+and call one yourself:
+
+```bash
+curl -H "Authorization: Bearer <your CRON_SECRET>" http://localhost:3000/api/cron/retry-leads
+```
+
+It answers with the number of leads it took on, such as `{"leads":1}`. A lead is due again 1, 2, 5, 15 and
+60 minutes after its failed attempts, and is marked `FAILED` after the sixth. A lead younger than 45
+seconds is left to the run that its form started. To retry one right away, set its `nextAttemptAt` to
+the past.
+
 ## Tests
 
 ```bash
@@ -62,4 +96,4 @@ marker), set `DATABASE_URL=postgres://postgres:postgres@localhost:5432/dealersit
 `pnpm vitest run` (not `pnpm test`, which starts Prisma's servers).
 
 The e2e run builds the app into `.next-e2e`, serves it on port 3100 against the test database, and
-stops it afterwards. It wipes and reseeds the test database, so don't run it alongside `pnpm test`.
+stops it afterwards. Emails go to `.emails-e2e/`, and Claude is never called. It wipes and reseeds the test database, so don't run it alongside `pnpm test`.
