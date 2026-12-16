@@ -1,7 +1,7 @@
 import { deleteOldAttempts } from "@/auth/limit";
 import { prisma } from "@/db/client";
 import { errorCode } from "./error-code";
-import { LEAD_LIMITS } from "@/leads/limits";
+import { forgetVisitors } from "@/visitor/forget";
 import { deleteIdScan, discardUpload } from "./storage";
 
 /** An upload without an application for this long has none coming: the host stops a request after a minute. */
@@ -92,15 +92,6 @@ export async function purgeCreditApps() {
     await deleteNext();
   }
   return counts;
-}
-
-/** The privacy page promises this within 48 hours. The keys count for one hour, and this runs every 24. */
-async function forgetVisitors(): Promise<number> {
-  const { count } = await prisma.lead.updateMany({
-    where: { visitorKey: { not: null }, createdAt: { lte: new Date(Date.now() - LEAD_LIMITS.visitor.withinMs) } },
-    data: { visitorKey: null },
-  });
-  return count;
 }
 
 /** In a new order on every run, so that scans which hang each time can't always use up the time of the others. */

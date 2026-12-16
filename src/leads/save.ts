@@ -1,9 +1,11 @@
 import { after } from "next/server";
 import { prisma } from "@/db/client";
 import type { DealerConfig } from "@/dealers";
-import { Prisma, type HoldReason } from "@/generated/prisma/client";
-import { LEAD_LIMITS } from "./limits";
+import { Prisma, type HoldReason, type RefusalRule } from "@/generated/prisma/client";
+import { FORM_PATIENCE_MS, FORM_PLACES, LEAD_LIMITS } from "./limits";
 import { processLead } from "./process";
+import { noteRefusal } from "./refusals";
+import { inTurn, TOO_BUSY } from "./turns";
 
 // Saving a lead, shared by every form. Not in submit.ts: whatever that file exports can be called by anyone.
 
@@ -49,50 +51,87 @@ async function alreadyUsed(db: Prisma.TransactionClient, form: SentForm): Promis
 /** Everything before the @ up to a "+": testy+cars@example.com is the mailbox of testy@example.com. */
 const mailboxOf = (email: string) => email.toLowerCase().replace(/^([^+@]+)\+[^@]*/, "$1");
 
-/** Whether one more lead is still fine, is held and why, or is refused. */
-async function checkLimits(db: Prisma.TransactionClient, form: SentForm): Promise<HoldReason | "ok" | "refused" | "refused for all"> {
+type Counts = { email: number; visitor: number; hour: number; realHour: number; day: number; realDay: number; isResend: boolean };
+
+/** How many leads there are already, and whether one of them is this very form. One query, and no rows are loaded. */
+async function countLeads(db: Prisma.TransactionClient, form: SentForm): Promise<Counts> {
   const { email, visitor, dealerHour, dealerDay } = LEAD_LIMITS;
-  const now = Date.now();
-  const since = now - Math.max(...Object.values(LEAD_LIMITS).map((limit) => limit.withinMs));
-  const saved = await db.lead.findMany({
-    where: { dealerSlug: form.dealer.slug, createdAt: { gt: new Date(since) } },
-    orderBy: { createdAt: "desc" },
-    take: dealerDay.refusedFrom, // from here on the answer is the same
-    select: { email: true, visitorKey: true, createdAt: true },
-  });
-  const mailbox = mailboxOf(form.email);
-  const rules = [
-    { limit: email, reason: "SAME_EMAIL", counts: (lead: (typeof saved)[number]) => mailboxOf(lead.email) === mailbox },
-    { limit: visitor, reason: "SAME_VISITOR", counts: (lead) => form.visitorKey !== null && lead.visitorKey === form.visitorKey },
-    { limit: dealerHour, reason: "DEALER_HOUR", counts: () => true },
-    { limit: dealerDay, reason: "DEALER_DAY", counts: () => true },
-  ] as const satisfies { limit: object; reason: HoldReason; counts: (lead: (typeof saved)[number]) => boolean }[];
-  /** Which lead this one would be. */
-  const reached = rules.map(({ limit, reason, counts }) => {
-    const number = 1 + saved.filter((lead) => lead.createdAt.getTime() > now - limit.withinMs && counts(lead)).length;
-    return { reason, isHeld: number >= limit.heldFrom, isRefused: number >= limit.refusedFrom };
-  });
-  const refused = reached.find(({ isRefused }) => isRefused);
-  if (refused) return refused.reason === "SAME_EMAIL" || refused.reason === "SAME_VISITOR" ? "refused" : "refused for all";
-  return reached.find(({ isHeld }) => isHeld)?.reason ?? "ok";
+  // As text with a cast, so that the session's time zone plays no part.
+  const within = (ms: number) => Prisma.sql`"createdAt" > CAST(${new Date(Date.now() - ms).toISOString()} AS timestamp)`;
+  const longest = Math.max(...Object.values(LEAD_LIMITS).map(({ withinMs }) => withinMs));
+  const isSameMailbox = Prisma.sql`regexp_replace(lower("email"), '^([^+@]+)[+][^@]*', '\\1') = ${mailboxOf(form.email)}`;
+  const isReal = Prisma.sql`"heldReason" IS NULL`;
+  const [counts] = await db.$queryRaw<Counts[]>`
+    SELECT
+      count(*) FILTER (WHERE ${within(email.withinMs)} AND ${isSameMailbox})::int AS "email",
+      count(*) FILTER (WHERE ${within(visitor.withinMs)} AND "visitorKey" = ${form.visitorKey})::int AS "visitor",
+      count(*) FILTER (WHERE ${within(dealerHour.withinMs)})::int AS "hour",
+      count(*) FILTER (WHERE ${within(dealerHour.withinMs)} AND ${isReal})::int AS "realHour",
+      count(*) FILTER (WHERE ${within(dealerDay.withinMs)})::int AS "day",
+      count(*) FILTER (WHERE ${within(dealerDay.withinMs)} AND ${isReal})::int AS "realDay",
+      coalesce(bool_or("idempotencyKey" = ${storedKeyOf(form)}), false) AS "isResend"
+    FROM "Lead"
+    WHERE "dealerSlug" = ${form.dealer.slug} AND ${within(longest)}`;
+  return counts;
 }
 
-/**
- * The answer to a form that isn't saved, because it already was or came after too many. For any other, why
- * it is held, or null.
- */
-export async function checkForm(
-  db: Prisma.TransactionClient,
-  form: SentForm,
-): Promise<{ answer: SaveResult } | { answer?: undefined; heldReason: HoldReason | null }> {
-  const earlier = await alreadyUsed(db, form);
-  if (earlier) return { answer: earlier };
-  const verdict = await checkLimits(db, form);
-  if (verdict === "refused" || verdict === "refused for all") {
-    const why = verdict === "refused" ? "We already have several messages from you." : "We can't take messages online right now.";
-    return { answer: { ok: false, errors: { form: `${why} Please call us at ${form.dealer.phone} and we can talk it through.` } } };
+/** By which limit a form is refused. If by none, why it is held, or null. */
+function verdictOn(counts: Counts, suspicion: HoldReason | null): { refusedBy: RefusalRule } | { refusedBy?: undefined; heldReason: HoldReason | null } {
+  const { email, visitor, dealerHour, dealerDay } = LEAD_LIMITS;
+  // This form is one more than there are.
+  const rules = [
+    { reason: "SAME_EMAIL", limit: email, held: counts.email, all: counts.email, refusesAny: true },
+    { reason: "SAME_VISITOR", limit: visitor, held: counts.visitor, all: counts.visitor, refusesAny: true },
+    { reason: "DEALER_HOUR", limit: dealerHour, held: counts.realHour, all: counts.hour, refusesAny: false },
+    { reason: "DEALER_DAY", limit: dealerDay, held: counts.realDay, all: counts.day, refusesAny: false },
+  ] as const;
+  const heldReason = suspicion ?? rules.find(({ limit, held }) => held + 1 >= limit.heldFrom)?.reason ?? null;
+  const refusedBy = rules.find(({ limit, all, refusesAny }) => all + 1 >= limit.refusedFrom && (refusesAny || heldReason))?.reason;
+  return refusedBy ? { refusedBy } : { heldReason };
+}
+
+function refuse({ dealer }: SentForm, rule: RefusalRule): SaveResult {
+  noteRefusal(dealer.slug, rule);
+  if (rule === "BUSY") {
+    const form = `We're very busy online right now, so this was not saved. Please send it again in a minute, or call us at ${dealer.phone}.`;
+    return { ok: false, errors: { form } };
   }
-  return { heldReason: form.suspicion ?? (verdict === "ok" ? null : verdict) };
+  const isTheirs = rule === "SAME_EMAIL" || rule === "SAME_VISITOR";
+  const why = isTheirs ? "We already have several messages from you." : "We can't take messages online right now.";
+  return { ok: false, errors: { form: `${why} Please call us at ${dealer.phone} and we can talk it through.` } };
+}
+
+type Early = { answer: SaveResult } | { answer?: undefined; heldReason: HoldReason | null };
+
+/**
+ * What is known about a form before it is saved: the answer if it is refused as things are now. Takes no
+ * lock and no transaction, so a flood of refused forms costs one short query each.
+ */
+async function checkEarly(form: SentForm): Promise<Early> {
+  const { slug } = form.dealer;
+  const terms = { places: FORM_PLACES.check, patienceMs: FORM_PATIENCE_MS.place, isFirst: form.suspicion === null };
+  const early = await inTurn(`check:${slug}`, terms, async (): Promise<Early> => {
+    const counts = await countLeads(prisma, form);
+    const verdict = verdictOn(counts, form.suspicion);
+    if (!verdict.refusedBy) return verdict;
+    return { answer: (counts.isResend && (await alreadyUsed(prisma, form))) || refuse(form, verdict.refusedBy) };
+  });
+  return early === TOO_BUSY ? { answer: refuse(form, "BUSY") } : early;
+}
+
+/** The answer to a form that won't be saved, as far as that is known now. For a form with something to do before `saveOnce`. */
+export const answerEarly = async (form: SentForm): Promise<SaveResult | undefined> =>
+  (await checkEarly(form)).answer ?? (await alreadyUsed(prisma, form));
+
+/** Waits for this dealer's lock until the transaction ends. False if another server held it for too long. */
+async function lockDealer(tx: Prisma.TransactionClient, slug: string): Promise<boolean> {
+  const giveUpAt = performance.now() + FORM_PATIENCE_MS.lock;
+  for (;;) {
+    const [{ isOurs }] = await tx.$queryRaw<{ isOurs: boolean }[]>`SELECT pg_try_advisory_xact_lock(hashtext(${`submit-lead:${slug}`})) AS "isOurs"`;
+    if (isOurs) return true;
+    if (performance.now() >= giveUpAt) return false;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
 }
 
 type LeadData = Omit<Prisma.LeadUncheckedCreateInput, "dealerSlug" | "idempotencyKey" | "email" | "heldReason" | "visitorKey" | "nextAttemptAt">;
@@ -107,23 +146,34 @@ export async function saveOnce(
   leadData: (tx: Prisma.TransactionClient) => Promise<LeadData>,
 ): Promise<{ result: SaveResult; isNew: boolean }> {
   const { dealer, email, visitorKey } = form;
+  type Saved = { result: SaveResult; isNew: boolean } | { refusedBy: RefusalRule };
   try {
-    const saved = await prisma.$transaction(async (tx): Promise<{ result: SaveResult; isNew: boolean }> => {
-      // One lead at a time per dealer, so simultaneous ones can't all pass the same count.
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`submit-lead:${dealer.slug}`}))`;
-      const checked = await checkForm(tx, form);
-      if (checked.answer) return { result: checked.answer, isNew: false };
-      const { heldReason } = checked;
-      const lead = await tx.lead.create({
-        data: {
-          ...(await leadData(tx)),
-          dealerSlug: dealer.slug, idempotencyKey: storedKeyOf(form), email, visitorKey, heldReason,
-          ...(heldReason && { nextAttemptAt: null }),
-        },
-        select: SAVED,
-      });
-      return { result: { ok: true, lead }, isNew: true };
-    });
+    const early = await checkEarly(form);
+    if (early.answer) return { result: early.answer, isNew: false };
+    // One lead at a time per dealer, so simultaneous ones can't all pass the same count. First by a line on
+    // this server, then by a lock for all servers: so at most one connection of ours waits for a dealer.
+    const terms = { places: FORM_PLACES.save, patienceMs: FORM_PATIENCE_MS.place, isFirst: early.heldReason === null };
+    const saved = await inTurn(`save:${dealer.slug}`, terms, () =>
+      prisma.$transaction(async (tx): Promise<Saved> => {
+        if (!(await lockDealer(tx, dealer.slug))) return { refusedBy: "BUSY" };
+        const earlier = await alreadyUsed(tx, form);
+        if (earlier) return { result: earlier, isNew: false };
+        const verdict = verdictOn(await countLeads(tx, form), form.suspicion);
+        if (verdict.refusedBy) return verdict;
+        const { heldReason } = verdict;
+        const lead = await tx.lead.create({
+          data: {
+            ...(await leadData(tx)),
+            dealerSlug: dealer.slug, idempotencyKey: storedKeyOf(form), email, visitorKey, heldReason,
+            ...(heldReason && { nextAttemptAt: null }),
+          },
+          select: SAVED,
+        });
+        return { result: { ok: true, lead }, isNew: true };
+      }),
+    );
+    if (saved === TOO_BUSY) return { result: refuse(form, "BUSY"), isNew: false };
+    if ("refusedBy" in saved) return { result: refuse(form, saved.refusedBy), isNew: false };
     const { result, isNew } = saved;
     if (isNew && result.ok && !result.lead.heldReason) after(() => processLead(result.lead.id));
     return saved;

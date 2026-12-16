@@ -11,6 +11,7 @@ import { Confirmation } from "./Confirmation";
 import { Field, FIELD_GRID, HALF_WHEN_WIDE } from "./Field";
 import { HeldConfirmation } from "./HeldConfirmation";
 import { HiddenField } from "./HiddenField";
+import { KeepPhoneWhole } from "./KeepPhoneWhole";
 import { useFormToken } from "./useFormToken";
 
 /** What every lead form needs from the page that shows it. */
@@ -174,7 +175,7 @@ function LeadFormRound({
       <div role="alert">
         {problem && (
           <p data-form-error tabIndex={-1} className="mb-5 rounded-lg border border-bad px-3.5 py-3 text-bad outline-none">
-            {problem}
+            <KeepPhoneWhole text={problem} phone={phone} />
           </p>
         )}
       </div>

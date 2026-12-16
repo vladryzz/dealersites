@@ -334,7 +334,7 @@ for (const [url, button] of [[CAR, "Check availability"], ["/contact", "Send mes
     expect(heldReason).toBe("HIDDEN_FIELD");
 
     const job = await request.get("/api/cron/retry-leads", { headers: { authorization: "Bearer e2e-cron-secret" } });
-    expect(await job.json()).toEqual({ leads: 0, heldNotices: 1 });
+    expect(await job.json()).toEqual({ leads: 0, heldNotices: 1, visitorKeys: 0 });
     expect(await hasEmails(id)).toBe(false);
     const notice = await readHeldNotice();
     expect(notice).toContain("To: dealer@example.com\nSubject: 1 lead held on your website");
@@ -374,12 +374,12 @@ test("a page that stayed open overnight gets a new token as soon as somebody loo
   await page.goto(CAR);
   await fillContact(page);
   let requests = 0;
-  page.on("request", (request) => void (request.method() === "POST" && requests++));
+  page.on("request", (request) => void (request.url().endsWith("/api/form-token") && requests++));
   const look = () => page.evaluate(() => void document.dispatchEvent(new Event("visibilitychange")));
   await look();
   await page.clock.setFixedTime(Date.now() + 13 * 60 * 60 * 1000);
   expect(requests).toBe(0);
-  const answer = page.waitForResponse((response) => response.request().method() === "POST");
+  const answer = page.waitForResponse("**/api/form-token");
   await look();
   await answer;
   expect(requests).toBe(1);
@@ -388,11 +388,49 @@ test("a page that stayed open overnight gets a new token as soon as somebody loo
 test("without a connection for a new token the form still goes out", async ({ page }) => {
   await page.goto(CAR);
   await fillContact(page);
-  await page.route(`**${CAR}`, (route) => route.abort(), { times: 1 });
+  let requests = 0;
+  await page.route("**/api/form-token", (route) => (requests++, route.abort()));
   await page.evaluate(() => void window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
   await submit(page, "Check availability").click();
   await expect(confirmation(page)).toBeVisible();
+  expect(requests).toBeGreaterThan(0);
   expect(await prisma.lead.count()).toBe(1);
+});
+
+test("a new token that never arrives doesn't keep the form from going out", async ({ page }) => {
+  let requests = 0;
+  await page.route("**/api/form-token", () => void requests++); // and no answer
+  await page.goto(CAR);
+  await fillContact(page);
+  await page.evaluate(() => void window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
+  await submit(page, "Check availability").click();
+  await expect(confirmation(page)).toBeVisible({ timeout: 8_000 });
+  expect(requests).toBe(1);
+  expect((await prisma.lead.findFirstOrThrow()).heldReason).toBeNull();
+});
+
+test("a token is given only on a dealer's site, and never from a cache", async ({ request }) => {
+  const response = await request.get("/api/form-token");
+  expect(response.headers()["cache-control"]).toBe("no-store");
+  expect(await response.text()).toMatch(/^[0-9a-z]+\.[\w-]{43}$/);
+  for (const host of ["app.localhost:3100", "unknown.example.com"]) {
+    expect((await request.get("/api/form-token", { headers: { host } })).status(), host).toBe(404);
+  }
+});
+
+test("a refused form says so with the whole phone number on one line", async ({ page }) => {
+  await prisma.lead.createMany({
+    data: Array.from({ length: 20 }, (_, i) => ({
+      dealerSlug: "aamotorpdx", type: "CONTACT" as const, idempotencyKey: `refused-${i}`, firstName: "Testy", lastName: "McSample", email: "testy@example.com", nextAttemptAt: null,
+    })),
+  });
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto("/contact");
+  await fillContact(page);
+  await submit(page, "Send message").click();
+  const message = main(page).getByText(`We already have several messages from you. Please call us at ${PHONE} and we can talk it through.`);
+  await expect(message).toBeVisible();
+  expect(await message.getByText(PHONE, { exact: true }).evaluate((number) => number.getClientRects().length)).toBe(1);
 });
 
 test("only the dealer's public details reach the browser", async ({ request }) => {

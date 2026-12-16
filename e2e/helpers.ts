@@ -62,7 +62,7 @@ export async function makeOld(page: Page, url: string) {
 
 /** Tells the page that it comes back from the browser's memory, and waits for what it asks the server. */
 export async function comeBack(page: Page) {
-  const answer = page.waitForResponse((response) => response.request().method() === "POST");
+  const answer = page.waitForResponse("**/api/form-token");
   await page.evaluate(() => void window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
   await answer;
 }

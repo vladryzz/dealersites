@@ -156,6 +156,21 @@ describe("what needs attention", () => {
     expect(await headline()).toContain("attention");
   });
 
+  test("forms refused within 24 hours are counted for their dealer", async () => {
+    const hour = (ago: number) => new Date(Math.floor((Date.now() - ago) / HOUR) * HOUR);
+    await prisma.refusedForms.createMany({
+      data: [
+        { dealerSlug: "aamotorpdx", hour: hour(0), rule: "DEALER_HOUR", forms: 400 },
+        { dealerSlug: "aamotorpdx", hour: hour(0), rule: "SAME_EMAIL", forms: 2 },
+        { dealerSlug: "aamotorpdx", hour: hour(23 * HOUR), rule: "BUSY", forms: 30 },
+        { dealerSlug: "aamotorpdx", hour: hour(25 * HOUR), rule: "BUSY", forms: 1000 },
+        { dealerSlug: "other", hour: hour(0), rule: "BUSY", forms: 5000 },
+      ],
+    });
+    expect((await ours()).refusedForms).toBe(432);
+    expect(inspect(await AdminPage(), { depth: null })).toContain("432");
+  });
+
   test("applications and scans that should have been deleted more than 26 hours ago", async () => {
     const late = before(26.1 * HOUR);
     await makeApplication({ app: { purgeAfter: late } });
@@ -174,6 +189,7 @@ describe("what the owner's page says it counts", () => {
     await resetDb();
     const page = inspect(await AdminPage(), { depth: null }).replace(/\s+/g, " ");
     expect(page).toMatch(/Not finished.{0,40}counts? leads of any age/);
+    expect(page).toMatch(/Refused.{0,40}counts? forms of the last 24 hours/);
   });
 });
 
@@ -191,6 +207,10 @@ describe("step states", () => {
     expect(tried).toMatchObject({ tone: "failed", label: "May not have arrived", detail: expect.stringMatching(/may not have received.*email them yourself/) });
     const [trying] = stepStates(lead(90, null, { replyUnclear: true }), NOW);
     expect(trying).toMatchObject({ tone: "late", label: "May not have arrived", detail: expect.stringContaining("may not have received") });
+  });
+  test("in the list it asks to be looked at", () => {
+    const [reply] = stepStates(lead(9000, null, { replyStatus: "FAILED", replyUnclear: true }), NOW);
+    expect(reply.short).toBe("Check this");
   });
   test("an email that may have arrived isn't called unsent, and every failure says what to do", () => {
     const failed = { replyStatus: "FAILED", adfStatus: "FAILED", dealerAlertStatus: "FAILED" } as const;

@@ -262,7 +262,7 @@ describe("login limits", () => {
     await consoleOf(async () => expect(await tryTo(DEALER.email, DEALER.password)).toBe("blocked"));
   });
 
-  test("simultaneous guesses don't get past the limit", async () => {
+  test("of guesses that arrive together each one counts the others", async () => {
     // The local Prisma server takes ten connections at most.
     const results = await Promise.all(Array.from({ length: 8 }, () => tryTo(DEALER.email, "wrong-password-1")));
     expect(results.filter((result) => result === "wrong")).toHaveLength(ATTEMPT_LIMITS.accountAndAddress);

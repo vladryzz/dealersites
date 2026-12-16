@@ -367,7 +367,7 @@ describe("sending it more than once", () => {
     expect(after).toHaveBeenCalledTimes(1);
   });
 
-  test("simultaneous sends make one lead and leave one scan", async () => {
+  test("sends that all upload before the first is saved make one lead and leave one scan", async () => {
     const input = application({ idScan: scans.jpeg() });
     // Each one uploads before any of them is saved. They get there one by one, because the local test
     // server mixes up simultaneous queries outside transactions (Postgres itself doesn't).

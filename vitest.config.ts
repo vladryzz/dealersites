@@ -11,6 +11,7 @@ export default defineConfig({
     include: ["tests/**/*.test.ts"],
     // Tests always use the test database, never the DATABASE_URL from .env or the shell.
     env: { DATABASE_URL: resolveTestDatabaseUrl() },
+    setupFiles: ["tests/helpers/one-connection.ts"],
     globalSetup: ["tests/helpers/global-setup.ts"],
     // Database tests share one database and truncate it, so files run one at a time.
     fileParallelism: false,

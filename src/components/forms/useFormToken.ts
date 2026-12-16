@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef } from "react";
 import { openedAt } from "@/leads/form";
-import { freshFormToken } from "@/leads/fresh-token";
 import { FORM_OPEN_MS } from "@/leads/limits";
 
 /** Well before the server would call it too old, also if this computer's clock is some hours off. */
@@ -9,7 +8,22 @@ const isStale = (token: string) => token !== "" && !(Math.abs(Date.now() - opene
 
 /** How long a form that is being sent waits for a new token. After that it goes with the old one, and is held. */
 const PATIENCE_MS = 5_000;
+/** On top of the server's shortest time: the servers' clocks differ a little. */
+const MARGIN_MS = 500;
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/** Empty if the answer isn't a token. Fails if there is none within PATIENCE_MS. */
+async function freshToken(): Promise<string> {
+  const request = new AbortController();
+  const timer = setTimeout(() => request.abort(), PATIENCE_MS);
+  try {
+    const response = await fetch("/api/form-token", { cache: "no-store", signal: request.signal });
+    const token = response.ok ? await response.text() : "";
+    return /^[0-9a-z]+\.[\w-]{43}$/.test(token) ? token : "";
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /**
  * Keeps the token of a form that stays open overnight or comes back with the Back button fresh. Returns
@@ -22,13 +36,13 @@ export function useFormToken(initial: string): () => Promise<string> {
   const fetching = useRef<Promise<void>>(undefined);
 
   const refresh = useCallback(() => {
-    fetching.current ??= freshFormToken()
+    fetching.current ??= freshToken()
       .then((fresh) => {
         if (!fresh) return;
         token.current = fresh;
-        usableAt.current = Date.now() + FORM_OPEN_MS.min;
+        usableAt.current = Date.now() + FORM_OPEN_MS.min + MARGIN_MS;
       })
-      .catch(() => {}) // no connection: the next chance is when the form is sent
+      .catch(() => {}) // no answer: the next chance is when the form is sent
       .finally(() => (fetching.current = undefined));
     return fetching.current;
   }, []);
@@ -50,10 +64,9 @@ export function useFormToken(initial: string): () => Promise<string> {
   }, [refresh]);
 
   return useCallback(async () => {
-    const pending = fetching.current ?? (isStale(token.current) ? refresh() : undefined);
-    if (pending) await Promise.race([pending, wait(PATIENCE_MS)]);
+    await (fetching.current ?? (isStale(token.current) && refresh()));
     const early = usableAt.current - Date.now();
-    if (early > 0) await wait(Math.min(early, FORM_OPEN_MS.min));
+    if (early > 0) await wait(Math.min(early, FORM_OPEN_MS.min + MARGIN_MS));
     return token.current;
   }, [refresh]);
 }

@@ -84,6 +84,11 @@ async function overviewOf(dealer: DealerConfig, now: Date) {
       OR: [{ replyStatus: "PENDING" }, { adfStatus: "PENDING" }, { dealerAlertStatus: "PENDING" }],
     },
   });
+  const refused = await prisma.refusedForms.aggregate({
+    // Counted by the hour, so this can reach back almost 25.
+    where: { dealerSlug, hour: { gt: new Date(now.getTime() - 25 * HOUR_MS) } },
+    _sum: { forms: true },
+  });
   const lastImport = await prisma.importRun.findFirst({ where: { dealerSlug }, ...newestRun });
   const lastGood = await prisma.importRun.findFirst({ where: { dealerSlug, ok: true }, ...newestRun });
   return {
@@ -91,6 +96,7 @@ async function overviewOf(dealer: DealerConfig, now: Date) {
     ...leadFigures(leads, now),
     /** Somebody should look at these, as long as the shopper may still be waiting. */
     newHeldLeads: leads.filter(({ heldReason, createdAt }) => heldReason && now.getTime() - createdAt.getTime() <= 24 * HOUR_MS).length,
+    refusedForms: refused._sum.forms ?? 0,
     lateLeads,
     overdueDeletions: await overdueDeletions(dealerSlug, now),
     importState: importState(lastImport, now),

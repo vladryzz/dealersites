@@ -7,6 +7,7 @@ import { buttonClass } from "../../button";
 import { Confirmation } from "../Confirmation";
 import { HeldConfirmation } from "../HeldConfirmation";
 import { HiddenField } from "../HiddenField";
+import { KeepPhoneWhole } from "../KeepPhoneWhole";
 import { useFormToken } from "../useFormToken";
 import { type Draft, EMPTY_DRAFT, isUntouched, stepOfField, type TextName, tidy, tidyAll, toInput } from "./draft";
 import { prepareScan } from "./prepare-scan";
@@ -186,7 +187,7 @@ function CreditAppForm({ dealerName, phone, timeZone, tokenToSend }: Props & { t
 
   if (sent) {
     return (
-      <div data-credit-stage="sent">
+      <div data-credit-stage="sent" data-credit-held={sent.held || undefined}>
         {sent.held ? (
           <HeldConfirmation ref={confirmation} text={`Thanks, ${sent.firstName}. We received your application.`} phone={phone} />
         ) : (
@@ -234,7 +235,9 @@ function CreditAppForm({ dealerName, phone, timeZone, tokenToSend }: Props & { t
       <div role="alert">
         {problem && (
           <div data-form-error tabIndex={-1} className="mt-4 rounded-lg border border-bad px-3.5 py-3 text-bad outline-none">
-            <p>{problem}</p>
+            <p>
+              <KeepPhoneWhole text={problem} phone={phone} />
+            </p>
             {errors.scanUpload && <p>Send it again, or send it without the photo.</p>}
           </div>
         )}

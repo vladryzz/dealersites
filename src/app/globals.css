@@ -76,6 +76,11 @@ body {
     outline: 2px solid var(--ink);
     outline-offset: 3px;
   }
+
+  /* A phone number never breaks across lines. */
+  a[href^="tel:"] {
+    white-space: nowrap;
+  }
 }
 
 /* Drawn by the browser only when the image is broken, so a failed photo is covered before

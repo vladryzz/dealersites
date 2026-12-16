@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { prisma } from "@/db/client";
 import type { HoldReason, Prisma } from "@/generated/prisma/client";
 import { formToken } from "@/leads/bot-check";
+import { aamotorpdx } from "@/dealers/aamotorpdx";
 import { EmailFailure, setEmailTransport } from "@/leads/email";
 import { LEAD_LIMITS } from "@/leads/limits";
 import { application, leaks, scans, TEST_KEY } from "./helpers/credit";
@@ -40,7 +41,10 @@ const { purgeCreditApps } = await import("@/credit/purge");
 const { processLead } = await import("@/leads/process");
 const { retryDueLeads } = await import("@/leads/retry");
 const { sendHeldNotices } = await import("@/leads/held-notice");
+const { noteRefusal } = await import("@/leads/refusals");
+const { saveOnce } = await import("@/leads/save");
 const { START } = await import("@/leads/form");
+type SentForm = import("@/leads/save").SentForm;
 type LeadInput = import("@/leads/schema").LeadInput;
 
 const DEALER = "aamotorpdx";
@@ -192,6 +196,47 @@ describe("limits, at their edges", () => {
     expect(await prisma.lead.count({ where: { visitorKey: { not: null } } })).toBe(0);
   });
 
+  const spam = { heldReason: "HIDDEN_FIELD" as const, replyStatus: "PENDING" as const };
+
+  test("a flood of held leads doesn't hold or refuse a real one: it gets its normal reply", async () => {
+    await there(600, { ...spam, createdAt: ago(59 * MINUTE) });
+    await there(600, { ...spam, createdAt: ago(20 * HOUR) });
+    expect(await outcomeOf(lead())).toBe("sent");
+    await runAfter();
+    expect(provider.steps).toEqual(["reply", "adf", "alert"]);
+  });
+
+  test("the 41st real lead within an hour is held, whatever spam came with it", async () => {
+    await there(100, spam);
+    await there(39);
+    expect(await outcomeOf(lead())).toBe("sent");
+    expect(await outcomeOf(lead({ email: "next@example.com" }))).toBe("DEALER_HOUR");
+  });
+
+  test("the 201st real lead within 24 hours is held, whatever spam came with it", async () => {
+    await there(300, { ...spam, createdAt: ago(5 * HOUR) });
+    await there(199, { createdAt: ago(5 * HOUR) });
+    expect(await outcomeOf(lead())).toBe("sent");
+    expect(await outcomeOf(lead({ email: "next@example.com" }))).toBe("DEALER_DAY");
+  });
+
+  test.each<[string, number, Partial<Prisma.LeadCreateManyInput>, Outcome]>([
+    ["the 500th within an hour", 499, {}, "HIDDEN_FIELD"],
+    ["the 501st within an hour", 500, {}, "refused"],
+    ["the 1000th within 24 hours", 999, { createdAt: ago(5 * HOUR) }, "HIDDEN_FIELD"],
+    ["the 1001st within 24 hours", 1000, { createdAt: ago(5 * HOUR) }, "refused"],
+  ])("a suspicious form is refused from the 501st or 1001st lead, held ones included: %s", async (_, count, extra, expected) => {
+    await there(count, { ...spam, ...extra });
+    expect(await outcomeOf(lead({ website: "x" }))).toBe(expected);
+  });
+
+  test("during a flood a form that another limit would hold is refused too", async () => {
+    await there(500, spam);
+    await there(5, { email: "testy@example.com" });
+    expect(await outcomeOf(lead())).toBe("refused");
+    expect(await outcomeOf(lead({ email: "real@example.com" }))).toBe("sent");
+  });
+
   test("a refused lead doesn't count, so the wait never gets longer; a held one does", async () => {
     await there(19, { email: "testy@example.com" });
     const outcomes: Outcome[] = [];
@@ -204,7 +249,7 @@ describe("limits, at their edges", () => {
     ["the first held one of an address", 4, { email: "testy@example.com" }, {}, { sent: 1, held: 5, refused: 0 }],
     ["the first refused one of an address", 18, { email: "testy@example.com" }, {}, { sent: 0, held: 2, refused: 4 }],
     ["the dealer's first held one, all from other addresses", 39, {}, { email: undefined }, { sent: 1, held: 5, refused: 0 }],
-  ])("simultaneous sends can't slip past %s", async (_, count, extra, input, expected) => {
+  ])("of sends that arrive together each one counts the others, at %s", async (_, count, extra, input, expected) => {
     await there(count, extra);
     const inputs = Array.from({ length: 6 }, (_, i) => lead("email" in input ? { email: `s${i}@example.com` } : {}));
     const results = await Promise.all(inputs.map((one) => submitLead(one)));
@@ -413,6 +458,111 @@ describe("a credit application", () => {
   });
 });
 
+describe("a flood", () => {
+  const OTHER = { ...aamotorpdx, slug: "other" };
+  const otherForm = (): SentForm => ({ dealer: OTHER, formKey: randomUUID(), contentHash: "h", email: "b@example.com", suspicion: null, visitorKey: null });
+  const contact = async () => ({ type: "CONTACT" as const, firstName: "Testy", lastName: "McSample" });
+  const spam = (extra = {}) => lead({ website: "x", email: `${randomUUID()}@example.com`, ...extra });
+
+  /** Earlier tests had refusals too. Counts them, and goes to a time when the log says the same thing again. */
+  async function startCounting(later: number) {
+    await consoleOf(async () => noteRefusal(DEALER, "BUSY"));
+    await runAfter();
+    await prisma.refusedForms.deleteMany();
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + later });
+  }
+
+  test("a refused form opens no transaction, and a refused application doesn't either", async () => {
+    await there(500, { heldReason: "TOO_FAST" });
+    const transactions = vi.spyOn(prisma, "$transaction");
+    expect(await outcomeOf(spam())).toBe("refused");
+    expect((await submitCreditApp(finance({ website: "x" }))).ok).toBe(false);
+    expect(transactions).not.toHaveBeenCalled();
+  });
+
+  test("sending a saved form again is still confirmed while others are refused", async () => {
+    const input = spam();
+    const first = await submitLead(input);
+    expect(first).toMatchObject({ ok: true, held: true });
+    await there(500, { heldReason: "TOO_FAST" });
+    expect(await submitLead(input)).toEqual(first);
+    expect(await outcomeOf({ ...input, firstName: "Other" } as LeadInput)).toBe("refused");
+  });
+
+  test("while 800 forms of one dealer are refused, another dealer's lead is saved promptly", async () => {
+    await there(1000, { heldReason: "TOO_FAST" });
+    const flood = Array.from({ length: 800 }, () => submitLead(spam()));
+    await new Promise((resolve) => setTimeout(resolve, 50)); // the flood is first
+    const start = Date.now();
+    const { result } = await saveOnce(otherForm(), contact);
+    const took = Date.now() - start;
+    expect(result).toMatchObject({ ok: true, lead: { heldReason: null } });
+    expect(took).toBeLessThan(2 * SECOND);
+    // And a real one of the dealer under attack goes before the spam.
+    expect(await outcomeOf(lead({ email: "real@example.com" }))).toBe("sent");
+    expect(Date.now() - start).toBeLessThan(3 * SECOND);
+    const answers = await Promise.all(flood);
+    expect(answers.filter((answer) => answer.ok)).toEqual([]);
+    expect(await prisma.lead.count({ where: { dealerSlug: DEALER } })).toBe(1001);
+  }, 30_000);
+
+  test("while 300 forms of one dealer are being saved, another dealer's lead doesn't wait for them all", async () => {
+    let open = 0;
+    let most = 0;
+    const slow = async () => {
+      most = Math.max(most, ++open);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      open--;
+      return contact();
+    };
+    const form = () => ({ ...otherForm(), dealer: aamotorpdx, email: `${randomUUID()}@example.com`, suspicion: "TOO_FAST" as const });
+    const flood = Array.from({ length: 300 }, () => saveOnce(form(), slow));
+    const start = Date.now();
+    expect((await saveOnce(otherForm(), contact)).result.ok).toBe(true);
+    expect(Date.now() - start).toBeLessThan(2 * SECOND);
+    await Promise.all(flood);
+    expect(most).toBe(1);
+  }, 30_000);
+
+  test("a form that waits too long for its turn is told so, and nothing of it is saved", async () => {
+    await startCounting(5 * MINUTE);
+    // As if another server held this dealer's lock.
+    vi.spyOn(prisma, "$transaction").mockImplementation((async (run: (tx: unknown) => Promise<unknown>) =>
+      run({ $queryRaw: async () => [{ isOurs: false }] })) as never);
+    const output = await consoleOf(async () => {
+      const result = await submitLead(lead());
+      expect(result).toEqual({ ok: false, errors: { form: `We're very busy online right now, so this was not saved. Please send it again in a minute, or call us at ${PHONE}.` } });
+      await runAfter();
+    });
+    expect(output).toContain("busy");
+    expect(output).not.toMatch(/testy/i);
+    vi.restoreAllMocks();
+    expect(await prisma.lead.count()).toBe(0);
+    expect(await prisma.refusedForms.findMany()).toMatchObject([{ rule: "BUSY", forms: 1 }]);
+  });
+
+  test("refusals are counted by dealer, hour and rule, and a flood writes one line to the log", async () => {
+    await startCounting(10 * MINUTE);
+    await there(500, { heldReason: "TOO_FAST" });
+    await there(20, { email: "testy@example.com" });
+    const output = await consoleOf(async () => {
+      for (let i = 0; i < 30; i++) expect(await outcomeOf(spam())).toBe("refused");
+      expect(await outcomeOf(lead())).toBe("refused");
+      await runAfter();
+    });
+    const lines = output.split("\n").filter((line) => line === "'Forms refused'");
+    expect(lines).toHaveLength(2);
+    for (const text of [DEALER, "dealer_hour", "same_email"]) expect(output).toContain(text);
+    expect(output).not.toMatch(/example\.com|testy|203\.0\.113/i);
+    const rows = await prisma.refusedForms.findMany({ orderBy: { forms: "asc" } });
+    expect(rows).toEqual([
+      { dealerSlug: DEALER, hour: expect.any(Date), rule: "SAME_EMAIL", forms: 1 },
+      { dealerSlug: DEALER, hour: expect.any(Date), rule: "DEALER_HOUR", forms: 30 },
+    ]);
+    expect(rows[0].hour.getTime() % HOUR).toBe(0);
+  });
+});
+
 describe("the purge", () => {
   test("forgets the visitor's key long before 48 hours, and only that", async () => {
     await there(1, { visitorKey: "old", createdAt: ago(61 * MINUTE), email: "old@example.com" });
@@ -477,7 +627,7 @@ describe("the email about held leads", () => {
     expect(provider.delivered[0].subject).toBe("1 lead held on your website");
   });
 
-  test("simultaneous jobs send one", async () => {
+  test("of jobs started together only the first finds leads to tell about", async () => {
     await hold(3);
     await Promise.all([sendHeldNotices(), sendHeldNotices(), sendHeldNotices()]);
     expect(provider.requests).toHaveLength(1);

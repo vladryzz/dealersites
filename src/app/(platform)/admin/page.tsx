@@ -25,12 +25,12 @@ export default async function AdminPage() {
       <h1 className={PAGE_TITLE}>
         {troubled === 0 ? "All dealers are running fine" : `${troubled} ${troubled === 1 ? "dealer needs" : "dealers need"} attention`}
       </h1>
-      <p className="mt-1 text-ink-2">Leads of the last {FIGURE_DAYS} days. “Not finished” counts leads of any age.</p>
+      <p className="mt-1 text-ink-2">Leads of the last {FIGURE_DAYS} days. “Not finished” counts leads of any age, “Refused” counts forms of the last 24 hours.</p>
       <table className={`${TABLE} mt-6`}>
         <thead className={HEAD}>
           <tr>
             <th scope="col" className={HEAD_CELL}>Dealer</th>
-            {["Leads", "Held", "Typical reply", "Answered in 30 s", "Failed steps", "Not finished"].map((name) => (
+            {["Leads", "Held", "Refused", "Typical reply", "Answered in 30 s", "Failed steps", "Not finished"].map((name) => (
               <th key={name} scope="col" className={`${HEAD_CELL} text-right`}>{name}</th>
             ))}
             <th scope="col" className={HEAD_CELL}>Last inventory import</th>
@@ -56,7 +56,11 @@ export default async function AdminPage() {
               </td>
               <td className={number}>
                 <span className={`${CELL_LABEL} block`}>Held</span>
-                {row.newHeldLeads === 0 ? row.heldLeads : <Status tone="held" label={`${row.heldLeads}, ${row.newHeldLeads} new`} />}
+                {row.newHeldLeads === 0 ? row.heldLeads : <Status tone="held" label={`${row.heldLeads}, ${row.newHeldLeads} in last 24 h`} />}
+              </td>
+              <td className={number}>
+                <span className={`${CELL_LABEL} block`}>Refused</span>
+                {row.refusedForms.toLocaleString("en-US")}
               </td>
               <td className={number}>
                 <span className={`${CELL_LABEL} block`}>Typical reply</span>

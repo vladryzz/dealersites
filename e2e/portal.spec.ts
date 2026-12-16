@@ -375,7 +375,7 @@ test("the owner sees how many leads are held", async ({ page }) => {
   await signIn(page, OWNER);
   await expect(page.getByRole("heading", { level: 1, name: "1 dealer needs attention" })).toBeVisible();
   const row = page.getByRole("row", { name: /A&A MOTOR PDX/ });
-  await expect(row).toContainText("2, 1 new");
+  await expect(row).toContainText("2, 1 in last 24 h");
   await expect(row).toContainText("100%");
 });
 
@@ -400,6 +400,7 @@ test("on a desktop every row of the list has one height, whatever happened to th
   await makeLead({ type: "VEHICLE", vehicleId, firstName: "Christopher", lastName: "Montgomery", createdAt: yesterday, ...unclear });
   await makeLead({ type: "VEHICLE", vehicleId, firstName: "Marisol", lastName: "Trentham", createdAt: yesterday, adfStatus: "FAILED" });
   await signIn(page);
+  await expect(page.getByText("Check this", { exact: true })).toHaveCount(3);
   for (const width of [1440, 1280]) {
     await page.setViewportSize({ width, height: 900 });
     const heights = await page.locator("tbody tr").evaluateAll((rows) => rows.map((row) => Math.round(row.getBoundingClientRect().height)));

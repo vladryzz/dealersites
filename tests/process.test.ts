@@ -167,7 +167,7 @@ describe("a run where everything works", () => {
 });
 
 describe("more than one run on a lead", () => {
-  test("runs at the same time send everything once", async () => {
+  test("of runs started together only one takes the lead", async () => {
     const { claude, create } = fakeClaude();
     const { id } = await newLead();
     await Promise.all(Array.from({ length: 6 }, () => processLead(id, { claude })));

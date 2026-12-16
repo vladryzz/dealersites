@@ -53,6 +53,15 @@ enum HoldReason {
   TOO_OLD
 }
 
+/// Why a form was refused: one of the limits, or the wait for its turn to be saved was too long.
+enum RefusalRule {
+  SAME_EMAIL
+  SAME_VISITOR
+  DEALER_HOUR
+  DEALER_DAY
+  BUSY
+}
+
 /// What of a credit application somebody opened.
 enum AccessPart {
   DETAILS
@@ -145,6 +154,7 @@ model Lead {
 
   @@index([dealerSlug, createdAt])
   @@index([dealerSlug, heldReason])
+  @@index([visitorKey, createdAt])
   @@index([nextAttemptAt])
 }
 
@@ -165,6 +175,17 @@ model HeldNotice {
   leads         Lead[]
 
   @@index([dealerSlug, createdAt])
+}
+
+/// How many forms were turned away. Nothing of them is stored.
+model RefusedForms {
+  dealerSlug String
+  /// The start of the hour.
+  hour       DateTime
+  rule       RefusalRule
+  forms      Int
+
+  @@id([dealerSlug, hour, rule])
 }
 
 model CreditApp {

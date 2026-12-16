@@ -1,7 +1,9 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { isCronRequest } from "@/auth/cron";
+import { errorCode } from "@/credit/error-code";
 import { sendHeldNotices } from "@/leads/held-notice";
 import { retryDueLeads } from "@/leads/retry";
+import { forgetVisitors } from "@/visitor/forget";
 
 export const dynamic = "force-dynamic";
 /**
@@ -13,5 +15,10 @@ export const maxDuration = 300;
 export async function GET(request: NextRequest) {
   if (!isCronRequest(request)) return new NextResponse("Unauthorized", { status: 401 });
   const leads = await retryDueLeads();
-  return NextResponse.json({ leads, heldNotices: await sendHeldNotices() });
+  const heldNotices = await sendHeldNotices();
+  const visitorKeys = await forgetVisitors().catch((error) => {
+    console.error("Visitors' keys could not be deleted", { code: errorCode(error) });
+    return null;
+  });
+  return NextResponse.json({ leads, heldNotices, visitorKeys });
 }

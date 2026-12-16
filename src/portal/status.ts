@@ -14,7 +14,7 @@ export type StepTone = "done" | "waiting" | "late" | "failed" | "held" | "none";
 /** `detail` says what `label` means and what to do. The list, with seven columns, shows `short` if there is one. */
 export type StepState = { name: string; tone: StepTone; label: string; short?: string; detail: string };
 
-const MAYBE = { label: "May not have arrived", short: "Not confirmed" };
+const MAYBE = { label: "May not have arrived", short: "Check this" };
 
 /** A normal run is over by then. */
 const NORMAL_MS = 60_000;

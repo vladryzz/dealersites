@@ -73,8 +73,16 @@ are in `src/leads/limits.ts`, counted per dealer over saved leads:
 | --- | --- | --- |
 | Same email address within an hour, without "+tag" | 6th | 21st |
 | Same visitor's address within an hour (IPv6: the /64) | 11th | 31st |
-| All leads within an hour | 41st | 501st |
-| All leads within 24 hours | 201st | 1001st |
+| The dealer's leads within an hour | 41st that isn't held | 501st, held ones included |
+| The dealer's leads within 24 hours | 201st that isn't held | 1001st, held ones included |
+
+The last two rows refuse only a form that would be held anyway. So at most 40 automatic replies an hour and 200 a day
+go out per dealer, and however many held leads come in, a form that looks real isn't held or refused because of them.
+
+One dealer's forms are saved one at a time. A form that waits longer than a few seconds isn't saved: the shopper is
+asked to send it again in a minute or call. Each refusal is counted in `RefusedForms` per dealer, hour and rule, with
+nothing about the form, and the owner's page shows the last 24 hours. The log gets `Forms refused` with the dealer,
+the rule and the number, at most once a minute for each dealer and rule.
 
 A form is also held if its hidden field is filled in, or if its signed token is missing, forged, from another
 dealer's site, less than 2 seconds old or more than 24 hours old. The retry job emails the dealer at most once an
@@ -131,15 +139,15 @@ and call one yourself:
 curl -H "Authorization: Bearer <your CRON_SECRET>" http://localhost:3000/api/cron/retry-leads
 ```
 
-It answers with the number of leads it took on and the number of emails about held leads, such as
-`{"leads":1,"heldNotices":0}`. A lead is due again 1, 2, 5, 15 and
+It answers with the number of leads it took on, the number of emails about held leads and the number of visitors'
+hashes it deleted, such as `{"leads":1,"heldNotices":0,"visitorKeys":0}`; the last is `null` if that failed. A lead is due again 1, 2, 5, 15 and
 60 minutes after its failed attempts, and is marked `FAILED` after the sixth. A lead younger than 45
 seconds is left to the run that its form started. To retry one right away, set its `nextAttemptAt` to
 the past.
 
 `purge-pii` deletes credit applications and ID scans 90 days after they were sent, and scans whose application
 was never saved. It also deletes login attempts and the hashes of visitors' addresses that no longer count; `/privacy`
-promises the latter within 48 hours. It answers with counts, such as
+promises the latter within 48 hours, so the retry job deletes them too. It answers with counts, such as
 `{"cleared":2,"scansDeleted":1,"strayScans":0,"loginAttempts":12,"visitorKeys":30,"failed":0,"left":0,"codes":[]}`, where `left`
 is what it had no time for. If anything failed or was left, the status is 500 and the next run tries it again. The
 application itself is cleared even if its scan can't be deleted yet. The portal opens nothing that is past its 90
@@ -158,6 +166,19 @@ truncating, they check the live server, not just the URL: it must carry a marker
 server and only while it has no tables; any other server (or one already holding tables) is
 refused untouched. Database test files run serially. The log line `[tests] test database:
 host:port` shows the target.
+
+The local server runs transactions one at a time, so these tests can't show that the locks hold when several
+servers work at once. This check does, against a real Postgres:
+
+```bash
+CHECK_DATABASE_URL=postgres://... pnpm check:database
+```
+
+It acts as four servers and checks the lead limits, the login limits, one run per lead, one email an hour about held
+leads, and overlapping imports. It refuses a database that isn't empty or marked as a test database, uses only
+invented data and sends nothing. An empty database is empty again afterwards; a marked one loses its rows. Use a
+direct connection, not a pooler, and run it close to the database. Its last line says whether the result counts. Run
+it before the first launch and after changing anything that takes a lock.
 
 No test calls Claude. To see how the live reviewer judges the replies in
 `tests/fixtures/reply-checks.json`, put `ANTHROPIC_API_KEY` in `.env` and run

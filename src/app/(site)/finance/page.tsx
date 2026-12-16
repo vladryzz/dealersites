@@ -84,7 +84,8 @@ export default async function FinancePage() {
                 </>
               }
             />
-            <p className="mt-5 text-ink-2">
+            {/* The confirmation of a held application has the number itself. */}
+            <p className="mt-5 text-ink-2 group-has-data-credit-held/page:hidden">
               Would you rather talk?{" "}
               <a
                 href={telHref(dealer.phone)}
@@ -93,7 +94,7 @@ export default async function FinancePage() {
                 Call {dealer.phone}
               </a>
             </p>
-            <p className="mt-2 hidden text-ink-2 max-lg:group-has-data-[credit-stage=later]/page:block max-lg:group-has-data-[credit-stage=sent]/page:block">
+            <p className="mt-2 hidden text-ink-2 group-has-data-credit-held/page:mt-5 max-lg:group-has-data-[credit-stage=later]/page:block max-lg:group-has-data-[credit-stage=sent]/page:block">
               <Link href="/privacy" target="_blank" className="font-medium text-ink underline underline-offset-4 hover:no-underline">
                 How we handle your details<span className="sr-only"> (opens in a new tab)</span>
               </Link>

@@ -1,10 +1,9 @@
 "use server";
 
 import { createHash, randomUUID } from "node:crypto";
-import { prisma } from "@/db/client";
 import { currentDealer, type DealerConfig } from "@/dealers";
 import { botSuspicion } from "@/leads/bot-check";
-import { BAD_KEY, checkForm, saveOnce, tryAgain, type SaveResult, type SentForm } from "@/leads/save";
+import { answerEarly, BAD_KEY, saveOnce, tryAgain, type SaveResult, type SentForm } from "@/leads/save";
 import { visitorKey } from "@/visitor/key";
 import { encryptPII, isPiiKeyReady, keyedHash } from "./crypto";
 import { errorCode } from "./error-code";
@@ -59,7 +58,7 @@ async function submit(input: CreditAppInput, dealer: DealerConfig): Promise<Subm
     suspicion: botSuspicion({ website: input.website, token: input.formToken }, dealer.slug),
     visitorKey: await visitorKey(dealer.slug),
   };
-  const { answer } = await checkForm(prisma, form);
+  const answer = await answerEarly(form);
   if (answer) return submitResult(answer);
 
   const creditAppId = randomUUID();

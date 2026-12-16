@@ -1,7 +1,8 @@
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { startPrismaDevServer, type Server } from "@prisma/dev";
 import pg from "pg";
 import { assertDevServer, MARKER_SCHEMA, MARKER_TABLE, prismaDevUrl, DEV_SERVER, TEST_SERVER } from "../scripts/db-identity.mjs";
+import { leaveDatabase, takeDatabase } from "./helpers/check-database";
 import { resetDb } from "./helpers/db";
 import { prepareTestDatabase } from "./helpers/global-setup";
 import { resolveTestDatabaseUrl } from "./helpers/guard";
@@ -66,6 +67,52 @@ describe("live server identity", () => {
     await resetDb(url); // marked: allowed, and truncates
     expect(await surviving()).toBe(0);
     expect((await sql(`SELECT * FROM ${MARKER_TABLE}`)).length).toBe(1);
+  });
+});
+
+describe("the database of check:database", () => {
+  const NOT_EMPTY = /neither empty nor marked/;
+  const things = () =>
+    sql<{ name: string }>(`SELECT relname AS name FROM pg_class WHERE relnamespace IN (SELECT oid FROM pg_namespace WHERE nspname NOT LIKE 'pg\\_%' AND nspname NOT IN ('information_schema', '_prisma_dev_wal'))`);
+  beforeEach(async () => {
+    await sql(`DROP SCHEMA IF EXISTS ${MARKER_SCHEMA} CASCADE`);
+    await sql("DROP TABLE IF EXISTS precious");
+  });
+
+  test.each([
+    ["a table", "CREATE TABLE precious (id int PRIMARY KEY)", "DROP TABLE precious"],
+    ["a table in another schema", "CREATE SCHEMA shop CREATE TABLE precious (id int)", "DROP SCHEMA shop CASCADE"],
+    ["only a type", "CREATE TYPE mood AS ENUM ('ok')", "DROP TYPE mood"],
+  ])("is refused and left alone if it has %s", async (_, create, drop) => {
+    await sql(create);
+    const before = await things();
+    await expect(takeDatabase(url)).rejects.toThrow(NOT_EMPTY);
+    await expect(leaveDatabase(url)).rejects.toThrow(/not marked/);
+    expect(await things()).toEqual(before);
+    expect(await sql(`SELECT 1 FROM pg_namespace WHERE nspname = '${MARKER_SCHEMA}'`)).toEqual([]);
+    await sql(drop);
+  });
+
+  test("is empty again afterwards if it was empty, also after a run that died", async () => {
+    await takeDatabase(url);
+    await takeDatabase(url);
+    await sql("CREATE TABLE made (id int PRIMARY KEY)");
+    await sql("CREATE TYPE rule AS ENUM ('a')");
+    await leaveDatabase(url);
+    expect(await things()).toEqual([]);
+    await takeDatabase(url); // so nothing else was left either
+    await leaveDatabase(url);
+  });
+
+  test("keeps its tables and its marker if it was marked before, without their rows", async () => {
+    await sql(`CREATE SCHEMA ${MARKER_SCHEMA}`);
+    await sql(`CREATE TABLE ${MARKER_TABLE} (id int PRIMARY KEY)`);
+    await sql("CREATE TABLE precious (id int PRIMARY KEY)");
+    await sql("INSERT INTO precious VALUES (1)");
+    await takeDatabase(url);
+    await leaveDatabase(url);
+    expect(await surviving()).toBe(0);
+    expect(await sql(`SELECT * FROM ${MARKER_TABLE}`)).toEqual([]);
   });
 });
 

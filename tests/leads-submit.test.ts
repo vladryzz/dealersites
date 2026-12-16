@@ -230,7 +230,7 @@ describe("idempotency", () => {
     expect(after).toHaveBeenCalledTimes(1);
   });
 
-  test("simultaneous exact submits create one lead", async () => {
+  test("exact submits that arrive together create one lead", async () => {
     const input = lead();
     const results = await Promise.all(Array.from({ length: 6 }, () => submitLead(input)));
     expect(results[0].ok).toBe(true);
@@ -299,7 +299,7 @@ describe("an edited resend, after a lead was saved but its answer was lost", () 
     expect(after).toHaveBeenCalledTimes(2);
   });
 
-  test("sent twice at once, it is one lead", async () => {
+  test("sent twice in a row without waiting for the answer, it is one lead", async () => {
     await store(typo);
     const results = await Promise.all([submitLead(edited), submitLead(edited)]);
     expect(results[0].ok).toBe(true);

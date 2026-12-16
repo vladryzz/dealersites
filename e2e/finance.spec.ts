@@ -538,6 +538,7 @@ test("an application with its hidden field filled is held: saved encrypted, conf
   await expect(main(page).getByText("Thanks, Testy. We received your application.")).toBeVisible();
   await expect(page.locator("div:focus")).toContainText(`For a quick answer, call us at ${PHONE}`);
   await expect(main(page)).not.toContainText(/confirmation|testy@example\.com/);
+  await expect(main(page).getByText(PHONE).filter({ visible: true })).toHaveCount(1);
   const { app, details } = await stored();
   expect(app.lead).toMatchObject({ heldReason: "HIDDEN_FIELD", nextAttemptAt: null });
   expect(app.encrypted).not.toMatch(SECRETS);
