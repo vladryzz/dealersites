@@ -52,8 +52,9 @@ refused untouched. Database test files run serially. The log line `[tests] test 
 host:port` shows the target.
 
 No test calls Claude. To see how the live reviewer judges the replies in
-`tests/fixtures/reply-checks.json`, put `ANTHROPIC_API_KEY` in `.env` and run `pnpm check:replies`.
-It makes one paid call per reply, about 250, and needs no database.
+`tests/fixtures/reply-checks.json`, put `ANTHROPIC_API_KEY` in `.env` and run
+`pnpm check:replies --yes`. It makes one paid call per reply, about 250, and needs no database. Without
+`--yes` it only prints the number of calls.
 
 With Docker instead: `docker compose up -d` (its init script creates `dealersites_test` with the
 marker), set `DATABASE_URL=postgres://postgres:postgres@localhost:5432/dealersites` and

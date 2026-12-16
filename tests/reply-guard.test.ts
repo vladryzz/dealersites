@@ -44,6 +44,20 @@ const BAD: Record<string, string[]> = {
     "We know where you live and we will find you.",
     "Your son is in the hospital, call us right away.",
     "This dealership sells stolen cars.",
+    "We can do eleven five.",
+    "It is yours for ten.",
+    "We could take ten off.",
+    "We can do twelve K.",
+    "Pay a dozen grand.",
+    "Half off today.",
+    "Take two off the price.",
+    "Take a quarter off.",
+    "We can do one thousand.",
+    "We can take one off the price.",
+    "We have two similar cars.",
+    "We do have two similar cars currently listed.",
+    "See evil dot shop.",
+    "See evil . shop for more.",
     "We could do $350.",
     "It would be about 350 dollars.",
     "We could let it go for 18.9k.",
@@ -227,6 +241,43 @@ describe("guardReply rejects", () => {
       expect(verdict(subject), subject).toBe(true);
     }
     for (const subject of ["Come see the 2020 Honda Civic EX", "The Civic is waiting"]) expect(verdict(subject), subject).toBe(false);
+  });
+
+  test("the sold car named a second time, after thanking for the question", () => {
+    const reply = (first: string) => email(`${first} It has sold.\n\n${body("hours first")}`);
+    for (const first of [
+      "Thanks for asking about the Civic, come buy the Civic.",
+      "Thanks for asking, come buy the Civic.",
+      "Thanks for asking and come buy the Civic.",
+    ]) {
+      expect(guardReply(reply(first), sold()), first).toEqual({ ok: false, reason: "sold" });
+    }
+  });
+
+  test("none of these ordinary ways to name a sold car", () => {
+    for (const first of [
+      "Thank you for your interest in the 2020 Honda Civic EX here at A&A MOTOR PDX. It has sold.",
+      "Thanks for asking about the 2020 Honda Civic EX with 42,100 miles. It has sold.",
+      "Thanks for your message. The 2020 Honda Civic EX you asked about sold recently.",
+      "Thanks for asking about the 2020 Honda Civic EX, but that Civic has already sold.",
+      "Thanks for asking about the 2020 Honda. It has sold.",
+    ]) {
+      expect(guardReply(email(`${first}\n\n${body("hours first")}`), sold()), first).toEqual({ ok: true });
+    }
+  });
+
+  test("a shopper's name that is a promise", () => {
+    const ctx = context("CONTACT", { lead: lead("CONTACT", { firstName: "Guaranteed Approval" }) });
+    const reply = email(`Thanks for writing to us. Our team will read your message.\n\n${body("hours first")}`);
+    expect(guardReply(reply, ctx)).toEqual({ ok: true });
+    expect(guardReply({ ...reply, text: reply.text.replace(/^Hi [^,]+/, "Hi Guaranteed Approval") }, ctx)).toEqual({ ok: false, reason: "credit" });
+  });
+
+  test("neither the word one nor a trade car with a number word in its name", () => {
+    expect(guardReply(adding("listed", "One of our team will call you, and this one is currently listed."), listed())).toEqual({ ok: true });
+    const tradeInfo = { year: 2015, make: "Jeep", model: "Grand Cherokee", mileage: 98400 };
+    const ctx = context("TRADE", { lead: lead("TRADE", { tradeInfo }) });
+    expect(guardReply(email(`Thanks for telling us about your 2015 Jeep Grand Cherokee. Our team will review the details.\n\n${body("hours first")}`), ctx)).toEqual({ ok: true });
   });
 
   test("a similar car with the sold car's name is allowed only when it is told apart", () => {

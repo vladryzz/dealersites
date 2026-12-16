@@ -4,7 +4,7 @@ import { createClaude, type ClaudeLike } from "@/leads/claude";
 import { REVIEW_PROMPT } from "@/leads/review";
 import checks from "./fixtures/reply-checks.json";
 import { guardReply, replyFacts, templateReply, writeReply, type ReplyContext } from "@/leads/reply";
-import { altima, contact, context, CONTEXTS, elantra, finance, focus, lead, listed, SIGN_OFF, sold, soldTwin, trade, unpriced } from "./helpers/reply";
+import { altima, contact, context, CONTEXTS, elantra, finance, focus, lead, listed, SIGN_OFF, sold, soldTwin, trade, twin, unpriced } from "./helpers/reply";
 
 const GOOD_AI = {
   subject: "The 2020 Honda Civic EX",
@@ -256,6 +256,21 @@ describe("the request", () => {
     expect(data.vehicle).toBeNull();
   });
 
+  test.each([
+    ["Grand Cherokee", "Jeep"], ["1500", "Ram"], ["3", "Mazda"], ["Town & Country", "Chrysler"], ["IS 250", "Lexus"], ["ID.4", "Volkswagen"],
+  ])("sends the trade model %s", (model, make) => {
+    const ctx = context("TRADE", { lead: lead("TRADE", { tradeInfo: { ...focus, make, model } }) });
+    expect(replyFacts(ctx).tradeIn).toEqual({ year: 2015, make, model, mileage: 98400 });
+  });
+
+  test.each(["we will find you", "find you", "evil.com", "Focus call 5035551234", "Focus stupid", "Focus <b>", "one two three four", "Extraordinarily"])(
+    "leaves out a trade model that doesn't look like one: %s",
+    (model) => {
+      const ctx = context("TRADE", { lead: lead("TRADE", { tradeInfo: { ...focus, model } }) });
+      expect(replyFacts(ctx).tradeIn).toEqual({ year: 2015, make: "Ford", model: null, mileage: 98400 });
+    },
+  );
+
   test("sends at most 3 similar cars", async () => {
     const { data } = await requestFor({ ...listed(), similar: [elantra, altima, elantra, altima] });
     expect(data.similarVehicles).toHaveLength(3);
@@ -294,9 +309,12 @@ describe("the request", () => {
     "1/2/1980", "01-02-80", "1980-01-02", "January 2, 1980", "2 Jan 1980", "born in 1980", "DOB: 1 2 1980",
     "TESTY@example.com", "other.me@example.org", "other (at) example (dot) org", "other at example dot org",
     "1FADP3F20FL000000",
+    "2 January 1980", "January 2nd 1980", "2nd of January 1980", "2nd January, 1980", "1 / 2 / 1980",
+    "DOB: 2 Jan 1980", "Born: January 2nd 1980", "born 2 January 1980", "date of birth 2nd of January 1980", "born on the 2nd of January, 1980",
+    "birthday: Jan. 2 1980", "born January 1980", "testy @ example . com", "testy [at] example.com", "Testy at example dot com", "t e s t y @ example.com",
   ])("removes %s from the message", async (secret) => {
     const message = await cleaned(`Hi, ${secret} is mine. Is it blue?`);
-    expect(message).toMatch(/^Hi, \[\w+ removed\].*Is it blue\?$/);
+    expect(message).toMatch(/^Hi, (?:(?:dob|born|birthday|date of birth)[:\s]*(?:on )?)?\[\w+ removed\] is mine\. Is it blue\?$/i);
     for (const part of secret.match(/\d{2,}|\w+(?=@)|^other/g) ?? []) expect(message).not.toContain(part);
   });
 
@@ -311,6 +329,19 @@ describe("the request", () => {
     for (const message of ["I am testy black and I like it.", "Call Mr. Black please.", "Please ask for Black today.", "Is it red?\nBlack", "this is black, hello"]) {
       expect(await cleaned(message, black), message).not.toMatch(/black/i);
     }
+  });
+
+  test.each([
+    ["DOB: 2 Jan 1980.", /jan|1980|\b2\b/i],
+    ["Born: January 2nd 1980.", /jan|nd|1980/i],
+    ["I was born 2 January 1980", /jan|1980|\b2\b/i],
+    ["date of birth 2nd of January 1980", /jan|nd\b|1980/i],
+  ])("leaves no part of the date in %j", async (message, part) => expect(await cleaned(message)).not.toMatch(part));
+
+  test("a last name that is also a car make stays where it can be the car", async () => {
+    const ford = { lastName: "Ford" };
+    expect(await cleaned("I want a Ford truck, not a ford van.", ford)).toBe("I want a Ford truck, not a ford van.");
+    for (const message of ["I am Testy Ford.", "Ask for Mr. Ford please."]) expect(await cleaned(message, ford)).not.toContain("Ford");
   });
 
   test("a first name that contains the last name loses it", async () => {
@@ -346,27 +377,53 @@ describe("createClaude", () => {
   });
 });
 
-describe("templateReply", () => {
-  const greeting = (firstName: string) =>
-    templateReply({ ...listed(), lead: lead("VEHICLE", { firstName }) }).text.split("\n")[0];
+describe("the first name sent to Claude", () => {
+  const sent = (firstName: string) => replyFacts(context("CONTACT", { lead: lead("CONTACT", { firstName }) })).shopper.firstName;
 
   test.each([
     "Testy", "Mary Ann", "O'Fake", "D’Fake", "Anne-Marie", "J.R.", "José", "Олена", "美玲", "मीरा", "St. John", "Will", "Grant", "Mark",
     "Killian", "Shital", "Mary Jo Ann", "DeShawn", "MARY",
-  ])("greets %s by name", (name) => expect(greeting(name)).toBe(`Hi ${name},`));
+  ])("keeps %s", (name) => expect(sent(name)).toBe(name));
 
   test.each([
     "evil.com", "www evil com", "evil. com", "bit.ly", "http://evil.com", "ｅｖｉｌ．ｃｏｍ", "evil dot com", "a@b", "Test1", "<b>Al</b>",
     "Call 5551234", "-", "...", "", "x".repeat(41), "You have won a big prize", "Testy\u202E", "Testy\nBcc", "{vehicle}", "$&",
     "I Will Kill You", "I-Will-Kill-You", "I.Will.Kill.You", "IWillKillYou", "Kill You", "We Find You", "Your Son Died", "Pay Now", "Stupid", "Ugly Face",
-    "Mary Ann Jo Sue", "Я тебя убью", "Guaranteed Approval",
-  ])("greets %j as there", (name) => expect(greeting(name)).toBe("Hi there,"));
+    "Mary Ann Jo Sue", "Я тебя убью",
+  ])("leaves out %j", (name) => expect(sent(name)).toBeNull());
+});
 
-  test("the cleaned name is also all that Claude gets", () => {
-    const firstName = (name: string) => replyFacts(context("CONTACT", { lead: lead("CONTACT", { firstName: name }) })).shopper.firstName;
-    expect(firstName("I Will Kill You")).toBeNull();
-    expect(firstName("Mary Ann")).toBe("Mary Ann");
+describe("templateReply", () => {
+  test.each([
+    "Motherfucker", "Dumbass", "Pussy", "Im Outside Waiting", "Youre Next", "Dont Open Door", "Account Suspended", "I Will Kill You", "Testy",
+  ])("holds nothing that was typed as a first name: %s", (typed) => {
+    for (const type of ["VEHICLE", "TRADE", "CONTACT", "FINANCE"] as const) {
+      const { subject, text } = templateReply(context(type, { lead: lead(type, { firstName: typed, lastName: typed, message: typed }) }));
+      expect(subject + text).not.toContain(typed);
+      expect(text).toMatch(/^Hi there,\n/);
+    }
   });
+
+  test.each(["Motherfucker", "Im Outside", "Youre Next", "Account Suspended", "we will find you", "evil.com", "Focus"])(
+    "holds nothing that was typed as a trade model: %s",
+    (model) => {
+      const ctx = context("TRADE", { lead: lead("TRADE", { tradeInfo: { ...focus, make: " fOrD ", model } }) });
+      const { subject, text } = templateReply(ctx);
+      expect(subject).toBe("About your 2015 Ford");
+      expect(text).toContain("writing back about your 2015 Ford.");
+      expect(subject + text).not.toContain(model);
+      expect(subject + text).not.toContain("fOrD");
+      expect(guardReply({ subject, text }, ctx)).toEqual({ ok: true });
+    },
+  );
+
+  test.each([["chevy", "Chevrolet"], ["VW", "Volkswagen"], ["mercedes benz", "Mercedes-Benz"], ["BMW", "BMW"], ["land rover", "Land Rover"]])(
+    "writes the make %s as %s",
+    (make, name) => {
+      const ctx = context("TRADE", { lead: lead("TRADE", { tradeInfo: { ...focus, make } }) });
+      expect(templateReply(ctx).subject).toBe(`About your 2015 ${name}`);
+    },
+  );
 
   const CASES: [string, () => ReplyContext, string][] = [
     ["VEHICLE", listed, "the 2020 Honda Civic EX"],
@@ -374,7 +431,7 @@ describe("templateReply", () => {
     ["VEHICLE, sold", sold, "the 2020 Honda Civic EX"],
     ["VEHICLE, sold, similar car with the same name", soldTwin, "another 2020 Honda Civic EX with 30,500 miles"],
     ["VEHICLE whose car is gone", () => context("VEHICLE"), "your message"],
-    ["TRADE", trade, "your 2015 Ford Focus"],
+    ["TRADE", trade, "your 2015 Ford"],
     ["TRADE without details", () => context("TRADE"), "your car"],
     ["CONTACT", contact, "your message"],
     ["FINANCE", finance, "your credit application"],
@@ -409,48 +466,26 @@ describe("templateReply", () => {
     );
   });
 
-  test("a threat typed as a name or a trade car reaches neither the subject nor the body", () => {
-    const tradeInfo = { ...focus, make: "stupid ugly face", model: "we will find you" };
-    for (const type of ["TRADE", "CONTACT", "FINANCE", "VEHICLE"] as const) {
-      const ctx = context(type, { lead: lead(type, { firstName: "I Will Kill You", tradeInfo }) });
-      const { subject, text } = templateReply(ctx);
-      expect(subject + text).not.toMatch(/stupid|ugly|face|find|kill/i);
-      expect(text).toMatch(/^Hi there,\n/);
-      if (type === "TRADE") expect(subject).toBe("About your car");
-      expect(JSON.stringify(replyFacts(ctx))).not.toMatch(/stupid|ugly|find you|kill/i);
-    }
-  });
-
-  test("never throws: shopper details that can't be read give the plain version", () => {
-    const broken = { ...lead("TRADE"), firstName: null, lastName: undefined } as unknown as ReplyContext["lead"];
-    const ctx = context("TRADE", { lead: broken });
-    expect(templateReply(ctx).text).toMatch(/^Hi there,\n\nThis is A&A MOTOR PDX, writing back about your car\./);
+  test("compares similar cars' names without regard to case", () => {
+    const shouting = { ...twin, make: "HONDA", model: "CIVIC" };
+    const ctx = { ...sold(), similar: [shouting] };
+    expect(templateReply(ctx).text).toContain("another 2020 HONDA CIVIC EX with 30,500 miles");
+    expect(guardReply(templateReply(ctx), ctx)).toEqual({ ok: true });
   });
 
   test.each([
     { ...focus, make: "evil.com" },
     { ...focus, make: "Fakecar" },
-    { ...focus, model: "we will find you" },
-    { ...focus, model: "find you" },
-    { ...focus, model: "Focus stupid" },
-    { ...focus, model: "one two three four" },
-    { ...focus, model: "Extraordinarily" },
-    { ...focus, model: "Focus call 5035551234" },
-    { ...focus, make: "Guaranteed", model: "Approval" },
-    { ...focus, model: "Focus <b>" },
+    { ...focus, make: "stupid ugly face" },
+    { ...focus, year: 1066 },
+    { ...focus, year: 9999 },
     { make: 5 },
     "junk",
-  ])("trade details that look wrong become 'your car': %j", (tradeInfo) => {
+    null,
+  ])("a trade without a known make and a sensible year is 'your car': %j", (tradeInfo) => {
     const ctx = context("TRADE", { lead: lead("TRADE", { tradeInfo }) });
-    expect(templateReply(ctx).subject).toContain("your car");
+    expect(templateReply(ctx).subject).toBe("About your car");
     expect(guardReply(templateReply(ctx), ctx)).toEqual({ ok: true });
-  });
-
-  test("an ordinary car with an awkward name is still named", () => {
-    for (const [make, model] of [["Jeep", "Grand Cherokee"], ["Ram", "1500"], ["Mazda", "3"], ["Chrysler", "Town & Country"], ["Lexus", "IS 250"], ["chevy", "silverado 1500 lt"], ["Mercedes-Benz", "C300"], ["VW", "ID.4"]]) {
-      const ctx = context("TRADE", { lead: lead("TRADE", { tradeInfo: { ...focus, make, model } }) });
-      expect(templateReply(ctx).text).toContain(`your 2015 ${make} ${model}`);
-    }
   });
 
   test("finance lead reply never mentions SSN or credit decision", () => {

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { Lead } from "@/generated/prisma/client";
-import { isCarMake } from "./car-makes";
+import { carMake } from "./car-makes";
 
 // Everything here was typed by a stranger, and the reply goes to whatever address they typed. These
 // functions decide what may be repeated in an email and what may be sent to Claude.
@@ -75,28 +75,53 @@ function isCarModel(model: string): boolean {
 
 const TradeInfo = z.object({ year: z.number().int(), make: z.string(), model: z.string(), mileage: z.number().int() });
 
-export type TradeCar = z.infer<typeof TradeInfo>;
+export type TradeCar = { year: number; make: string; model: string | null; mileage: number };
 
-/** The car a TRADE lead is about, or null if it isn't recognizably a car. Never has the VIN. */
+/**
+ * The car a TRADE lead is about, or null without a known make and a sensible year. The make is our own
+ * name for it. The model is what the shopper typed, or null if it doesn't look like a model, so it
+ * may go to Claude but never into the template. Never has the VIN.
+ */
 export function tradeCar(lead: Pick<Lead, "type" | "tradeInfo">): TradeCar | null {
   const parsed = TradeInfo.safeParse(lead.tradeInfo);
   if (lead.type !== "TRADE" || !parsed.success) return null;
   const { year, mileage } = parsed.data;
-  const make = parsed.data.make.normalize("NFKC").trim();
+  const make = carMake(parsed.data.make.normalize("NFKC").trim());
   const model = parsed.data.model.normalize("NFKC").trim();
-  return isCarMake(make) && isCarModel(model) ? { year, make, model, mileage } : null;
+  if (!make || year < 1900 || year > new Date().getFullYear() + 1) return null;
+  return { year, make, model: isCarModel(model) ? model : null, mileage };
 }
 
-const MONTH = "(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\\.?";
+const MONTH =
+  "(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)(?![a-z])\\.?";
 const SEP = "[\\s./–—-]";
+const DAY = "\\d{1,2}(?:\\s?(?:st|nd|rd|th)\\b)?";
+const FULL_YEAR = "(?:19|20)\\d\\d";
 
-/** A date with a year, or anything after "born" or "date of birth". */
+/** A whole date with its year. */
 const DATES = new RegExp(
-  "(?<!\\d)(?:\\d{1,2}[/.-]\\d{1,2}[/.-](?:(?:19|20)\\d\\d|\\d\\d)|(?:19|20)\\d\\d[/.-]\\d{1,2}[/.-]\\d{1,2})(?!\\d)" +
-    `|\\b${MONTH}\\s+\\d{1,2}(?:st|nd|rd|th)?,?\\s+(?:19|20)\\d\\d\\b|\\b\\d{1,2}(?:st|nd|rd|th)?\\s+${MONTH},?\\s+(?:19|20)\\d\\d\\b` +
-    "|\\b(?:dob|d\\.o\\.b\\.?|date of birth|birth ?da(?:te|y)|born)\\b[^\\n.!?\\d]{0,30}\\d[\\d\\s/.,-]*",
+  `(?<!\\d)(?:\\d{1,2}[/.-]\\d{1,2}[/.-]\\d\\d|\\d{1,2}\\s*[/.-]\\s*\\d{1,2}\\s*[/.-]\\s*${FULL_YEAR}|${FULL_YEAR}[/.-]\\d{1,2}[/.-]\\d{1,2})(?!\\d)` +
+    `|\\b${MONTH}\\s*(?:the\\s+)?${DAY},?\\s+(?:of\\s+)?${FULL_YEAR}\\b` +
+    `|\\b(?:the\\s+)?${DAY}[\\s-]*(?:of\\s+)?${MONTH},?[\\s-]*(?:of\\s+)?${FULL_YEAR}\\b`,
   "gi",
 );
+
+/** Whatever date follows "born" or "date of birth", complete or not. Used after DATES. */
+const BIRTH_DATES = new RegExp(
+  `\\b(?:dob|d\\.o\\.b\\.?|date of birth|birth ?da(?:te|y)|born)\\b(?:${MONTH}|[^\\n.!?\\d[]){0,30}?` +
+    `\\d+(?:[\\s/.,-]*(?:of\\s+)?(?:\\d+|(?:st|nd|rd|th)\\b|${MONTH}))*`,
+  "gi",
+);
+
+/** The shopper's own address, also with spaces in it or with "[at]" and "dot" written out. */
+function emailPattern(email: string): RegExp {
+  const signs: Record<string, string> = {
+    "@": "(?:@|[[({<]\\s*(?:at|@)\\s*[\\])}>]|at)",
+    ".": "(?:\\.|[[({<]\\s*(?:dot|\\.)\\s*[\\])}>]|dot)",
+  };
+  const pattern = [...email].map((char) => signs[char] ?? escapeRegExp(char)).join("\\s*");
+  return new RegExp(`(?<![\\p{L}\\d])${pattern}(?![\\p{L}\\d])`, "giu");
+}
 
 const YEAR = /^(?:19|20)\d\d$/;
 
@@ -127,7 +152,8 @@ function removeLastName(text: string, { firstName, lastName }: Pick<Lead, "first
   const removed = "[last name removed]";
   const end = "(?![\\p{L}\\p{M}])";
   const start = "(?<![\\p{L}\\p{M}])";
-  const anyWord = [whole, ...whole.split(/\s+/).filter((word) => word.length > 2)].map(escapeRegExp).join("|");
+  const words = [whole, ...whole.split(/\s+/).filter((word) => word.length > 2)];
+  const anyWord = words.map(escapeRegExp).join("|");
   const first = firstName.normalize("NFKC").trim().split(/\s+/).map(escapeRegExp).join("\\s+");
 
   let result = text;
@@ -137,8 +163,10 @@ function removeLastName(text: string, { firstName, lastName }: Pick<Lead, "first
     // A line of its own, as under a message.
     .replace(new RegExp(`^([\\s–—-]*)${escapeRegExp(whole)}([\\s.,]*)$`, "gimu"), `$1${removed}$2`);
   // A capital in the middle of a sentence. Says nothing if the whole message is in capitals.
-  if (!/\p{Ll}/u.test(text)) return result;
-  return result.replace(new RegExp(`(?<=[^\\s.!?][ \\t]+)(?:${anyWord})${end}`, "giu"), (match) =>
+  // "I want a Ford truck" from Mr. Ford is about the car.
+  const notMakes = words.filter((word) => !carMake(word)).map(escapeRegExp).join("|");
+  if (!notMakes || !/\p{Ll}/u.test(text)) return result;
+  return result.replace(new RegExp(`(?<=[^\\s.!?][ \\t]+)(?:${notMakes})${end}`, "giu"), (match) =>
     /^\p{Lu}/u.test(match) ? removed : match,
   );
 }
@@ -153,7 +181,7 @@ export function messageForClaude(lead: Pick<Lead, "type" | "message" | "firstNam
   let text = lead.message.normalize("NFKC");
 
   const ownEmail = lead.email.trim();
-  if (ownEmail) text = text.replace(new RegExp(escapeRegExp(ownEmail), "gi"), "[email removed]");
+  if (ownEmail) text = text.replace(emailPattern(ownEmail), "[email removed]");
   text = text
     .replace(/\S+@\S+/g, "[email removed]")
     .replace(/\S+\s*(?:\(at\)|\[at\]|\bat\b)\s*\S+\s*(?:\(dot\)|\[dot\]|\bdot\b)\s*(?:com|net|org|edu|gov)\b/gi, "[email removed]")
@@ -166,5 +194,5 @@ export function messageForClaude(lead: Pick<Lead, "type" | "message" | "firstNam
       text = text.replace(new RegExp(`(?<!\\d)\\+?\\(?${digits.split("").join("[\\s()./–—-]*")}(?!\\d)`, "g"), "[number removed]");
     }
   }
-  return removeLastName(removeNumbers(text.replace(DATES, "[date removed]")), lead);
+  return removeLastName(removeNumbers(text.replace(DATES, "[date removed]").replace(BIRTH_DATES, "[date removed]")), lead);
 }

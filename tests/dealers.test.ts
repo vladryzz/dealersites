@@ -58,7 +58,7 @@ describe("dealer config", () => {
   test("reply template uses only known placeholders and promises nothing", () => {
     const { subject, body } = getDealer("aamotorpdx").replyTemplate;
     const found = new Set([...(subject + body).matchAll(/\{(\w+)\}/g)].map((m) => m[1]));
-    const allowed = ["firstName", "vehicle", "dealerName", "phone", "address", "hours"];
+    const allowed = ["vehicle", "dealerName", "phone", "address", "hours"];
     for (const name of found) expect(allowed).toContain(name);
     expect(subject + body).not.toMatch(/\$|%|\bapr\b|\bfinanc|\bavailable\b|\bguarantee/i);
   });
@@ -71,7 +71,10 @@ describe("dealer config", () => {
   });
   test("schema rejects an unknown template placeholder", () => {
     const d = structuredClone(getDealer("aamotorpdx"));
-    d.replyTemplate.body = "Hi {firstName}, your {price} is ready";
+    d.replyTemplate.body = "Hi there, your {price} is ready";
+    expect(() => DealerConfigSchema.parse(d)).toThrow();
+    // No reviewer sees the template, so it may not repeat what a shopper typed.
+    d.replyTemplate.body = "Hi {firstName}, thanks";
     expect(() => DealerConfigSchema.parse(d)).toThrow();
   });
   test("schema rejects a non-hex accent", () => {

@@ -45,7 +45,7 @@ What to write:
 - The subject is one short line about the vehicle or the question.
 
 Facts:
-- Use only facts in the JSON, and copy numbers and opening hours exactly. Don't round them or mention any other number, date or time, even one the shopper wrote.
+- Use only facts in the JSON, and copy numbers and opening hours exactly. Don't round them or mention any other number, date or time, even one the shopper wrote. Don't write any number as a word either: "similar cars", not "two similar cars".
 - If the shopper asks about something the JSON doesn't answer, such as features, history or condition, say the team will confirm it. Don't guess or hint at the answer.
 - The only amount you may mention is listedPrice, worded as "currently listed at". If it is null, mention no amount, and say the team will go over the price if the shopper asked about it.
 - If status is LISTED, the most you can say is that the vehicle is "currently listed". Don't say it is available, in stock, here, ready, on hold or reserved.
@@ -89,12 +89,15 @@ export function replyFacts({ dealer, lead, vehicle, similar }: ReplyContext) {
   };
 }
 
-/** {vehicle} in a template: always a whole phrase that fits after "about". */
-function aboutPhrase({ lead, vehicle }: ReplyContext, trustTrade: boolean): string {
+/**
+ * {vehicle} in a template: always a whole phrase that fits after "about". A trade car gets no model,
+ * because that is free text.
+ */
+function aboutPhrase({ lead, vehicle }: ReplyContext): string {
   if (lead.type === "FINANCE") return "your credit application";
   if (lead.type === "TRADE") {
-    const car = trustTrade ? tradeCar(lead) : null;
-    return car ? `your ${car.year} ${car.make} ${car.model}` : "your car";
+    const car = tradeCar(lead);
+    return car ? `your ${car.year} ${car.make}` : "your car";
   }
   return vehicle ? `the ${vehicleTitle(vehicle)}` : "your message";
 }
@@ -102,8 +105,9 @@ function aboutPhrase({ lead, vehicle }: ReplyContext, trustTrade: boolean): stri
 /** "the 2022 Hyundai Elantra SEL", or "another ... with 30,500 miles" if the name alone isn't clear. */
 function similarPhrase(car: Vehicle, sold: Vehicle, similar: Vehicle[]): string {
   const title = vehicleTitle(car);
-  const isNamesake = title === vehicleTitle(sold);
-  const isRepeated = similar.some((other) => other !== car && vehicleTitle(other) === title);
+  const hasSameName = (other: Vehicle) => vehicleTitle(other).toLowerCase() === title.toLowerCase();
+  const isNamesake = hasSameName(sold);
+  const isRepeated = similar.some((other) => other !== car && hasSameName(other));
   const miles = isNamesake || isRepeated ? formatMiles(car.mileage) : null;
   return `${isNamesake ? "another" : "the"} ${title}${miles ? ` with ${miles}` : ""}`;
 }
@@ -116,11 +120,11 @@ function soldParagraph({ vehicle, similar }: ReplyContext): string | null {
   return `The ${vehicleTitle(vehicle)} has sold. ${next}`;
 }
 
-function fillTemplate(ctx: ReplyContext, trustShopper: boolean): Email {
-  const { dealer, lead } = ctx;
+/** The dealer's own wording, with nothing in it that the shopper typed: no reviewer sees this email. */
+export function templateReply(ctx: ReplyContext): Email {
+  const { dealer } = ctx;
   const values: Record<string, string> = {
-    firstName: (trustShopper && cleanFirstName(lead)) || "there",
-    vehicle: aboutPhrase(ctx, trustShopper),
+    vehicle: aboutPhrase(ctx),
     dealerName: dealer.name,
     phone: dealer.phone,
     address: fullAddress(dealer),
@@ -135,18 +139,6 @@ function fillTemplate(ctx: ReplyContext, trustShopper: boolean): Email {
   const filled = paragraphs.map(fill);
   if (sold) filled.splice(position, 0, sold);
   return { subject: fill(dealer.replyTemplate.subject), text: filled.join("\n\n") };
-}
-
-/**
- * The dealer's own wording. Never throws: if the name or trade car breaks a reply rule, or anything
- * goes wrong with them, the reply is written without what the shopper typed.
- */
-export function templateReply(ctx: ReplyContext): Email {
-  try {
-    const reply = fillTemplate(ctx, true);
-    if (guardReply(reply, ctx).ok) return reply;
-  } catch {}
-  return fillTemplate(ctx, false);
 }
 
 async function writtenByClaude(ctx: ReplyContext, client: ClaudeLike, writeMs: number, reviewMs: number): Promise<Email> {

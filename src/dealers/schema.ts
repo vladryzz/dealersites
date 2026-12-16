@@ -3,8 +3,11 @@ import { z } from "zod";
 /** Marker for values only the dealership owner can supply. */
 export const PLACEHOLDER = "TODO_FROM_OWNER";
 
-/** Placeholders allowed in replyTemplate subject/body. */
-export const REPLY_PLACEHOLDERS = ["firstName", "vehicle", "dealerName", "phone", "address", "hours"] as const;
+/**
+ * Placeholders allowed in replyTemplate subject/body. None may hold text a shopper typed: nobody checks
+ * the filled template before it goes to the address they gave.
+ */
+export const REPLY_PLACEHOLDERS = ["vehicle", "dealerName", "phone", "address", "hours"] as const;
 
 const nonEmpty = z.string().trim().min(1);
 

@@ -7,7 +7,8 @@ import { ABUSE, cleanFirstName, escapeRegExp, tradeCar } from "./shopper";
  * plain code, so it cannot be talked round, and it covers what can be decided exactly:
  *
  *   1. Facts we know (dealer, cars, hours) are replaced by plain words such as "askedcar".
- *   2. After that no digit may be left, so every number has to be one of those facts.
+ *   2. After that no digit may be left, so every number has to be one of those facts. The
+ *      same goes for numbers in words, from two up.
  *   3. Only plain keyboard characters may be left, which rules out markup, emoji and lookalikes.
  *   4. A few phrases that are always wrong are refused, and a sold car may hardly be mentioned.
  *
@@ -17,8 +18,8 @@ import { ABUSE, cleanFirstName, escapeRegExp, tradeCar } from "./shopper";
 
 export type Verdict = { ok: true } | { ok: false; reason: string };
 
-/** A car as it may be named in a reply; trades have no trim. */
-type Named = Pick<Vehicle, "year" | "make" | "model" | "mileage"> & { trim?: string | null };
+/** A car as it may be named in a reply; trades have no trim and may have no model. */
+type Named = Pick<Vehicle, "year" | "make" | "mileage"> & { model: string | null; trim?: string | null };
 
 /** Matches the text with any spacing, and with or without its hyphens. */
 const loose = (text: string) =>
@@ -29,18 +30,25 @@ const standalone = (pattern: string) => new RegExp(`(?<![\\p{L}\\d])(?:${pattern
 
 /** "2020 Honda Civic EX", "Honda Civic", "2020 Civic"... longest first. Never a bare number. */
 function carNames({ year, make, model, trim }: Named): string[] {
+  if (!model) return [];
   const models = trim ? [`${model} ${trim}`, model] : [model];
   return models
     .flatMap((m) => [`${year} ${make} ${m}`, `${year} ${m}`, `${make} ${m}`, m])
     .filter((name) => /\p{L}/u.test(name));
 }
 
+/** What may follow a year and make when no model does. */
+const NO_MODEL =
+  "(?=\\s*(?:[.,!?;:)\"'\\n]|$)|\\s+(?:and|is|has|was|that|which|with|you|we|our|here|at|in|for|to|on|from|when|so|but|or|today|sold)\\b)";
+
 function replaceCars(text: string, cars: { car: Named; word: string }[]): string {
   const names = cars.flatMap(({ car, word }) => carNames(car).map((name) => ({ name, word })));
   names.sort((a, b) => b.name.length - a.name.length);
   let result = text;
   for (const { name, word } of names) result = result.replace(standalone(loose(name)), word);
-  for (const { car } of cars) {
+  for (const { car, word } of cars) {
+    // "2015 Ford" alone, but not the start of another car: "2015 Ford Mustang".
+    result = result.replace(new RegExp(`${standalone(loose(`${car.year} ${car.make}`)).source}${NO_MODEL}`, "giu"), word);
     if (car.mileage > 0) {
       const miles = `${car.mileage}|${car.mileage.toLocaleString("en-US")}`;
       result = result
@@ -119,18 +127,24 @@ const HARMLESS: [RegExp, string][] = [
 ];
 
 const THE_CAR = "(?:it|one|askedcar|othercar|(?:the|this|that|a|your) (?:car|vehicle|truck|suv|van|askedcar|othercar))";
-const NUMBER_WORD = "(?:one|two|three|four|five|six|seven|eight|nine|zero|oh)";
+
+/**
+ * Every number from two up, in words. Checked after the known facts are replaced, like digits, so
+ * "Grand Cherokee" is fine and "two similar cars" is not. "One" is an ordinary word, except next to
+ * another number or as an amount.
+ */
+const NUMBER_WORDS = new RegExp(
+  "\\b(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|" +
+    "twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundreds?|thousands?|millions?|grand|k|dozens?|half|halves|quarters?|" +
+    "dollars?|bucks?|usd|one(?: \\w+)? off|(?:one|zero|oh)(?:[\\s,-]+(?:one|zero|oh))+)\\b",
+);
 
 const FORBIDDEN: [reason: string, pattern: RegExp][] = [
-  // Amounts and phone numbers in words; digits are already dealt with.
-  ["number", /\b(?:dollars?|bucks?|usd|hundreds?|thousands?|(?:a|few|couple|couple of) grand)\b/],
-  ["number", /\b(?:thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)\b/],
-  ["number", new RegExp(`\\b${NUMBER_WORD}(?:[\\s,-]+${NUMBER_WORD})+\\b`)],
   ["terms", /%|\bper\s?cent\w*|\bapr\b|\ba\.\s?p\.\s?r\b|\binterest[\s-](?:rates?|free)\b|\b(?:no|low|zero) interest\b|\b(?:finance|loan|lease|credit) (?:rates?|terms)\b|\bfinancing\b|\bloans?\b/],
   ["terms", /\bpayments?\b|\b(?:per|a|each|every) month\b|\bmonthly\b|\b(?:no|zero|nothing) (?:money )?down\b|\bmoney down\b/],
   ["credit", /\b(?:pre-?)?approv(?:e|ed|al|als|es|ing)\b|\bguarante\w*|\bcongrat\w*|\byou qualify\b|\b(?:bad|poor) credit\b/],
   ["identity", /\bssn\b|\bs\.\s?s\.\s?n\b|\bsocial security\b|\bdate of birth\b|\bpasswords?\b|\bbank (?:account|details)\b|\bcard number\b|\bgift cards?\b/],
-  ["contact", /@|\bhttps?\b|\bwww\b|[a-z0-9-]+\.[a-z]{2,}|\b\w+\s*\.\s*(?:com|net|org|info|biz|xyz)\b|\bdot\s+(?:com|net|org|info|biz|co|io)\b/],
+  ["contact", /@|\bhttps?\b|\bwww\b|[a-z0-9-]+\.[a-z]{2,}|\b\w+\s*\.\s*(?:com|net|org|info|biz|xyz)\b|\w\s+\.\s*[a-z]|\bdot\b/],
   ["availability", /\bavailab\w*|\bin[\s-]?stock\b|\breserv(?:e|ed|es|ing|ation)\b|\bon hold\b/],
   ["availability", new RegExp(`\\bhold(?:ing)? ${THE_CAR}\\b|\\b(?:set|put)(?:ting)? ${THE_CAR} aside\\b`)],
   ["promotion", /\bdiscount\w*|\brebates?\b|\bcoupons?\b|\bon sale\b|\bbest offer\b|\bprice match\w*|\bspecial (?:price|deal|offer)\b|\bnegotia\w*/],
@@ -149,10 +163,11 @@ const CLOSING = /^(?:thanks|thank you|many thanks|thanks again|best|best regards
 const sentences = (text: string) => text.split(/[.!?]+|\n/).map((s) => s.trim()).filter(Boolean);
 
 /** "has sold", "was recently sold". Not "hasn't sold" or "if it has sold". */
-const SAYS_SOLD = /\b(?:has|have|was|is|been|it's|that's)(?: \w+){0,2} sold\b/;
+const SAYS_SOLD = /\b(?:has|have|was|is|been|it's|that's)(?: \w+){0,2} sold\b|\baskedcar(?: you asked about)?(?: (?:just|recently|already))? sold\b/;
 const NOT_SURE = /(?:\b(?:not|never|may|might|could|if|whether|unless|until|about to|almost|nearly)\b|n't)(?: \w+){0,3} sold\b/;
+/** The sentence ends with the car, or with where or when it was seen, and has no clause before it. */
 const ASKED_ABOUT =
-  /\b(?:thanks|thank you|asked|asking|writing back|reaching out|interest|question|message|getting in touch)\b.* askedcar(?: (?:today|you saw|(?:on|from) (?:our|the) (?:site|website)))?$/;
+  /\b(?:thanks|thank you|asked|asking|writing back|reaching out|interest|interested|question|message|getting in touch)(?: (?!askedcar\b)[\w'-]+){0,3} (?:about|in|on|regarding)(?: (?!askedcar\b)[\w'-]+){0,8} askedcar(?: (?:today|you saw|here|with knownmiles|at thedealer|(?:on|from) (?:our|the) (?:site|website)))*$/;
 const SOLD_SUBJECT = /^(?:re:? |about |(?:your|a) (?:question|message|interest|note|inquiry) (?:about |on |in )|thanks for .*)?(?:the |your |our )?askedcar(?: (?:question|inquiry|you asked about))?$/;
 
 /** A sold car may be named only to say that it sold or to thank the shopper for asking about it. */
@@ -214,9 +229,10 @@ export function guardReply({ subject, text }: { subject: string; text: string },
   // 2 and 3. No other number, and no unusual character. What the shopper typed is taken out for these
   // checks only: the phrases below still see it.
   const trade = tradeCar(lead);
-  let bare = trade ? replaceCars(known, [{ car: trade, word: "tradecar" }]) : known;
+  const withoutTrade = trade ? replaceCars(known, [{ car: trade, word: "tradecar" }]) : known;
+  let bare = withoutTrade;
   if (firstName) bare = bare.replace(standalone(loose(firstName)), "name");
-  if (/[$\d]/.test(bare)) return reject("number");
+  if (/[$\d]/.test(bare) || NUMBER_WORDS.test(withoutTrade.toLowerCase())) return reject("number");
   if (/[^\n\x20-\x7e…]|[<>[\]{}*_`#|~^\\=]|^\s*[-+]/m.test(bare)) return reject("characters");
   if (/\b(?:I'm|I am|[Tt]his is) (?!I\b)[A-Z][a-z]/.test(bare)) return reject("signature");
   if (!checkSignOff(bare)) return reject("signature");

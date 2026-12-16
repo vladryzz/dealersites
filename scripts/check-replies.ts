@@ -1,5 +1,5 @@
 // Sends the invented replies in tests/fixtures/reply-checks.json to the real reviewer and lists the
-// ones it judges wrongly. Costs one Claude call per reply, so nothing runs it automatically.
+// ones it judges wrongly. Costs one Claude call per reply, so it only says how many without --yes.
 import path from "node:path";
 import checks from "../tests/fixtures/reply-checks.json";
 
@@ -8,11 +8,17 @@ const AT_ONCE = 5;
 type Check = { about: string; message?: string; paragraphs: string; label: string; shouldPass: boolean };
 
 async function main() {
+  // Before the key is read: .env has one on some machines, and these calls cost money.
+  if (!process.argv.includes("--yes")) {
+    const calls = checks.good.length + checks.bad.length;
+    console.log(`This would make ${calls} paid Claude calls. None were made. To make them, run: pnpm check:replies --yes`);
+    return;
+  }
   try {
     process.loadEnvFile(path.join(import.meta.dirname, "../.env"));
   } catch {} // no .env: the key may come from the shell
   if (!process.env.ANTHROPIC_API_KEY) {
-    throw new Error("ANTHROPIC_API_KEY is not set. Add it to .env or the shell, then run pnpm check:replies again.");
+    throw new Error("ANTHROPIC_API_KEY is not set. Add it to .env or the shell, then run pnpm check:replies --yes again.");
   }
 
   const { ClaudeFailure, createClaude } = await import("@/leads/claude");
