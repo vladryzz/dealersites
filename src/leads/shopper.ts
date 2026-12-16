@@ -29,6 +29,28 @@ const SENTENCE_WORDS = new Set(
 /** These are also common first names, so on their own they are fine. */
 const ALSO_NAMES = new Set(["will", "my", "so", "in", "her", "do", "see", "won", "love"]);
 
+const FROM_TWO =
+  "two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|" +
+  "twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|grand|k|dozen|zero";
+/**
+ * Every number in words except "one", also when run together ("elevenfive"). For lowercase text in
+ * which known names are already replaced, so "Grand Cherokee" is fine and "two similar cars" is not.
+ * "One" is an ordinary word, except next to another number or as an amount.
+ */
+export const NUMBER_WORDS = new RegExp(
+  `\\b(?:(?:one|oh)*(?:${FROM_TWO})(?:${FROM_TWO}|one|oh)*s?|half|halves|quarters?|fivers?|tenners?|dollars?|bucks?|usd|` +
+    "one(?: \\w+)? off|(?:one|oh)(?:[\\s,-]+(?:one|oh))+)\\b",
+);
+
+/** Money or an amount where a car model should be. "Five Hundred", "Grand Cherokee" and "K-5" are models. */
+function isAmount(model: string): boolean {
+  const rest = model
+    .toLowerCase()
+    .replace(/^five hundred$|^grand (?=\p{L})/u, "")
+    .replace(/\bk(?=[\s-]*\d)/g, "");
+  return /\$|\d\s*(?:k|grand)\b/.test(rest) || NUMBER_WORDS.test(rest);
+}
+
 const wordsOf = (text: string) => text.toLowerCase().split(/[^\p{L}\p{M}\d]+/u).filter(Boolean);
 
 /** The first name if it looks like one, or null. A last name typed into the same box is removed. */
@@ -68,6 +90,7 @@ function isCarModel(model: string): boolean {
     !/(?=\S*\d)\S{11}/.test(model) && // a VIN or other code
     // "IS 250" and "I 3" are cars.
     !words.some((word) => SENTENCE_WORDS.has(word) && word !== "is" && word !== "i") &&
+    !isAmount(model) &&
     !ABUSE.test(model) &&
     !WEB_ADDRESS.test(model)
   );
@@ -86,9 +109,14 @@ export function tradeCar(lead: Pick<Lead, "type" | "tradeInfo">): TradeCar | nul
   const parsed = TradeInfo.safeParse(lead.tradeInfo);
   if (lead.type !== "TRADE" || !parsed.success) return null;
   const { year, mileage } = parsed.data;
-  const make = carMake(parsed.data.make.normalize("NFKC").trim());
-  const model = parsed.data.model.normalize("NFKC").trim();
+  const typedMake = parsed.data.make.normalize("NFKC").trim();
+  const make = carMake(typedMake);
+  let model = parsed.data.model.normalize("NFKC").trim();
   if (!make || year < 1900 || year > new Date().getFullYear() + 1) return null;
+  // "Ford F-150" typed as the model of a Ford.
+  for (const prefix of [make, typedMake]) {
+    if (model.toLowerCase().startsWith(`${prefix.toLowerCase()} `)) model = model.slice(prefix.length).trim();
+  }
   return { year, make, model: isCarModel(model) ? model : null, mileage };
 }
 
@@ -98,18 +126,30 @@ const SEP = "[\\s./–—-]";
 const DAY = "\\d{1,2}(?:\\s?(?:st|nd|rd|th)\\b)?";
 const FULL_YEAR = "(?:19|20)\\d\\d";
 
+const MONTH_YEAR = `(?:${FULL_YEAR}|['’]\\d\\d)(?!\\d)`;
+const OF = "(?:(?:day\\s+)?of\\s+)?";
+
 /** A whole date with its year. */
 const DATES = new RegExp(
   `(?<!\\d)(?:\\d{1,2}[/.-]\\d{1,2}[/.-]\\d\\d|\\d{1,2}\\s*[/.-]\\s*\\d{1,2}\\s*[/.-]\\s*${FULL_YEAR}|${FULL_YEAR}[/.-]\\d{1,2}[/.-]\\d{1,2})(?!\\d)` +
-    `|\\b${MONTH}\\s*(?:the\\s+)?${DAY},?\\s+(?:of\\s+)?${FULL_YEAR}\\b` +
-    `|\\b(?:the\\s+)?${DAY}[\\s-]*(?:of\\s+)?${MONTH},?[\\s-]*(?:of\\s+)?${FULL_YEAR}\\b`,
+    `|\\b${MONTH}[\\s/-]*(?:the\\s+)?${DAY}(?:\\s*[,/-]\\s*|\\s+)(?:of\\s+)?${MONTH_YEAR}` +
+    `|\\b(?:the\\s+)?${DAY}[\\s/.-]*${OF}${MONTH}[\\s,/-]*(?:of\\s+)?${MONTH_YEAR}`,
   "gi",
 );
 
-/** Whatever date follows "born" or "date of birth", complete or not. Used after DATES. */
+// The rest of a date from its first number on, however it is written.
+const REST_OF_DATE = `\\d+(?:[\\s/.,'’-]*${OF}(?:\\d+|(?:st|nd|rd|th)\\b|${MONTH}))*`;
+
+/**
+ * The date after "date of birth", complete or not, and after "born" if one follows directly: "born to
+ * drive, is the 2020 Civic for sale?" has none. Used after DATES.
+ */
 const BIRTH_DATES = new RegExp(
-  `\\b(?:dob|d\\.o\\.b\\.?|date of birth|birth ?da(?:te|y)|born)\\b(?:${MONTH}|[^\\n.!?\\d[]){0,30}?` +
-    `\\d+(?:[\\s/.,-]*(?:of\\s+)?(?:\\d+|(?:st|nd|rd|th)\\b|${MONTH}))*`,
+  `\\b(?:dob|d\\.o\\.b\\.?|date of birth|birth ?da(?:te|y))\\b(?:${MONTH}|[^\\n.!?\\d[]){0,30}?${REST_OF_DATE}` +
+    "|\\bborn\\b[\\s:-]*(?:(?:on|in|around|about|the)\\s+)*" +
+    `(?:${MONTH}[\\s,]*(?:of\\s+|the\\s+)?(?:[a-z-]+,?\\s+(?=${FULL_YEAR}))?['’]?(?=\\d)` +
+    `|(?=${FULL_YEAR}(?!\\d)|\\d{6,8}(?!\\d)|\\d{1,2}(?:st|nd|rd|th)\\b|\\d{1,2}[\\s/.,-]*${OF}(?:\\d|${MONTH}))|['’](?=\\d\\d(?!\\d)))` +
+    REST_OF_DATE,
   "gi",
 );
 

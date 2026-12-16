@@ -55,6 +55,11 @@ const BAD: Record<string, string[]> = {
     "We can do one thousand.",
     "We can take one off the price.",
     "We have two similar cars.",
+    "We can do elevenfive.",
+    "We can do fiveohfive.",
+    "We could take a fiver off.",
+    "It is yours for a tenner.",
+    "It is yours at zero.",
     "We do have two similar cars currently listed.",
     "See evil dot shop.",
     "See evil . shop for more.",
@@ -271,6 +276,44 @@ describe("guardReply rejects", () => {
     const reply = email(`Thanks for writing to us. Our team will read your message.\n\n${body("hours first")}`);
     expect(guardReply(reply, ctx)).toEqual({ ok: true });
     expect(guardReply({ ...reply, text: reply.text.replace(/^Hi [^,]+/, "Hi Guaranteed Approval") }, ctx)).toEqual({ ok: false, reason: "credit" });
+  });
+
+  const tradeOf = (make: string, model: string) =>
+    context("TRADE", { lead: lead("TRADE", { tradeInfo: { year: 2015, make, model, mileage: 98400 } }) });
+  const tradeReply = (line: string, car = "car") =>
+    email(`Thanks for telling us about your ${car}. Our team will review the details. ${line}\n\n${body("hours first")}`);
+
+  test.each([
+    ["eleven five", "We can do eleven five."],
+    ["ten", "It is yours for ten."],
+    ["Twenty Thousand", "We can pay twenty thousand."],
+    ["9500 dollars", "We can pay 9500 dollars."],
+    ["9k", "We can pay 9k."],
+    ["9500", "We can pay 9500."],
+    ["Five Hundred", "We can pay five hundred."],
+    ["ten", "We can pay for your Ford ten."],
+    ["9500 dollars", "We can pay for your Ford 9500 dollars."],
+    ["F-150", "The F-150 sounds good."],
+  ])("an amount typed as the trade model %j: %s", (model, line) => {
+    expect(guardReply(tradeReply("", "2015 Ford"), tradeOf("Ford", model))).toEqual({ ok: true });
+    expect(guardReply(tradeReply(line, "2015 Ford"), tradeOf("Ford", model))).toEqual({ ok: false, reason: "number" });
+  });
+
+  test.each([
+    ["Jeep", "Grand Cherokee"], ["Dodge", "Grand Caravan"], ["Ford", "Five Hundred"], ["Ford", "F-150"], ["BMW", "3 Series"],
+    ["Mazda", "CX-5"], ["Mazda", "3"], ["Tesla", "Model 3"], ["Chrysler", "300"], ["Ram", "1500"], ["Ford", "Focus"],
+  ])("a trade car named with its make: %s %s", (make, model) => {
+    const ctx = tradeOf(make, model);
+    for (const name of [`2015 ${make} ${model}`, `${make} ${model}`, `2015 ${make} ${model} with 98,400 miles`]) {
+      expect(guardReply(tradeReply(`Please bring the title for your ${make} ${model}.`, name), ctx), name).toEqual({ ok: true });
+    }
+  });
+
+  test("a trade car whose make was typed into the model too", () => {
+    for (const [make, model] of [["Ford", "Ford F-150"], ["chevy", "Chevy C1500"], ["Chevrolet", "chevrolet C1500"]]) {
+      const name = `2015 ${make === "Ford" ? "Ford F-150" : "Chevrolet C1500"}`;
+      expect(guardReply(tradeReply("", name), tradeOf(make, model)), model).toEqual({ ok: true });
+    }
   });
 
   test("neither the word one nor a trade car with a number word in its name", () => {

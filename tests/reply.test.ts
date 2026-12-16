@@ -258,12 +258,14 @@ describe("the request", () => {
 
   test.each([
     ["Grand Cherokee", "Jeep"], ["1500", "Ram"], ["3", "Mazda"], ["Town & Country", "Chrysler"], ["IS 250", "Lexus"], ["ID.4", "Volkswagen"],
+    ["Grand Caravan", "Dodge"], ["Five Hundred", "Ford"], ["F-150", "Ford"], ["3 Series", "BMW"], ["CX-5", "Mazda"], ["Model 3", "Tesla"], ["300", "Chrysler"],
   ])("sends the trade model %s", (model, make) => {
     const ctx = context("TRADE", { lead: lead("TRADE", { tradeInfo: { ...focus, make, model } }) });
     expect(replyFacts(ctx).tradeIn).toEqual({ year: 2015, make, model, mileage: 98400 });
   });
 
-  test.each(["we will find you", "find you", "evil.com", "Focus call 5035551234", "Focus stupid", "Focus <b>", "one two three four", "Extraordinarily"])(
+  test.each(["we will find you", "find you", "evil.com", "Focus call 5035551234", "Focus stupid", "Focus <b>", "one two three four", "Extraordinarily",
+    "eleven five", "ten", "Twenty Thousand", "9500 dollars", "9k", "9 K", "9 grand", "nine grand", "$9500", "500 bucks"])(
     "leaves out a trade model that doesn't look like one: %s",
     (model) => {
       const ctx = context("TRADE", { lead: lead("TRADE", { tradeInfo: { ...focus, model } }) });
@@ -311,7 +313,8 @@ describe("the request", () => {
     "1FADP3F20FL000000",
     "2 January 1980", "January 2nd 1980", "2nd of January 1980", "2nd January, 1980", "1 / 2 / 1980",
     "DOB: 2 Jan 1980", "Born: January 2nd 1980", "born 2 January 1980", "date of birth 2nd of January 1980", "born on the 2nd of January, 1980",
-    "birthday: Jan. 2 1980", "born January 1980", "testy @ example . com", "testy [at] example.com", "Testy at example dot com", "t e s t y @ example.com",
+    "January 2,1980", "2/Jan/1980", "2nd day of January 1980", "January 2, '80", "DOB: January 2, '80", "DOB: 2nd day of January, 1980",
+    "birthday: Jan. 2 1980", "born in January of 1980", "born 01021980", "born January second, 1980", "born in '80", "born January 1980", "testy @ example . com", "testy [at] example.com", "Testy at example dot com", "t e s t y @ example.com",
   ])("removes %s from the message", async (secret) => {
     const message = await cleaned(`Hi, ${secret} is mine. Is it blue?`);
     expect(message).toMatch(/^Hi, (?:(?:dob|born|birthday|date of birth)[:\s]*(?:on )?)?\[\w+ removed\] is mine\. Is it blue\?$/i);
@@ -321,6 +324,7 @@ describe("the request", () => {
   test.each([
     "Would you take 10000-15000 for it?", "My budget is 500-1000.", "Is $15000 ok?", "I like the 2015 2016 2017 2018 models.",
     "Is it a 2018/2019/2020?", "Is it like the Chrysler 300 2014?", "It has 98,400 miles.", "Can I come at 2 on 12/20?",
+    "I was born to drive, is the 2020 Civic still for sale?", "I was born 2 drive the 2020 Civic.", "We had a baby born in May, is the 2020 Civic safe?",
   ])("leaves %j alone", async (message) => expect(await cleaned(message)).toBe(message));
 
   test("removes the last name only where it is clearly a name", async () => {

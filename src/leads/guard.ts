@@ -1,6 +1,6 @@
 import type { Vehicle } from "@/generated/prisma/client";
 import type { ReplyContext } from "./reply";
-import { ABUSE, cleanFirstName, escapeRegExp, tradeCar } from "./shopper";
+import { ABUSE, cleanFirstName, escapeRegExp, NUMBER_WORDS, tradeCar } from "./shopper";
 
 /*
  * The first of two checks on a reply that Claude wrote; `reviewDraft` is the second. This one is
@@ -41,8 +41,8 @@ function carNames({ year, make, model, trim }: Named): string[] {
 const NO_MODEL =
   "(?=\\s*(?:[.,!?;:)\"'\\n]|$)|\\s+(?:and|is|has|was|that|which|with|you|we|our|here|at|in|for|to|on|from|when|so|but|or|today|sold)\\b)";
 
-function replaceCars(text: string, cars: { car: Named; word: string }[]): string {
-  const names = cars.flatMap(({ car, word }) => carNames(car).map((name) => ({ name, word })));
+function replaceCars(text: string, cars: { car: Named; word: string; names?: string[] }[]): string {
+  const names = cars.flatMap(({ car, word, names = carNames(car) }) => names.map((name) => ({ name, word })));
   names.sort((a, b) => b.name.length - a.name.length);
   let result = text;
   for (const { name, word } of names) result = result.replace(standalone(loose(name)), word);
@@ -127,17 +127,6 @@ const HARMLESS: [RegExp, string][] = [
 ];
 
 const THE_CAR = "(?:it|one|askedcar|othercar|(?:the|this|that|a|your) (?:car|vehicle|truck|suv|van|askedcar|othercar))";
-
-/**
- * Every number from two up, in words. Checked after the known facts are replaced, like digits, so
- * "Grand Cherokee" is fine and "two similar cars" is not. "One" is an ordinary word, except next to
- * another number or as an amount.
- */
-const NUMBER_WORDS = new RegExp(
-  "\\b(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|" +
-    "twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundreds?|thousands?|millions?|grand|k|dozens?|half|halves|quarters?|" +
-    "dollars?|bucks?|usd|one(?: \\w+)? off|(?:one|zero|oh)(?:[\\s,-]+(?:one|zero|oh))+)\\b",
-);
 
 const FORBIDDEN: [reason: string, pattern: RegExp][] = [
   ["terms", /%|\bper\s?cent\w*|\bapr\b|\ba\.\s?p\.\s?r\b|\binterest[\s-](?:rates?|free)\b|\b(?:no|low|zero) interest\b|\b(?:finance|loan|lease|credit) (?:rates?|terms)\b|\bfinancing\b|\bloans?\b/],
@@ -229,7 +218,10 @@ export function guardReply({ subject, text }: { subject: string; text: string },
   // 2 and 3. No other number, and no unusual character. What the shopper typed is taken out for these
   // checks only: the phrases below still see it.
   const trade = tradeCar(lead);
-  const withoutTrade = trade ? replaceCars(known, [{ car: trade, word: "tradecar" }]) : known;
+  // A typed model could be "ten" or "9500", so it only counts as a name right after the make.
+  const tradeName = trade?.model && `${trade.make} ${trade.model}`;
+  const tradeNames = trade && tradeName ? [`${trade.year} ${tradeName}`, tradeName] : [];
+  const withoutTrade = trade ? replaceCars(known, [{ car: trade, word: "tradecar", names: tradeNames }]) : known;
   let bare = withoutTrade;
   if (firstName) bare = bare.replace(standalone(loose(firstName)), "name");
   if (/[$\d]/.test(bare) || NUMBER_WORDS.test(withoutTrade.toLowerCase())) return reject("number");
