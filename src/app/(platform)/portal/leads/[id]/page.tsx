@@ -14,6 +14,7 @@ import { telHref } from "@/dealers/format";
 import { formatMiles, formatPrice, vehicleTitle } from "@/inventory/format";
 import { messageForDealer, oneLine, tradeDetails } from "@/leads/details";
 import { formatDay, formatTime, LEAD_TYPES } from "@/portal/format";
+import { HOLD_REASONS } from "@/portal/held";
 import { getLead } from "@/portal/leads";
 import { stepStates } from "@/portal/status";
 
@@ -39,6 +40,8 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
 
   const now = new Date();
   const steps = stepStates(lead, now);
+  const columns = "grid gap-x-16 lg:grid-cols-[7fr_4fr]";
+  const isHeld = lead.heldReason !== null;
   const isTrouble = steps.some(({ tone }) => tone === "failed" || tone === "late");
   const trade = tradeDetails(lead);
   const message = messageForDealer(lead);
@@ -71,6 +74,18 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
       <p className="mt-1 text-ink-2">
         {LEAD_TYPES[lead.type]}, {formatTime(lead.createdAt, timeZone, now).replace(/^(Today|Yesterday)/, (day) => day.toLowerCase())}
       </p>
+      {lead.heldReason && (
+        <div className={`mt-5 ${columns}`}>
+          <section aria-label="Held" className="rounded-xl border border-line bg-surface p-5 sm:p-6">
+            <Status tone="held" label="Held" />
+            <p className="mt-3 font-medium">{HOLD_REASONS[lead.heldReason]}</p>
+            <p className="mt-1 text-ink-2">
+              We sent nothing: no reply to the shopper, nothing to DealerCenter. If it looks real, contact the shopper yourself and enter
+              the lead in DealerCenter.
+            </p>
+          </section>
+        </div>
+      )}
       <div className="mt-5 flex flex-wrap gap-3">
         {phone && (
           <a href={telHref(phone)} className={`${call} gap-2.5 tabular-nums max-sm:w-full`}>
@@ -86,7 +101,7 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
       <p className="mt-3 wrap-anywhere">{lead.email}</p>
       <p className="mt-1 text-ink-2">{lead.smsConsent ? "Agreed to texts." : "Didn't agree to texts."}{!phone && " Gave no phone number."}</p>
 
-      <div className="mt-8 grid gap-x-16 lg:grid-cols-[7fr_4fr]">
+      <div className={`mt-8 ${columns}`}>
         <div className="min-w-0">
           {application && (
             <section className="mb-8 rounded-xl border border-line bg-surface p-5 sm:p-6">
@@ -133,22 +148,24 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
             </Section>
           )}
         </div>
-        <aside className={isTrouble ? "max-lg:order-first" : undefined}>
-          <Section title="What happened">
-            <ol className="mt-3 space-y-4">
-              {steps.map((step) => (
-                <li key={step.name}>
-                  <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
-                    <span className="font-medium">{step.name}</span>
-                    <Status {...step} />
-                  </div>
-                  {step.tone !== "done" && <p className="mt-1 text-ink-2">{step.detail}</p>}
-                </li>
-              ))}
-            </ol>
-            {user.role === "OWNER" && lead.lastError && <p className="mt-4 text-sm text-ink-2 wrap-anywhere">Last error: {lead.lastError}</p>}
-          </Section>
-        </aside>
+        {!isHeld && (
+          <aside className={isTrouble ? "max-lg:order-first" : undefined}>
+            <Section title="What happened">
+              <ol className="mt-3 space-y-4">
+                {steps.map((step) => (
+                  <li key={step.name}>
+                    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+                      <span className="font-medium">{step.name}</span>
+                      <Status {...step} />
+                    </div>
+                    {step.tone !== "done" && <p className="mt-1 text-ink-2">{step.detail}</p>}
+                  </li>
+                ))}
+              </ol>
+              {user.role === "OWNER" && lead.lastError && <p className="mt-4 text-sm text-ink-2 wrap-anywhere">Last error: {lead.lastError}</p>}
+            </Section>
+          </aside>
+        )}
       </div>
     </Shell>
   );

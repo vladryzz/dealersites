@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { DealerConfig } from "@/dealers";
+import { formToken } from "@/leads/bot-check";
 import { CallButton } from "./CallButton";
 import { ContactForm } from "./forms/ContactForm";
 
@@ -14,7 +15,7 @@ export function ContactFormSlot({ dealer }: { dealer: DealerConfig }) {
       <h2 id="write-heading" className="mb-5 text-lg font-semibold tracking-tight">
         Send a message
       </h2>
-      <ContactForm phone={dealer.phone} idempotencyKey={randomUUID()} returnTo="/contact#write" />
+      <ContactForm phone={dealer.phone} idempotencyKey={randomUUID()} formToken={formToken(dealer.slug)} returnTo="/contact#write" />
       <CallButton dealer={dealer} variant="quiet" className="mt-5 w-full" />
     </section>
   );

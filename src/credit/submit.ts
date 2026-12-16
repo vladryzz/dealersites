@@ -3,7 +3,9 @@
 import { createHash, randomUUID } from "node:crypto";
 import { prisma } from "@/db/client";
 import { currentDealer, type DealerConfig } from "@/dealers";
-import { answerWithoutSaving, BAD_KEY, saveOnce, tryAgain, type SentForm } from "@/leads/save";
+import { botSuspicion } from "@/leads/bot-check";
+import { BAD_KEY, checkForm, saveOnce, tryAgain, type SaveResult, type SentForm } from "@/leads/save";
+import { visitorKey } from "@/visitor/key";
 import { encryptPII, isPiiKeyReady, keyedHash } from "./crypto";
 import { errorCode } from "./error-code";
 import { MAX_SCAN_BYTES, SCAN_ERRORS, scanType, type ScanType } from "./scan";
@@ -11,7 +13,7 @@ import { authorizationText, dealerToday, parseCreditApp, type CreditAppDetails, 
 import { discardUpload, storeIdScan } from "./storage";
 
 /** Errors are fixed texts by field name. They never repeat a value, because some values are secrets. */
-type SubmitResult = { ok: true; leadId: string } | { ok: false; errors: Record<string, string> };
+type SubmitResult = { ok: true; leadId: string; held: boolean } | { ok: false; errors: Record<string, string> };
 
 const KEEP_DAYS = 90;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -54,9 +56,11 @@ async function submit(input: CreditAppInput, dealer: DealerConfig): Promise<Subm
     formKey: app.idempotencyKey,
     contentHash: keyedHash(JSON.stringify([contact, details, scanHash])),
     email: contact.email,
+    suspicion: botSuspicion({ website: input.website, token: input.formToken }, dealer.slug),
+    visitorKey: await visitorKey(dealer.slug),
   };
-  const answer = await answerWithoutSaving(prisma, form);
-  if (answer) return answer.ok ? { ok: true, leadId: answer.lead.id } : answer;
+  const { answer } = await checkForm(prisma, form);
+  if (answer) return submitResult(answer);
 
   const creditAppId = randomUUID();
   const owner = { dealerSlug: dealer.slug, creditAppId };
@@ -91,8 +95,11 @@ async function submit(input: CreditAppInput, dealer: DealerConfig): Promise<Subm
       console.error("ID scan left for the purge", { creditApp: creditAppId, code: errorCode(error) });
     });
   }
-  return result.ok ? { ok: true, leadId: result.lead.id } : result;
+  return submitResult(result);
 }
+
+const submitResult = (result: SaveResult): SubmitResult =>
+  result.ok ? { ok: true, leadId: result.lead.id, held: result.lead.heldReason !== null } : result;
 
 type Scan = { file?: { bytes: Buffer; contentType: ScanType } } | { error: string };
 

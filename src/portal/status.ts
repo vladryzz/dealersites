@@ -3,11 +3,14 @@ import { formatDuration } from "./format";
 
 export type StepLead = Pick<
   Lead,
-  "createdAt" | "replyStatus" | "replySentAt" | "replyUnclear" | "adfStatus" | "adfUnclear" | "dealerAlertStatus" | "alertUnclear"
+  "createdAt" | "replyStatus" | "replySentAt" | "replyUnclear" | "adfStatus" | "adfUnclear" | "dealerAlertStatus" | "alertUnclear" | "heldReason"
 >;
 
-/** "late": we are still trying. "failed": we gave up, and somebody has to act. */
-export type StepTone = "done" | "waiting" | "late" | "failed";
+/**
+ * "late": we are still trying. "failed": we gave up, and somebody has to act. "held": nothing is sent
+ * until somebody looks. "none": nothing was sent, as it should be.
+ */
+export type StepTone = "done" | "waiting" | "late" | "failed" | "held" | "none";
 /** `detail` says what `label` means and what to do. The list, with seven columns, shows `short` if there is one. */
 export type StepState = { name: string; tone: StepTone; label: string; short?: string; detail: string };
 
@@ -46,6 +49,14 @@ function emailState(status: Lead["adfStatus"], isUnclear: boolean, isNew: boolea
 
 /** What happened to a lead, in the order of the table's columns. */
 export function stepStates(lead: StepLead, now = new Date()): StepState[] {
+  if (lead.heldReason) {
+    const detail = "Nothing is sent for a held lead.";
+    return [
+      { name: "Reply to the shopper", tone: "held", label: "Held", detail },
+      { name: "Lead to DealerCenter", tone: "none", label: "Not sent", detail },
+      { name: "Alert email", tone: "none", label: "Not sent", detail },
+    ];
+  }
   const isNew = now.getTime() - lead.createdAt.getTime() < NORMAL_MS;
   return [
     { name: "Reply to the shopper", ...replyState(lead, isNew) },

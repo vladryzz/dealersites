@@ -32,6 +32,10 @@ export default async function PrivacyPage() {
                 if you gave one. We also store the vehicle you asked about, the details of a car you want to sell, and
                 whether you asked for texts. The rest of a credit application is stored differently, as described below.
               </p>
+              <p>
+                To stop spam, we also store a code made from your internet address. The code doesn&apos;t show the
+                address, and we delete it within 48 hours.
+              </p>
               <p>Please do not put Social Security numbers or other sensitive details in a message.</p>
             </>
           ),
@@ -48,11 +52,17 @@ export default async function PrivacyPage() {
         {
           heading: "Our first reply is automated",
           body: (
-            <p>
-              It comes by email and is written with the help of an AI service, Anthropic&apos;s Claude. We send that
-              service only your first name, your message, and the car you asked about or the year, make, model and
-              mileage of the car you are selling. An email provider delivers the reply.
-            </p>
+            <>
+              <p>
+                It comes by email and is written with the help of an AI service, Anthropic&apos;s Claude. We send that
+                service only your first name, your message, and the car you asked about or the year, make, model and
+                mileage of the car you are selling. An email provider delivers the reply.
+              </p>
+              <p>
+                If a form looks like spam, or very many arrive at once, we store it for the dealership to look at and send
+                no automated reply.
+              </p>
+            </>
           ),
         },
         {

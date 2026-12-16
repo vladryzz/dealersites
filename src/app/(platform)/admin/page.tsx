@@ -11,8 +11,8 @@ import { formatDuration } from "@/portal/format";
 export const metadata: Metadata = { title: "Dealers" };
 
 const NO_DATA = <span className="text-ink-2">No data</span>;
-const needsAttention = ({ failedSteps, lateLeads, overdueDeletions, importState }: DealerOverview) =>
-  failedSteps > 0 || lateLeads > 0 || overdueDeletions > 0 || importState !== "ok";
+const needsAttention = ({ newHeldLeads, failedSteps, lateLeads, overdueDeletions, importState }: DealerOverview) =>
+  newHeldLeads > 0 || failedSteps > 0 || lateLeads > 0 || overdueDeletions > 0 || importState !== "ok";
 
 export default async function AdminPage() {
   const user = await requireUser("OWNER");
@@ -30,7 +30,7 @@ export default async function AdminPage() {
         <thead className={HEAD}>
           <tr>
             <th scope="col" className={HEAD_CELL}>Dealer</th>
-            {["Leads", "Typical reply", "Answered in 30 s", "Failed steps", "Not finished"].map((name) => (
+            {["Leads", "Held", "Typical reply", "Answered in 30 s", "Failed steps", "Not finished"].map((name) => (
               <th key={name} scope="col" className={`${HEAD_CELL} text-right`}>{name}</th>
             ))}
             <th scope="col" className={HEAD_CELL}>Last inventory import</th>
@@ -53,6 +53,10 @@ export default async function AdminPage() {
               <td className={number}>
                 <span className={`${CELL_LABEL} block`}>Leads</span>
                 {row.leads}
+              </td>
+              <td className={number}>
+                <span className={`${CELL_LABEL} block`}>Held</span>
+                {row.newHeldLeads === 0 ? row.heldLeads : <Status tone="held" label={`${row.heldLeads}, ${row.newHeldLeads} new`} />}
               </td>
               <td className={number}>
                 <span className={`${CELL_LABEL} block`}>Typical reply</span>

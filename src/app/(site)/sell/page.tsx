@@ -5,6 +5,7 @@ import { TradeForm } from "@/components/forms/TradeForm";
 import { VisitBlock } from "@/components/VisitBlock";
 import { currentDealer } from "@/dealers";
 import { fullAddress } from "@/dealers/format";
+import { formToken } from "@/leads/bot-check";
 
 export async function generateMetadata(): Promise<Metadata> {
   const dealer = await currentDealer();
@@ -31,7 +32,7 @@ export default async function SellPage() {
           aria-label="Car details"
           className="mt-8 scroll-mt-4 rounded-xl border border-line bg-surface p-5 sm:p-6 lg:mt-10 lg:p-8"
         >
-          <TradeForm phone={dealer.phone} idempotencyKey={randomUUID()} returnTo="/sell#car" />
+          <TradeForm phone={dealer.phone} idempotencyKey={randomUUID()} formToken={formToken(dealer.slug)} returnTo="/sell#car" />
           <CallButton dealer={dealer} variant="quiet" className="mt-5 max-lg:w-full" />
         </section>
       </div>

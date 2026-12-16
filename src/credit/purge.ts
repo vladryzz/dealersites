@@ -1,6 +1,7 @@
 import { deleteOldAttempts } from "@/auth/limit";
 import { prisma } from "@/db/client";
 import { errorCode } from "./error-code";
+import { LEAD_LIMITS } from "@/leads/limits";
 import { deleteIdScan, discardUpload } from "./storage";
 
 /** An upload without an application for this long has none coming: the host stops a request after a minute. */
@@ -11,12 +12,12 @@ const BUDGET_MS = 240_000;
 /**
  * Clears the applications whose time is up, then deletes their ID scans and those that were uploaded
  * for an application that was never saved. Clearing needs only the database, so a storage problem
- * can't delay it. What fails or is left over stays noted for the next run. Login attempts that no
- * longer count are deleted here too.
+ * can't delay it. What fails or is left over stays noted for the next run. Login attempts and visitors'
+ * keys that no longer count are deleted here too.
  */
 export async function purgeCreditApps() {
   const start = Date.now();
-  const counts = { cleared: 0, scansDeleted: 0, strayScans: 0, loginAttempts: 0, failed: 0, left: 0, codes: [] as string[] };
+  const counts = { cleared: 0, scansDeleted: 0, strayScans: 0, loginAttempts: 0, visitorKeys: 0, failed: 0, left: 0, codes: [] as string[] };
   const noteFailure = (message: string, what: object, error: unknown) => {
     const code = errorCode(error);
     counts.failed++;
@@ -53,6 +54,12 @@ export async function purgeCreditApps() {
     noteFailure("Old login attempts could not be deleted", {}, error);
   }
 
+  try {
+    counts.visitorKeys = await forgetVisitors();
+  } catch (error) {
+    noteFailure("Visitors' keys could not be deleted", {}, error);
+  }
+
   const cleared = await prisma.creditApp.findMany({
     where: { ...isDue, encrypted: "", idScanKey: { not: null } },
     select: { id: true, idScanKey: true },
@@ -85,6 +92,15 @@ export async function purgeCreditApps() {
     await deleteNext();
   }
   return counts;
+}
+
+/** The privacy page promises this within 48 hours. The keys count for one hour, and this runs every 24. */
+async function forgetVisitors(): Promise<number> {
+  const { count } = await prisma.lead.updateMany({
+    where: { visitorKey: { not: null }, createdAt: { lte: new Date(Date.now() - LEAD_LIMITS.visitor.withinMs) } },
+    data: { visitorKey: null },
+  });
+  return count;
 }
 
 /** In a new order on every run, so that scans which hang each time can't always use up the time of the others. */

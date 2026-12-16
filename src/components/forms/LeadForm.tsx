@@ -9,6 +9,9 @@ import { buttonClass } from "../button";
 import { Checkbox } from "./Checkbox";
 import { Confirmation } from "./Confirmation";
 import { Field, FIELD_GRID, HALF_WHEN_WIDE } from "./Field";
+import { HeldConfirmation } from "./HeldConfirmation";
+import { HiddenField } from "./HiddenField";
+import { useFormToken } from "./useFormToken";
 
 /** What every lead form needs from the page that shows it. */
 export type LeadFormProps = {
@@ -16,6 +19,8 @@ export type LeadFormProps = {
   phone: string;
   /** Made by the server for this page view. */
   idempotencyKey: string;
+  /** Made by the server too: says when the form was opened. */
+  formToken: string;
   /** This page's path and the id of the section around the form. Without JavaScript the answer opens there. */
   returnTo: string;
 };
@@ -39,11 +44,13 @@ type Props = LeadFormProps & {
 export function LeadForm(props: Props) {
   const [idempotencyKey, setIdempotencyKey] = useState(props.idempotencyKey);
   const [round, setRound] = useState(0);
+  const tokenToSend = useFormToken(props.formToken);
   return (
     <LeadFormRound
       key={round}
       {...props}
       idempotencyKey={idempotencyKey}
+      tokenToSend={tokenToSend}
       isRestart={round > 0}
       onRestart={() => {
         setIdempotencyKey(crypto.randomUUID());
@@ -56,6 +63,8 @@ export function LeadForm(props: Props) {
 function LeadFormRound({
   phone,
   idempotencyKey,
+  formToken,
+  tokenToSend,
   returnTo,
   type,
   intro,
@@ -67,7 +76,7 @@ function LeadFormRound({
   children,
   isRestart,
   onRestart,
-}: Props & { isRestart: boolean; onRestart: () => void }) {
+}: Props & { tokenToSend: () => Promise<string>; isRestart: boolean; onRestart: () => void }) {
   // Without JavaScript the browser posts the form to `action` and the page comes back with this state.
   const [postedState, action, isPosting] = useActionState(submitLeadForm, START, returnTo);
   // With JavaScript, `send` handles the submit, so a lost connection can't wipe what was typed.
@@ -88,6 +97,7 @@ function LeadFormRound({
     isBusy.current = true;
     setIsSending(true);
     const data = new FormData(event.currentTarget);
+    data.set("formToken", await tokenToSend());
     let next: LeadFormState;
     try {
       next = await submitLeadForm(START, data);
@@ -118,19 +128,29 @@ function LeadFormRound({
     if (isRestart) form.current?.querySelector<HTMLElement>("input:not([type=hidden]):not([tabindex])")?.focus();
   }, [isRestart]);
 
-  if (state.status === "sent") {
+  if (state.status === "sent" || state.status === "held") {
+    const again = (
+      <a
+        href={returnTo.split("#")[0]}
+        onClick={(event: MouseEvent) => {
+          event.preventDefault();
+          onRestart();
+        }}
+        className="mt-2 -mb-2 inline-flex min-h-11 items-center font-medium underline underline-offset-4 hover:no-underline"
+      >
+        Send another message
+      </a>
+    );
+    if (state.status === "held") {
+      return (
+        <HeldConfirmation ref={confirmation} text={`Thanks, ${state.firstName}. We have your message.`} phone={phone}>
+          {again}
+        </HeldConfirmation>
+      );
+    }
     return (
       <Confirmation ref={confirmation} text={`Thanks, ${state.firstName}. We're sending a reply to`} email={state.email}>
-        <a
-          href={returnTo.split("#")[0]}
-          onClick={(event: MouseEvent) => {
-            event.preventDefault();
-            onRestart();
-          }}
-          className="mt-2 -mb-2 inline-flex min-h-11 items-center font-medium underline underline-offset-4 hover:no-underline"
-        >
-          Send another message
-        </a>
+        {again}
       </Confirmation>
     );
   }
@@ -147,11 +167,9 @@ function LeadFormRound({
       <input type="hidden" name="type" value={type} />
       <input type="hidden" name="idempotencyKey" value={key} />
       {vehicleId && <input type="hidden" name="vehicleId" value={vehicleId} />}
-      {/* Honeypot. Not displayed, so people, screen readers and autofill pass it by; bots fill it in. */}
-      <div hidden>
-        <label htmlFor="website">Leave this empty</label>
-        <input id="website" name="website" type="text" tabIndex={-1} autoComplete="off" data-1p-ignore data-lpignore="true" />
-      </div>
+      {/* For a browser without JavaScript. With it, `send` puts in the newest one. */}
+      <input type="hidden" name="formToken" value={(state.status === "invalid" && state.formToken) || formToken} />
+      <HiddenField />
 
       <div role="alert">
         {problem && (

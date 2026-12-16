@@ -27,12 +27,13 @@ const lead = (age: number, replyAfter: number | null, extra: Partial<StepLead> =
   dealerAlertStatus: "SENT",
   adfUnclear: false,
   alertUnclear: false,
+  heldReason: null,
   ...extra,
 });
 
 describe("lead figures", () => {
   test("nothing to count is no data, not 0", () => {
-    expect(leadFigures([], NOW)).toEqual({ leads: 0, medianReplyMs: null, withinPercent: null, failedSteps: 0 });
+    expect(leadFigures([], NOW)).toEqual({ leads: 0, heldLeads: 0, medianReplyMs: null, withinPercent: null, failedSteps: 0 });
   });
 
   test("a lead without a reply in time is late, also if it never got one; a fresh one doesn't count yet", () => {
@@ -47,7 +48,7 @@ describe("lead figures", () => {
       lead(20, 8),
     ];
     // 3 of 7
-    expect(leadFigures(leads, NOW)).toEqual({ leads: 8, medianReplyMs: 19_500, withinPercent: 42, failedSteps: 2 });
+    expect(leadFigures(leads, NOW)).toEqual({ leads: 8, heldLeads: 0, medianReplyMs: 19_500, withinPercent: 42, failedSteps: 2 });
   });
 
   test("only leads that were never answered: 0 % and no median; only fresh ones: no data", () => {
@@ -59,6 +60,13 @@ describe("lead figures", () => {
     const many = Array.from({ length: 299 }, () => lead(3600, 9));
     expect(leadFigures(many, NOW).withinPercent).toBe(100);
     expect(leadFigures([...many, lead(3600, 31)], NOW).withinPercent).toBe(99);
+  });
+
+  test("held leads are counted, and say nothing about replies or failures", () => {
+    const held = { heldReason: "TOO_FAST", replyStatus: "FAILED", adfStatus: "FAILED", dealerAlertStatus: "PENDING" } as const;
+    const leads = [lead(3600, 9), lead(3600, null, held), lead(3600, null, held)];
+    expect(leadFigures(leads, NOW)).toEqual({ leads: 3, heldLeads: 2, medianReplyMs: 9_000, withinPercent: 100, failedSteps: 0 });
+    expect(leadFigures(leads.slice(1), NOW)).toMatchObject({ leads: 2, heldLeads: 2, medianReplyMs: null, withinPercent: null });
   });
 
   test("every failed step counts", () => {
@@ -136,6 +144,18 @@ describe("what needs attention", () => {
     expect(await headline()).toContain("attention");
   });
 
+  test("leads held within 24 hours; older ones only count for 30 days, and never as not finished", async () => {
+    const held = { heldReason: "TOO_FAST", replyStatus: "PENDING", replySentAt: null, adfStatus: "PENDING", dealerAlertStatus: "PENDING" } as const;
+    await makeLead({ createdAt: before(31 * DAY), ...held });
+    await makeLead({ createdAt: before(24.1 * HOUR), ...held });
+    await makeLead({ dealerSlug: "other", createdAt: before(HOUR), ...held });
+    expect(await ours()).toMatchObject({ leads: 1, heldLeads: 1, newHeldLeads: 0, lateLeads: 0, failedSteps: 0, withinPercent: null });
+    expect(await headline()).toContain("running fine");
+    await makeLead({ createdAt: before(23.9 * HOUR), ...held });
+    expect(await ours()).toMatchObject({ leads: 2, heldLeads: 2, newHeldLeads: 1, lateLeads: 0, failedSteps: 0 });
+    expect(await headline()).toContain("attention");
+  });
+
   test("applications and scans that should have been deleted more than 26 hours ago", async () => {
     const late = before(26.1 * HOUR);
     await makeApplication({ app: { purgeAfter: late } });
@@ -180,6 +200,11 @@ describe("step states", () => {
     const [reply, unsent] = stepStates(lead(9000, null, failed), NOW);
     expect(reply.detail).toMatch(/email or call/);
     expect(unsent.detail).toMatch(/enter it there yourself/);
+  });
+  test("a held lead is called held, never late or failed", () => {
+    expect(states(lead(9000, null, { heldReason: "TOO_FAST", adfStatus: "PENDING", dealerAlertStatus: "PENDING" }))).toEqual([
+      ["held", "Held"], ["none", "Not sent"], ["none", "Not sent"],
+    ]);
   });
   test("a new lead is in progress, an older one late", () => {
     expect(states(lead(5, null, { replyUnclear: true, adfStatus: "PENDING", dealerAlertStatus: "PENDING" }))).toEqual([

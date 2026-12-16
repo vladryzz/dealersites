@@ -122,6 +122,16 @@ export function dealerAddress(address: string): string {
   return (address === PLACEHOLDER && usesFiles() && process.env.PLACEHOLDER_EMAIL) || address;
 }
 
+/** Where the dealer wants to be alerted. One bad address doesn't keep an email from the good ones. */
+export function alertAddresses(dealer: DealerConfig): string[] {
+  const addresses = dealer.notifyEmails.map(dealerAddress);
+  const usable = addresses.filter(isEmailAddress);
+  if (usable.length > 0 && usable.length < addresses.length) {
+    console.warn("Alert address skipped:", { dealer: dealer.slug, code: "invalid_address" });
+  }
+  return usable.length > 0 ? usable : addresses;
+}
+
 /** `A&A MOTOR PDX <sales@example.com>`, on the dealer's own sending domain or else the platform's. */
 export function fromAddress(dealer: DealerConfig): string {
   const domain = dealer.sendingDomain || process.env.PLATFORM_SENDING_DOMAIN;

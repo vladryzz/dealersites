@@ -10,10 +10,10 @@ const quote = (text: string) => text.split(LINE_BREAK).map((line) => `> ${line}`
 const section = (title: string, ...lines: (string | null | false | undefined)[]) =>
   [title, ...lines.filter(Boolean)].join("\n");
 
-/** Where the dealer opens a lead once signed in. Null if the platform's domain isn't set. */
-function portalUrl(lead: Lead): string | null {
+/** A page of the portal, which asks for the login first. Null if the platform's domain isn't set. */
+export function portalUrl(path: "" | `/leads/${string}`): string | null {
   const host = platformHost();
-  return host && `https://${host}/portal/leads/${lead.id}`;
+  return host && `https://${host}/portal${path}`;
 }
 
 function carSection(lead: Lead, vehicle: Vehicle | null): { title: string; text: string } | null {
@@ -58,7 +58,7 @@ export function buildAlert({ lead, vehicle, dealer, willRetry }: {
   const name = oneLine(`${lead.firstName} ${lead.lastName}`);
   const car = carSection(lead, vehicle);
   const message = messageForDealer(lead);
-  const portal = portalUrl(lead);
+  const portal = portalUrl(`/leads/${lead.id}`);
 
   const blocks = [
     `A new lead from the ${dealer.name} website.`,

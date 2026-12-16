@@ -6,6 +6,7 @@ import { CreditApp } from "@/components/forms/CreditApp/CreditApp";
 import { isPiiKeyReady } from "@/credit/crypto";
 import { currentDealer } from "@/dealers";
 import { telHref } from "@/dealers/format";
+import { formToken } from "@/leads/bot-check";
 
 export async function generateMetadata(): Promise<Metadata> {
   const dealer = await currentDealer();
@@ -69,6 +70,7 @@ export default async function FinancePage() {
               dealerName={dealer.name}
               phone={dealer.phone}
               timeZone={dealer.timeZone}
+              formToken={formToken(dealer.slug)}
               fallback={
                 <>
                   <noscript>

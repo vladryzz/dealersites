@@ -41,7 +41,7 @@ export function LeadTable({ leads, timeZone, now }: { leads: ListedLead[]; timeZ
           const [reply, crm, alert] = stepStates(lead, now);
           const car = leadCar(lead);
           // On a phone only trouble is worth a line.
-          const step = (tone: StepTone) => `${CELL} ${tone === "done" || tone === "waiting" ? "max-lg:hidden" : ""}`;
+          const step = (tone: StepTone) => `${CELL} ${["done", "waiting", "none"].includes(tone) ? "max-lg:hidden" : ""}`;
           return (
             <tr
               key={lead.id}

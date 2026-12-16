@@ -5,6 +5,9 @@ import { authorizationText, CREDIT_STEPS, type CreditStep, dealerToday, parseSte
 import { submitCreditApp } from "@/credit/submit";
 import { buttonClass } from "../../button";
 import { Confirmation } from "../Confirmation";
+import { HeldConfirmation } from "../HeldConfirmation";
+import { HiddenField } from "../HiddenField";
+import { useFormToken } from "../useFormToken";
 import { type Draft, EMPTY_DRAFT, isUntouched, stepOfField, type TextName, tidy, tidyAll, toInput } from "./draft";
 import { prepareScan } from "./prepare-scan";
 import { ReviewStep } from "./ReviewStep";
@@ -20,7 +23,7 @@ const TITLES: Record<CreditStep, string> = {
   review: "Review and send",
 };
 
-/** Only these three: the rest of the dealer's config must not reach the browser. */
+/** Only three of the dealer's details: the rest of the config must not reach the browser. */
 type Props = { dealerName: string; phone: string; timeZone: string };
 
 const noUpdates = () => () => {};
@@ -29,9 +32,10 @@ const noUpdates = () => () => {};
  * The form exists only once JavaScript runs, so a browser can never send these details by itself.
  * Until then, `fallback` shows how to reach the dealer.
  */
-export function CreditApp({ fallback, ...props }: Props & { fallback: ReactNode }) {
+export function CreditApp({ fallback, formToken, ...props }: Props & { formToken: string; fallback: ReactNode }) {
   const isRunning = useSyncExternalStore(noUpdates, () => true, () => false);
   const [visit, setVisit] = useState(1);
+  const tokenToSend = useFormToken(formToken);
   // A page that comes back from the browser's memory must not show an application, or that one was
   // sent, to the next person. A new key makes React start over with an empty form.
   useEffect(() => {
@@ -41,10 +45,10 @@ export function CreditApp({ fallback, ...props }: Props & { fallback: ReactNode 
     window.addEventListener("pageshow", onPageShow);
     return () => window.removeEventListener("pageshow", onPageShow);
   }, []);
-  return isRunning ? <CreditAppForm key={visit} {...props} /> : fallback;
+  return isRunning ? <CreditAppForm key={visit} {...props} tokenToSend={tokenToSend} /> : fallback;
 }
 
-function CreditAppForm({ dealerName, phone, timeZone }: Props) {
+function CreditAppForm({ dealerName, phone, timeZone, tokenToSend }: Props & { tokenToSend: () => Promise<string> }) {
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
   const [idempotencyKey, setIdempotencyKey] = useState(() => crypto.randomUUID());
   const [step, setStep] = useState<CreditStep>("you");
@@ -52,7 +56,7 @@ function CreditAppForm({ dealerName, phone, timeZone }: Props) {
   /** Came from the review with Edit, and goes back there. */
   const [isEditing, setIsEditing] = useState(false);
   const [isSending, setIsSending] = useState(false);
-  const [sent, setSent] = useState<{ firstName: string; email: string }>();
+  const [sent, setSent] = useState<{ firstName: string; email: string; held: boolean }>();
   const isBusy = useRef(false);
   /** Counts the chosen scans, so a slow one can't replace a newer one. */
   const scanTurn = useRef(0);
@@ -162,11 +166,12 @@ function CreditAppForm({ dealerName, phone, timeZone }: Props) {
     // The connection broke or the site was updated. The application may have been saved all the same;
     // sending it again unchanged does not save it twice.
     const unclear = { ok: false as const, errors: { form: `We could not confirm that this was sent. Please try again, or call us at ${phone}.` } };
-    const result = await submitCreditApp(input).catch(() => unclear);
+    const website = new FormData(form.current!).get("website") as string;
+    const result = await submitCreditApp({ ...input, website, formToken: await tokenToSend() }).catch(() => unclear);
     isBusy.current = false;
     setIsSending(false);
     if (result.ok) {
-      setSent({ firstName: input.firstName.trim(), email: input.email.trim().toLowerCase() });
+      setSent({ firstName: input.firstName.trim(), email: input.email.trim().toLowerCase(), held: result.held });
       setDraft(EMPTY_DRAFT);
       return;
     }
@@ -182,11 +187,15 @@ function CreditAppForm({ dealerName, phone, timeZone }: Props) {
   if (sent) {
     return (
       <div data-credit-stage="sent">
-        <Confirmation
-          ref={confirmation}
-          text={`Thanks, ${sent.firstName}. We received your application and we're sending a confirmation to`}
-          email={sent.email}
-        />
+        {sent.held ? (
+          <HeldConfirmation ref={confirmation} text={`Thanks, ${sent.firstName}. We received your application.`} phone={phone} />
+        ) : (
+          <Confirmation
+            ref={confirmation}
+            text={`Thanks, ${sent.firstName}. We received your application and we're sending a confirmation to`}
+            email={sent.email}
+          />
+        )}
       </div>
     );
   }
@@ -208,6 +217,7 @@ function CreditAppForm({ dealerName, phone, timeZone }: Props) {
       noValidate
       className="scroll-mt-4"
     >
+      <HiddenField />
       <p id="credit-progress" className="text-ink-2">
         Step {index + 1} of {CREDIT_STEPS.length}
       </p>

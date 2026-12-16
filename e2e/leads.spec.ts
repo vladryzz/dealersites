@@ -1,6 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
 import { prisma } from "@/db/client";
-import { byVin, collectErrors, emptyMailbox, readEmail, seedInventory } from "./helpers";
+import {
+  byVin, collectErrors, comeBack, emptyMailbox, hasEmails, makeOld, readEmail, readHeldNotice, seedInventory, typeLikePeople,
+} from "./helpers";
 
 const CAR = "/cars/2020-honda-civic-000001";
 const PHONE = "(503) 386-2867";
@@ -20,6 +22,7 @@ async function fillContact(page: Page, email = "testy@example.com") {
   await field(page, "First name").fill("Testy");
   await field(page, "Last name").fill("McSample");
   await field(page, "Email").fill(email);
+  await typeLikePeople(page);
 }
 
 test.beforeEach(seedInventory);
@@ -303,6 +306,95 @@ test("people cannot reach the honeypot", async ({ page }) => {
   expect(visited).not.toContain("website");
 });
 
+/** What every held form answers. It must not speak of an email. */
+async function expectHeld(page: Page, text = "Thanks, Testy. We have your message.") {
+  await expect(main(page).getByText(text)).toBeVisible();
+  await expect(main(page).getByText("For a quick answer, call us at").getByRole("link", { name: PHONE })).toHaveAttribute("href", "tel:+15033862867");
+  await expect(main(page)).not.toContainText(/sending a reply|testy@example\.com/);
+}
+const tokensSent = (page: Page) => {
+  const tokens: string[] = [];
+  page.on("request", (request) => {
+    const token = /name="(?:_?\d+_)*formToken"\r\n\r\n([^\r]*)/.exec(request.postData() ?? "");
+    if (token) tokens.push(token[1]);
+  });
+  return tokens;
+};
+
+for (const [url, button] of [[CAR, "Check availability"], ["/contact", "Send message"], ["/sell", "Send car details"]]) {
+  test(`a form with its hidden field filled is held: ${url}`, async ({ page, request }) => {
+    await page.goto(url);
+    if (url === "/sell") for (const [label, text] of [["Year", "2015"], ["Make", "Subaru"], ["Model", "Outback"], ["Mileage", "9"]]) await field(page, label).fill(text);
+    await fillContact(page);
+    await page.locator('input[name="website"]').evaluate((input: HTMLInputElement) => void (input.value = "https://spam.example.com"));
+    await submit(page, button).click();
+    await expectHeld(page);
+    await expect(page.locator("div:focus")).toContainText("Thanks, Testy");
+    const { id, heldReason } = await prisma.lead.findFirstOrThrow();
+    expect(heldReason).toBe("HIDDEN_FIELD");
+
+    const job = await request.get("/api/cron/retry-leads", { headers: { authorization: "Bearer e2e-cron-secret" } });
+    expect(await job.json()).toEqual({ leads: 0, heldNotices: 1 });
+    expect(await hasEmails(id)).toBe(false);
+    const notice = await readHeldNotice();
+    expect(notice).toContain("To: dealer@example.com\nSubject: 1 lead held on your website");
+    expect(notice).toContain("https://app.platform.example.com/portal");
+    expect(notice).not.toMatch(/testy|McSample|spam\.example/i);
+  });
+}
+
+test("a page that comes back from the browser's memory gets a new token, and its form is sent on", async ({ page }) => {
+  const tokens = tokensSent(page);
+  await page.goto(CAR);
+  const first = await page.locator('input[name="formToken"]').inputValue();
+  await fillContact(page);
+  await comeBack(page);
+  // At once: the form waits by itself until the new token counts.
+  await submit(page, "Check availability").click();
+  await expect(confirmation(page)).toBeVisible();
+  expect(tokens).toHaveLength(1);
+  expect(tokens[0]).not.toBe(first);
+  expect((await prisma.lead.findFirstOrThrow()).heldReason).toBeNull();
+});
+
+test("a copy of the page from yesterday gets a new token, and its form is sent on", async ({ page }) => {
+  const tokens = tokensSent(page);
+  const old = await makeOld(page, CAR);
+  await page.goto(CAR);
+  expect(await page.locator('input[name="formToken"]').inputValue()).toBe(old);
+  await fillContact(page);
+  await submit(page, "Check availability").click();
+  await expect(confirmation(page)).toBeVisible();
+  expect(tokens).toHaveLength(1);
+  expect(tokens[0]).not.toBe(old);
+  expect((await prisma.lead.findFirstOrThrow()).heldReason).toBeNull();
+});
+
+test("a page that stayed open overnight gets a new token as soon as somebody looks at it", async ({ page }) => {
+  await page.goto(CAR);
+  await fillContact(page);
+  let requests = 0;
+  page.on("request", (request) => void (request.method() === "POST" && requests++));
+  const look = () => page.evaluate(() => void document.dispatchEvent(new Event("visibilitychange")));
+  await look();
+  await page.clock.setFixedTime(Date.now() + 13 * 60 * 60 * 1000);
+  expect(requests).toBe(0);
+  const answer = page.waitForResponse((response) => response.request().method() === "POST");
+  await look();
+  await answer;
+  expect(requests).toBe(1);
+});
+
+test("without a connection for a new token the form still goes out", async ({ page }) => {
+  await page.goto(CAR);
+  await fillContact(page);
+  await page.route(`**${CAR}`, (route) => route.abort(), { times: 1 });
+  await page.evaluate(() => void window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
+  await submit(page, "Check availability").click();
+  await expect(confirmation(page)).toBeVisible();
+  expect(await prisma.lead.count()).toBe(1);
+});
+
 test("only the dealer's public details reach the browser", async ({ request }) => {
   for (const url of [CAR, "/contact", "/sell"]) {
     expect(await (await request.get(url)).text(), url).not.toMatch(/TODO_FROM_OWNER|notifyEmails|leadEmail/);
@@ -331,6 +423,21 @@ test.describe("without JavaScript", () => {
 
     await main(page).getByRole("link", { name: "Send another message" }).click();
     await expect(submit(page, "Check availability")).toBeVisible();
+  });
+
+  test("an old copy of the page, and a form sent at once, are held", async ({ page }) => {
+    await makeOld(page, CAR);
+    await page.goto(CAR);
+    await fillContact(page);
+    await submit(page, "Check availability").click();
+    await expectHeld(page);
+
+    await page.goto("/contact");
+    for (const [label, text] of [["First name", "Testy"], ["Last name", "McSample"], ["Email", "testy@example.com"]]) await field(page, label).fill(text);
+    await submit(page, "Send message").click();
+    await expectHeld(page);
+    const leads = await prisma.lead.findMany({ orderBy: { createdAt: "asc" } });
+    expect(leads.map(({ heldReason }) => heldReason)).toEqual(["TOO_OLD", "TOO_FAST"]);
   });
 
   test("going back, correcting the address and sending again saves the correction", async ({ page }) => {

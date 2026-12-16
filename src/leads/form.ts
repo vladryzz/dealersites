@@ -11,10 +11,17 @@ export type LeadFormState =
       values: Record<string, string>;
       /** The key to send next time. */
       idempotencyKey: string;
+      /** The form's token if it is still good. One from the new page would make a quick correction look like a program's. */
+      formToken?: string;
     }
-  | { status: "sent"; firstName: string; email: string };
+  | { status: "sent"; firstName: string; email: string }
+  /** Saved, but no reply will follow by itself. */
+  | { status: "held"; firstName: string };
 
 export const START: LeadFormState = { status: "start" };
+
+/** When a form was opened, from its token. Unchecked; NaN if it can't be read. */
+export const openedAt = (token: string) => parseInt(token, 36);
 
 export const TRADE_FIELDS = ["trade.year", "trade.make", "trade.model", "trade.mileage", "trade.vin"] as const;
 /** Every field a visitor can see. */
@@ -50,6 +57,7 @@ export function readLeadForm(form: FormData): { input: LeadInput; values: Record
       vin: values["trade.vin"],
     },
     website: text("website"),
+    formToken: text("formToken"),
   } as LeadInput;
   return { input, values };
 }

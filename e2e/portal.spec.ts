@@ -346,6 +346,39 @@ test("the owner sees what needs attention, and every lead", async ({ page }) => 
   await expect(page.getByText("The shopper got no reply from us. Please email or call them yourself.")).toBeVisible();
 });
 
+const HELD = { heldReason: "HIDDEN_FIELD", replyStatus: "PENDING", replySentAt: null, adfStatus: "PENDING", dealerAlertStatus: "PENDING" } as const;
+
+test("a held lead is marked in the list, says why and what to do, and its application opens", async ({ page }) => {
+  await makeLead();
+  await makeApplication({ lead: { ...HELD, firstName: "Marisol", lastName: "Trentham" } });
+  await signIn(page);
+  for (const width of [1440, 375]) {
+    await page.setViewportSize({ width, height: 812 });
+    await expect(page.getByRole("row", { name: /Marisol Trentham/ }).getByText("Held", { exact: true })).toBeVisible();
+    await expect(page.getByText("Held", { exact: true })).toHaveCount(1);
+  }
+  await page.getByRole("row", { name: /Marisol Trentham/ }).click();
+  const notice = page.getByRole("region", { name: "Held" });
+  await expect(notice).toContainText("A part of the form that people can't see was filled in.");
+  await expect(notice).toContainText("contact the shopper yourself and enter the lead in DealerCenter");
+  await expect(page.getByText("What happened")).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375);
+  await view(page).click();
+  await expect(page.getByText("07/23/1984")).toBeVisible();
+});
+
+test("the owner sees how many leads are held", async ({ page }) => {
+  await makeLead();
+  await makeLead(HELD);
+  await makeLead({ ...HELD, createdAt: new Date(Date.now() - 3 * 24 * 60 * 60 * 1000) });
+  await prisma.importRun.create({ data: { dealerSlug: "aamotorpdx", ok: true, rows: 1, added: 0, updated: 0, sold: 0 } });
+  await signIn(page, OWNER);
+  await expect(page.getByRole("heading", { level: 1, name: "1 dealer needs attention" })).toBeVisible();
+  const row = page.getByRole("row", { name: /A&A MOTOR PDX/ });
+  await expect(row).toContainText("2, 1 new");
+  await expect(row).toContainText("100%");
+});
+
 test("the list fits a phone, with the failed steps in view", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   await makeLead({ firstName: "Maximiliana-Alexandria", lastName: "Featherstonehaugh-Cholmondeley", adfStatus: "FAILED" });

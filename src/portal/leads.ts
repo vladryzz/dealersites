@@ -28,7 +28,7 @@ export async function listLeads(user: SessionUser, { before, dealerSlug }: { bef
     select: {
       id: true, type: true, firstName: true, lastName: true, tradeInfo: true, createdAt: true,
       replyStatus: true, replySentAt: true, replyUnclear: true, adfStatus: true, adfUnclear: true,
-      dealerAlertStatus: true, alertUnclear: true,
+      dealerAlertStatus: true, alertUnclear: true, heldReason: true,
       vehicle: { select: { year: true, make: true, model: true, trim: true } },
     },
   });

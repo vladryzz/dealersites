@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
-import { isIPv6 } from "node:net";
 import { prisma } from "@/db/client";
+import { networks } from "@/visitor/address";
 import { secretFor } from "./secret";
 
 // Limits guessing at passwords. Kept in the database, so it holds on every server instance.
@@ -26,18 +26,6 @@ export type LoginSource = {
 };
 
 const keyed = (text: string) => createHmac("sha256", secretFor("login-attempts")).update(text).digest("hex");
-
-/** One visitor with IPv6 has at least a /64, its first four groups. A customer can have a /48, the first three. */
-function networks(address: string): { visitor: string; customer: string | null } {
-  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(address);
-  if (mapped || !isIPv6(address)) return { visitor: mapped?.[1] ?? address, customer: null };
-  const [start, end] = address.split("%")[0].split("::");
-  const groups = start ? start.split(":") : [];
-  const rest = end ? end.split(":") : [];
-  if (end !== undefined) groups.push(...Array(8 - groups.length - rest.length).fill("0"), ...rest);
-  const first = (count: number) => groups.slice(0, count).map((group) => parseInt(group, 16).toString(16)).join(":");
-  return { visitor: first(4), customer: first(3) };
-}
 
 function keysOf({ email, address, browserId }: LoginSource) {
   const { visitor, customer } = address === null ? { visitor: null, customer: null } : networks(address);

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { DealerConfig } from "@/dealers";
 import type { PublicVehicle } from "@/inventory/query";
+import { formToken } from "@/leads/bot-check";
 import { CallButton } from "./CallButton";
 import { AvailabilityForm } from "./forms/AvailabilityForm";
 import { HoursList } from "./HoursList";
@@ -20,6 +21,7 @@ export function CheckAvailability({ dealer, vehicle }: { dealer: DealerConfig; v
       <AvailabilityForm
         phone={dealer.phone}
         idempotencyKey={randomUUID()}
+        formToken={formToken(dealer.slug)}
         returnTo={`/cars/${vehicle.slug}#ask`}
         vehicleId={vehicle.id}
         sold={sold}

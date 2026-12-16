@@ -38,6 +38,21 @@ enum ReplySource {
   TEMPLATE
 }
 
+/// Why a lead was held: saved and shown, but nothing is ever sent for it.
+enum HoldReason {
+  /// The limits of src/leads/limits.ts.
+  SAME_EMAIL
+  SAME_VISITOR
+  DEALER_HOUR
+  DEALER_DAY
+  /// The field that people can't see was filled in.
+  HIDDEN_FIELD
+  /// The form's token: missing, changed or made for another dealer; sent too soon; sent too late.
+  NO_TOKEN
+  TOO_FAST
+  TOO_OLD
+}
+
 /// What of a credit application somebody opened.
 enum AccessPart {
   DETAILS
@@ -116,13 +131,40 @@ model Lead {
   adfText           String?
   alertSubject      String?
   alertText         String?
+  /// Set when the lead is saved and never changed. Null: an ordinary lead.
+  heldReason        HoldReason?
+  /// The email that told, or is telling, the dealer about this held lead.
+  heldNoticeId      String?
+  /// A keyed hash of the visitor's address, to count leads by. The purge removes it.
+  visitorKey        String?
 
   // A deleted vehicle must never delete or block its leads.
-  vehicle   Vehicle?   @relation(fields: [vehicleId], references: [id], onDelete: SetNull)
-  creditApp CreditApp?
+  vehicle    Vehicle?    @relation(fields: [vehicleId], references: [id], onDelete: SetNull)
+  creditApp  CreditApp?
+  heldNotice HeldNotice? @relation(fields: [heldNoticeId], references: [id], onDelete: SetNull)
 
   @@index([dealerSlug, createdAt])
+  @@index([dealerSlug, heldReason])
   @@index([nextAttemptAt])
+}
+
+/// An email that tells a dealer how many leads are held. It holds nothing that a shopper typed.
+model HeldNotice {
+  id            String    @id @default(cuid())
+  dealerSlug    String
+  createdAt     DateTime  @default(now())
+  /// Saved before sending, so that a retry sends the same text.
+  subject       String
+  text          String
+  attempts      Int       @default(0)
+  /// When it was last about to be sent. The next one waits an hour from here.
+  lastTriedAt   DateTime
+  /// As for a lead. Null: it was sent, or given up.
+  nextAttemptAt DateTime?
+  sentAt        DateTime?
+  leads         Lead[]
+
+  @@index([dealerSlug, createdAt])
 }
 
 model CreditApp {

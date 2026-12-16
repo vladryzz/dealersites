@@ -1,10 +1,12 @@
-import { Check, CircleAlert, Clock, type LucideIcon } from "lucide-react";
+import { Check, CircleAlert, Clock, Minus, Pause, type LucideIcon } from "lucide-react";
 import type { StepTone } from "@/portal/status";
 
 const LOOKS: Record<StepTone, { icon: LucideIcon; className: string }> = {
   done: { icon: Check, className: "text-ink-2" },
   waiting: { icon: Clock, className: "text-ink-2" },
   late: { icon: Clock, className: "lg:-my-0.5 rounded-md bg-warn/10 px-2 py-0.5 font-medium text-warn" },
+  held: { icon: Pause, className: "lg:-my-0.5 rounded-md bg-warn/10 px-2 py-0.5 font-medium text-warn" },
+  none: { icon: Minus, className: "text-ink-2" },
   failed: { icon: CircleAlert, className: "lg:-my-0.5 rounded-md bg-bad/10 px-2 py-0.5 font-medium text-bad" },
 };
 

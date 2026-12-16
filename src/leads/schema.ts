@@ -1,11 +1,5 @@
 import { z } from "zod";
 
-/**
- * Most leads one email address may send one dealer within an hour. Every lead triggers an automatic
- * reply, so without a limit a form could be used to flood a stranger's inbox.
- */
-export const MAX_LEADS_PER_HOUR = 5;
-
 /** What the forms send. All of it is untrusted until `LeadSchema` has parsed it. */
 export type LeadInput = {
   type: "VEHICLE" | "TRADE" | "CONTACT";
@@ -19,8 +13,10 @@ export type LeadInput = {
   smsConsent: boolean;
   vehicleId?: string;
   trade?: { year: string | number; make: string; model: string; mileage: string | number; vin?: string };
-  /** Honeypot: people never see this field, so a filled one means a bot. */
+  /** People never see this field, so a filled one means a program. */
   website?: string;
+  /** Says when the form was opened. See bot-check.ts. */
+  formToken?: string;
 };
 
 /** No line breaks or other control characters, which could forge extra headers in an email. */

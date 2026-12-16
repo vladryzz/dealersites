@@ -2,29 +2,25 @@
 
 import { createHash, randomUUID } from "node:crypto";
 import { currentDealer } from "@/dealers";
+import { visitorKey } from "@/visitor/key";
+import { botSuspicion, tokenToKeep } from "./bot-check";
 import { readLeadForm, VISIBLE_FIELDS, type LeadFormState } from "./form";
-import { BAD_KEY, saveOnce, type SaveResult } from "./save";
+import { BAD_KEY, saveOnce, type SaveResult, type SentForm } from "./save";
 import { parseLead, type LeadInput } from "./schema";
 
-type SubmitResult = { ok: true; leadId: string } | { ok: false; errors: Record<string, string> };
+type SubmitResult = { ok: true; leadId: string; held: boolean } | { ok: false; errors: Record<string, string> };
 
-/** Saves a lead for the dealer whose site this is, then processes it once the response is sent. */
+/**
+ * Saves a lead for the dealer whose site this is, then processes it once the response is sent. A `held`
+ * one is only saved: nobody gets an email.
+ */
 export async function submitLead(input: LeadInput): Promise<SubmitResult> {
   const result = await saveLead(input);
-  return result.ok ? { ok: true, leadId: result.lead.id } : result;
+  return result.ok ? { ok: true, leadId: result.lead.id, held: result.lead.heldReason !== null } : result;
 }
 
 async function saveLead(input: LeadInput): Promise<SaveResult> {
   const dealer = await currentDealer();
-  // A bot learns nothing from this answer: it looks like any accepted lead.
-  if (input?.website) {
-    const typed = (value: unknown) => String(value ?? "").trim();
-    return {
-      ok: true,
-      lead: { id: randomUUID(), firstName: typed(input.firstName), email: typed(input.email).toLowerCase() },
-    };
-  }
-
   const parsed = parseLead(input);
   if ("errors" in parsed) {
     const { errors } = parsed;
@@ -32,7 +28,15 @@ async function saveLead(input: LeadInput): Promise<SaveResult> {
   }
   const { idempotencyKey: formKey, ...lead } = parsed.lead;
   const contentHash = createHash("sha256").update(JSON.stringify(lead)).digest("hex");
-  const { result } = await saveOnce({ dealer, formKey, contentHash, email: lead.email }, async (tx) => {
+  const form: SentForm = {
+    dealer,
+    formKey,
+    contentHash,
+    email: lead.email,
+    suspicion: botSuspicion({ website: input.website, token: input.formToken }, dealer.slug),
+    visitorKey: await visitorKey(dealer.slug),
+  };
+  const { result } = await saveOnce(form, async (tx) => {
     const vehicle =
       lead.type === "VEHICLE" && lead.vehicleId
         ? await tx.vehicle.findFirst({
@@ -59,7 +63,10 @@ export async function submitLeadForm(_previous: LeadFormState, form: FormData): 
   const { input, values } = readLeadForm(form);
   const result = await saveLead(input);
   // The stored name and address: the ones the reply will really go to.
-  if (result.ok) return { status: "sent", firstName: result.lead.firstName, email: result.lead.email };
+  if (result.ok) {
+    const { firstName, email, heldReason } = result.lead;
+    return heldReason ? { status: "held", firstName } : { status: "sent", firstName, email };
+  }
   const { idempotencyKey: badKey, ...errors } = result.errors;
   // The visitor can only fix fields they can see; any other problem is shown for the whole form.
   const hidden = Object.keys(errors).find((name) => name !== "form" && !VISIBLE_FIELDS.some((field) => field === name));
@@ -69,5 +76,6 @@ export async function submitLeadForm(_previous: LeadFormState, form: FormData): 
     errors: formError ? { ...errors, form: formError } : errors,
     values,
     idempotencyKey: badKey ? randomUUID() : input.idempotencyKey,
+    formToken: tokenToKeep(input.formToken, (await currentDealer()).slug),
   };
 }

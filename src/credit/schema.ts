@@ -8,6 +8,9 @@ import { contact, fieldErrors, line, optional, trade } from "@/leads/schema";
 export type CreditAppInput = {
   /** A UUID made for one form. Sending the same application again unchanged creates no second lead. */
   idempotencyKey: string;
+  /** As on every form: see LeadInput. */
+  website?: string;
+  formToken?: string;
   firstName: string;
   lastName: string;
   email: string;

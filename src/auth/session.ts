@@ -1,5 +1,4 @@
 import { createHash, randomUUID } from "node:crypto";
-import { isIP } from "node:net";
 import { sealData, unsealData } from "iron-session";
 import { cookies, headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
@@ -7,6 +6,7 @@ import { cache } from "react";
 import { errorCode } from "@/credit/error-code";
 import { prisma } from "@/db/client";
 import type { Role, User } from "@/generated/prisma/client";
+import { visitorAddress } from "@/visitor/address";
 import { clearAttempts, startAttempt, type LoginSource } from "./limit";
 import { passwordMatches } from "./password";
 import { PLATFORM_PATH_HEADER } from "./platform";
@@ -52,19 +52,6 @@ const stampOf = ({ passwordHash, sessionVersion }: Pick<User, "passwordHash" | "
 
 /** One address always compares equal to itself. */
 export const normalizeEmail = (email: string) => email.trim().toLowerCase();
-
-/**
- * The address the request came from, or null if that isn't known. Vercel writes its own header, also
- * with a proxy in front: https://vercel.com/docs/headers/request-headers. Elsewhere a visitor could
- * forge that one, so there it isn't read.
- */
-async function visitorAddress(): Promise<string | null> {
-  const name = process.env.VERCEL ? "x-vercel-forwarded-for" : "x-forwarded-for";
-  const address = (await headers()).get(name)?.split(",")[0].trim() ?? "";
-  if (isIP(address)) return address;
-  console.warn("Login without a visitor's address", { code: "no_address" });
-  return null;
-}
 
 type LoginResult = { ok: true; user: SessionUser } | { ok: false; blocked: boolean };
 

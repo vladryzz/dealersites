@@ -3,6 +3,7 @@ import { inspect } from "node:util";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { prisma } from "@/db/client";
 import { Prisma } from "@/generated/prisma/client";
+import { LEAD_LIMITS } from "@/leads/limits";
 import { resetDb } from "./helpers/db";
 
 const { after, processLead, request } = vi.hoisted(() => ({
@@ -15,13 +16,12 @@ vi.mock("next/headers", () => ({ headers: async () => new Headers({ "x-dealer-sl
 vi.mock("@/leads/process", () => ({ processLead }));
 
 const { submitLead, submitLeadForm } = await import("@/leads/submit");
-const { MAX_LEADS_PER_HOUR } = await import("@/leads/schema");
+const { formToken } = await import("@/leads/bot-check");
 const { START } = await import("@/leads/form");
 type LeadInput = import("@/leads/schema").LeadInput;
 
 const DEALER = "aamotorpdx";
 const PHONE = "(503) 386-2867";
-const HOUR = 60 * 60 * 1000;
 const trade = { year: "2015", make: "Subaru", model: "Outback", mileage: "98,400" };
 
 function lead(extra: Record<string, unknown> = {}): LeadInput {
@@ -32,6 +32,7 @@ function lead(extra: Record<string, unknown> = {}): LeadInput {
     lastName: "McSample",
     email: "testy@example.com",
     smsConsent: false,
+    formToken: formToken(DEALER, Date.now() - 60_000),
     ...extra,
   } as LeadInput;
 }
@@ -307,56 +308,10 @@ describe("an edited resend, after a lead was saved but its answer was lost", () 
     expect(after).toHaveBeenCalledTimes(2);
   });
 
-  test("it counts toward the hourly limit and is refused over it", async () => {
-    for (let i = 0; i < MAX_LEADS_PER_HOUR; i++) await store({ ...edited, message: `Edit ${i}` });
-    const errors = await errorsOf({ ...edited, message: "One more" });
-    expect(errors.form).toContain(PHONE);
-    expect(await prisma.lead.count()).toBe(MAX_LEADS_PER_HOUR);
-    expect(after).toHaveBeenCalledTimes(MAX_LEADS_PER_HOUR);
-  });
-});
-
-describe("honeypot", () => {
-  test("honeypot filled → ok true, no lead stored", async () => {
-    expect(await submitLead(lead({ website: "https://spam.example.com" }))).toMatchObject({ ok: true });
-    expect(await submitLead(lead({ website: "x", email: "" }))).toMatchObject({ ok: true });
-    expect(await prisma.lead.count()).toBe(0);
-    expect(after).not.toHaveBeenCalled();
-  });
-
-  test("left empty, the lead is stored", async () => {
-    await store(lead({ website: "" }));
-  });
-});
-
-describe("hourly limit per email address", () => {
-  const fill = (count: number, extra: Partial<Prisma.LeadUncheckedCreateInput> = {}) =>
-    Promise.all(Array.from({ length: count }, () => row(extra)));
-
-  test("the lead over the limit gets a friendly message with the dealer's phone", async () => {
-    await fill(MAX_LEADS_PER_HOUR - 1);
-    const last = lead({ email: "TESTY@example.com" });
-    await store(last);
-    const errors = await errorsOf(lead());
-    expect(Object.keys(errors)).toEqual(["form"]);
-    expect(errors.form).toContain(PHONE);
-    expect(await prisma.lead.count()).toBe(MAX_LEADS_PER_HOUR);
-    // Sending an accepted lead again is neither refused nor counted.
-    expect((await submitLead(last)).ok).toBe(true);
-    expect(await prisma.lead.count()).toBe(MAX_LEADS_PER_HOUR);
-  });
-
-  test("simultaneous leads cannot slip past the limit", async () => {
-    await fill(MAX_LEADS_PER_HOUR - 1);
-    const results = await Promise.all([submitLead(lead()), submitLead(lead()), submitLead(lead())]);
-    expect(results.filter((r) => r.ok)).toHaveLength(1);
-  });
-
-  test("older leads, other dealers' leads and other addresses do not count", async () => {
-    await fill(MAX_LEADS_PER_HOUR, { createdAt: new Date(Date.now() - HOUR - 1000) });
-    await fill(MAX_LEADS_PER_HOUR, { dealerSlug: "other" });
-    await fill(MAX_LEADS_PER_HOUR, { email: "someone.else@example.com" });
-    await store(lead());
+  test("it counts toward the hourly limit", async () => {
+    for (let i = 1; i < LEAD_LIMITS.email.heldFrom; i++) expect((await store({ ...edited, message: `Edit ${i}` })).heldReason).toBeNull();
+    expect((await store({ ...edited, message: "One more" })).heldReason).toBe("SAME_EMAIL");
+    expect(after).toHaveBeenCalledTimes(LEAD_LIMITS.email.heldFrom - 1);
   });
 });
 
@@ -379,16 +334,17 @@ describe("when the database fails", () => {
 describe("submitLeadForm", () => {
   function form(fields: Record<string, string>) {
     const data = new FormData();
-    const { email, firstName, lastName, idempotencyKey } = lead();
+    const { email, firstName, lastName, idempotencyKey, formToken } = lead();
     for (const [name, value] of Object.entries({
       type: "CONTACT",
       email,
       firstName,
       lastName,
       idempotencyKey,
+      formToken,
       ...fields,
     })) {
-      data.set(name, value);
+      data.set(name, value!);
     }
     return data;
   }
@@ -423,13 +379,14 @@ describe("submitLeadForm", () => {
     expect((await prisma.lead.findFirst())?.tradeInfo).toMatchObject({ year: 2015, mileage: 9 });
   });
 
-  test("on an error, returns what was typed and the same key", async () => {
+  test("on an error, returns what was typed, the same key and the same token", async () => {
     const data = form({ email: "nope", phone: "503-555-0100", message: "Hello", smsConsent: "on" });
     expect(await submitLeadForm(START, data)).toEqual({
       status: "invalid",
       errors: { email: expect.any(String) },
       values: expect.objectContaining({ email: "nope", message: "Hello", firstName: "Testy", smsConsent: "on" }),
       idempotencyKey: data.get("idempotencyKey"),
+      formToken: data.get("formToken"),
     });
   });
 
@@ -438,10 +395,5 @@ describe("submitLeadForm", () => {
     if (state.status !== "invalid") throw new Error("expected an error");
     expect(state.errors.form).toBeTruthy();
     expect((await submitLeadForm(state, form({ idempotencyKey: state.idempotencyKey }))).status).toBe("sent");
-  });
-
-  test("a filled honeypot looks like success", async () => {
-    expect((await submitLeadForm(START, form({ website: "x" }))).status).toBe("sent");
-    expect(await prisma.lead.count()).toBe(0);
   });
 });

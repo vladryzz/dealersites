@@ -60,7 +60,26 @@ An open credit application closes after 10 minutes without activity. The owner's
 every lead with an email that still hasn't gone out 3 minutes after the form, and shows deletions that are more
 than 26 hours late: the purge runs once a day.
 
-`SESSION_SECRET` (at least 32 characters, `openssl rand -base64 32`) is required on the host.
+`SESSION_SECRET` (at least 32 characters, `openssl rand -base64 32`) is required on the host. Without it nobody can
+sign in, and forms are sent on without the token check and the limit per visitor; each one logs `session_secret`.
+
+### Held leads
+
+Every form makes us write to the address typed into it, so suspicious ones are held: saved and shown in the portal
+as "Held", but nothing is sent for them, then or later. Very many are refused, and then nothing is saved. The numbers
+are in `src/leads/limits.ts`, counted per dealer over saved leads:
+
+| | Held from | Refused from |
+| --- | --- | --- |
+| Same email address within an hour, without "+tag" | 6th | 21st |
+| Same visitor's address within an hour (IPv6: the /64) | 11th | 31st |
+| All leads within an hour | 41st | 501st |
+| All leads within 24 hours | 201st | 1001st |
+
+A form is also held if its hidden field is filled in, or if its signed token is missing, forged, from another
+dealer's site, less than 2 seconds old or more than 24 hours old. The retry job emails the dealer at most once an
+hour how many leads are held. There is no button to release one: the dealer contacts the shopper and enters the lead
+in DealerCenter.
 
 ### Reading emails locally
 
@@ -74,6 +93,7 @@ PLACEHOLDER_EMAIL=dealer@example.com
 
 Every form you send then writes three text files to `.emails/` (git-ignored): `lead-<id>-reply.txt` to the
 shopper, `lead-<id>-adf.txt` to DealerCenter and `lead-<id>-alert.txt` to the dealer.
+For a held lead there is none of them; the retry job writes `held-<id>-notice.txt` to the dealer instead.
 `PLACEHOLDER_EMAIL` stands in for dealer addresses that are still `TODO_FROM_OWNER`; without it those
 emails fail with `placeholder_address`. Without `ANTHROPIC_API_KEY`, or with `AI_REPLIES=off`, the reply
 is the dealer's template. The file mailbox refuses to run in production.
@@ -111,14 +131,16 @@ and call one yourself:
 curl -H "Authorization: Bearer <your CRON_SECRET>" http://localhost:3000/api/cron/retry-leads
 ```
 
-It answers with the number of leads it took on, such as `{"leads":1}`. A lead is due again 1, 2, 5, 15 and
+It answers with the number of leads it took on and the number of emails about held leads, such as
+`{"leads":1,"heldNotices":0}`. A lead is due again 1, 2, 5, 15 and
 60 minutes after its failed attempts, and is marked `FAILED` after the sixth. A lead younger than 45
 seconds is left to the run that its form started. To retry one right away, set its `nextAttemptAt` to
 the past.
 
 `purge-pii` deletes credit applications and ID scans 90 days after they were sent, and scans whose application
-was never saved. It also deletes login attempts that no longer count. It answers with counts, such as
-`{"cleared":2,"scansDeleted":1,"strayScans":0,"loginAttempts":12,"failed":0,"left":0,"codes":[]}`, where `left`
+was never saved. It also deletes login attempts and the hashes of visitors' addresses that no longer count; `/privacy`
+promises the latter within 48 hours. It answers with counts, such as
+`{"cleared":2,"scansDeleted":1,"strayScans":0,"loginAttempts":12,"visitorKeys":30,"failed":0,"left":0,"codes":[]}`, where `left`
 is what it had no time for. If anything failed or was left, the status is 500 and the next run tries it again. The
 application itself is cleared even if its scan can't be deleted yet. The portal opens nothing that is past its 90
 days, even if the purge hasn't run.

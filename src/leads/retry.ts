@@ -1,5 +1,5 @@
 import { prisma } from "@/db/client";
-import { MAX_ATTEMPTS, processLead, STEPS } from "./process";
+import { MAX_ATTEMPTS, NOT_HELD, processLead, STEPS } from "./process";
 
 /** One after the other within the cron route's `maxDuration`. The rest is due again a minute later. */
 export const LEADS_PER_RUN = 6;
@@ -13,6 +13,7 @@ export async function retryDueLeads(): Promise<number> {
   await closeInterrupted(now);
   const due = await prisma.lead.findMany({
     where: {
+      ...NOT_HELD,
       nextAttemptAt: { lte: now },
       createdAt: { lt: new Date(now.getTime() - FIRST_RUN_MS) },
       attempts: { lt: MAX_ATTEMPTS },
@@ -28,7 +29,7 @@ export async function retryDueLeads(): Promise<number> {
 
 /** Leads whose last attempt died halfway: nothing will try them again, so they must show as FAILED. */
 async function closeInterrupted(now: Date): Promise<void> {
-  const dead = { nextAttemptAt: { lte: now }, attempts: { gte: MAX_ATTEMPTS } };
+  const dead = { ...NOT_HELD, nextAttemptAt: { lte: now }, attempts: { gte: MAX_ATTEMPTS } };
   const results = await prisma.$transaction([
     // While the texts still say which emails may have arrived.
     prisma.lead.updateMany({ where: { ...dead, adfStatus: { not: "SENT" }, adfText: { not: null } }, data: { adfUnclear: true } }),

@@ -178,6 +178,30 @@ describe("the 404 page", () => {
   });
 });
 
+describe("a held lead", () => {
+  const held = { heldReason: "HIDDEN_FIELD", replyStatus: "PENDING", replySentAt: null, adfStatus: "PENDING", dealerAlertStatus: "PENDING" } as const;
+  const shown = async (page: Promise<unknown>) => inspect(await page, { depth: null }).replace(/\s+/g, " ");
+
+  test("is in the list, and its page says why and what to do instead of showing steps", async () => {
+    const { id } = await makeLead(held);
+    const normal = await makeLead();
+    await signInAs("ours");
+    expect(await shown(openPortal())).toContain(id);
+    const page = await shown(openLeadPage(id));
+    for (const text of ["A part of the form that people can't see was filled in", "contact the shopper yourself and enter the lead in DealerCenter"]) expect(page).toContain(text);
+    expect(page).not.toContain("What happened");
+    const other = await shown(openLeadPage(normal.id));
+    expect(other).toContain("What happened");
+    expect(other).not.toMatch(/\bheld\b/i);
+  });
+
+  test("stays hidden from other dealers", async () => {
+    const { id } = await makeLead(held);
+    await signInAs("other");
+    expect(await outcome(() => openLeadPage(id))).toBe(404);
+  });
+});
+
 describe("credit application", () => {
   test("opening the lead page decrypts nothing, logs nothing and holds none of the details", async () => {
     const { lead } = await withScan(scans.jpeg());

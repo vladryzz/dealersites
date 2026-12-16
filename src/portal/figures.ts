@@ -2,6 +2,7 @@ import { STRAY_AFTER_MS } from "@/credit/purge";
 import { prisma } from "@/db/client";
 import { allDealers, type DealerConfig } from "@/dealers";
 import type { ImportRun } from "@/generated/prisma/client";
+import { NOT_HELD } from "@/leads/process";
 import type { StepLead } from "./status";
 
 /** Every shopper is promised a reply this soon. */
@@ -22,9 +23,11 @@ const DELETION_OVERDUE_MS = 26 * HOUR_MS;
 
 /**
  * The figures of some leads. Null means that there is nothing to count. A lead without a reply is late
- * once its 30 seconds are over, or an outage would look like a good result.
+ * once its 30 seconds are over, or an outage would look like a good result. Held leads are counted, but
+ * nothing is to be sent for them, so they say nothing about how well that works.
  */
-export function leadFigures(leads: StepLead[], now: Date) {
+export function leadFigures(all: StepLead[], now: Date) {
+  const leads = all.filter(({ heldReason }) => heldReason === null);
   const replyTimes = leads.flatMap(({ createdAt, replySentAt }) => (replySentAt ? [replySentAt.getTime() - createdAt.getTime()] : []));
   replyTimes.sort((a, b) => a - b);
   const middle = replyTimes.length / 2;
@@ -34,7 +37,8 @@ export function leadFigures(leads: StepLead[], now: Date) {
   const decided = leads.filter((lead) => lead.replySentAt || now.getTime() - lead.createdAt.getTime() > PROMISE_MS).length;
   const statuses = leads.flatMap((lead) => [lead.replyStatus, lead.adfStatus, lead.dealerAlertStatus]);
   return {
-    leads: leads.length,
+    leads: all.length,
+    heldLeads: all.length - leads.length,
     medianReplyMs: replyTimes.length > 0 ? median : null,
     // Rounded down, so that 100 means all of them.
     withinPercent: decided > 0 ? Math.floor((inTime / decided) * 100) : null,
@@ -69,12 +73,13 @@ async function overviewOf(dealer: DealerConfig, now: Date) {
   const newestRun = { orderBy: { startedAt: "desc" }, select: { startedAt: true, ok: true } } as const;
   const leads = await prisma.lead.findMany({
     where: { dealerSlug, createdAt: { gt: new Date(now.getTime() - FIGURE_DAYS * 24 * HOUR_MS) } },
-    select: { createdAt: true, replyStatus: true, replySentAt: true, replyUnclear: true, adfStatus: true, adfUnclear: true, dealerAlertStatus: true, alertUnclear: true },
+    select: { createdAt: true, replyStatus: true, replySentAt: true, replyUnclear: true, adfStatus: true, adfUnclear: true, dealerAlertStatus: true, alertUnclear: true, heldReason: true },
   });
   // However old they are: an old one still needs somebody.
   const lateLeads = await prisma.lead.count({
     where: {
       dealerSlug,
+      ...NOT_HELD,
       createdAt: { lt: new Date(now.getTime() - LATE_MS) },
       OR: [{ replyStatus: "PENDING" }, { adfStatus: "PENDING" }, { dealerAlertStatus: "PENDING" }],
     },
@@ -84,6 +89,8 @@ async function overviewOf(dealer: DealerConfig, now: Date) {
   return {
     dealer,
     ...leadFigures(leads, now),
+    /** Somebody should look at these, as long as the shopper may still be waiting. */
+    newHeldLeads: leads.filter(({ heldReason, createdAt }) => heldReason && now.getTime() - createdAt.getTime() <= 24 * HOUR_MS).length,
     lateLeads,
     overdueDeletions: await overdueDeletions(dealerSlug, now),
     importState: importState(lastImport, now),

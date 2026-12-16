@@ -9,7 +9,7 @@ import { prisma } from "@/db/client";
 import { Prisma } from "@/generated/prisma/client";
 import { setEmailTransport } from "@/leads/email";
 import { resetDb } from "./helpers/db";
-import { application, leaks, SCAN_MARK, scans, SENSITIVE, SPECIMEN_SSN, TEST_KEY } from "./helpers/credit";
+import { application as sample, leaks, SCAN_MARK, scans, SENSITIVE, SPECIMEN_SSN, TEST_KEY } from "./helpers/credit";
 import { FakeProvider } from "./helpers/email";
 
 const { after, request, bucket } = vi.hoisted(() => ({
@@ -36,12 +36,15 @@ const { dealerToday, parseStep } = await import("@/credit/schema");
 const { MAX_SCAN_BYTES } = await import("@/credit/scan");
 const { deleteIdScan, readIdScan, storeIdScan } = await import("@/credit/storage");
 const { submitCreditApp } = await import("@/credit/submit");
-const { submitLead } = await import("@/leads/submit");
-const { MAX_LEADS_PER_HOUR } = await import("@/leads/schema");
+const { formToken } = await import("@/leads/bot-check");
 const { processLead } = await import("@/leads/process");
 const { GET: purge } = await import("@/app/api/cron/purge-pii/route");
 type CreditAppDetails = import("@/credit/schema").CreditAppDetails;
 type CreditAppInput = import("@/credit/schema").CreditAppInput;
+
+/** The invented application, from a form that was opened a minute ago. */
+const application = (extra: Parameters<typeof sample>[0] = {}) =>
+  sample({ formToken: formToken("aamotorpdx", Date.now() - 60_000), ...extra });
 
 const PHONE = "(503) 386-2867";
 const DAY = 24 * 60 * 60 * 1000;
@@ -349,7 +352,7 @@ describe("what is stored", () => {
 
   test("the answer holds only the lead's id, or field names with fixed texts", async () => {
     const result = await submitCreditApp(application());
-    expect(result).toEqual({ ok: true, leadId: expect.any(String) });
+    expect(result).toEqual({ ok: true, leadId: expect.any(String), held: false });
     expect(leaks(JSON.stringify(await errorsOf(application({ email: "nope", zip: "x" }))))).toEqual([]);
   });
 });
@@ -413,18 +416,6 @@ describe("sending it more than once", () => {
     }
     expect(bucket.put).not.toHaveBeenCalled();
     expect(await prisma.lead.count()).toBe(1);
-  });
-
-  test("the hourly limit is shared with the other forms", async () => {
-    for (let i = 0; i < MAX_LEADS_PER_HOUR - 1; i++) {
-      await submitLead({ type: "CONTACT", idempotencyKey: randomUUID(), firstName: "T", lastName: "M", email: "testy@example.com", smsConsent: false });
-    }
-    await submitted(application());
-    const errors = await errorsOf(application({ idScan: scans.jpeg() }));
-    expect(Object.keys(errors)).toEqual(["form"]);
-    expect(errors.form).toContain(PHONE);
-    expect(bucket.put).not.toHaveBeenCalled();
-    expect(await prisma.lead.count()).toBe(MAX_LEADS_PER_HOUR);
   });
 });
 
@@ -625,7 +616,7 @@ describe("purge", () => {
   const result = async () => (await run()).json();
   const overdue = (id: string) => prisma.creditApp.update({ where: { id }, data: { purgeAfter: new Date(Date.now() - 1000) } });
 
-  const DONE = { cleared: 0, scansDeleted: 0, strayScans: 0, loginAttempts: 0, failed: 0, left: 0, codes: [] };
+  const DONE = { cleared: 0, scansDeleted: 0, strayScans: 0, loginAttempts: 0, visitorKeys: 0, failed: 0, left: 0, codes: [] };
 
   /** An application whose time is up, with or without a scan, made without the form and its hourly limit. */
   async function dueApp(id: string, hasScan = true) {

@@ -1,12 +1,17 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { isCronRequest } from "@/auth/cron";
+import { sendHeldNotices } from "@/leads/held-notice";
 import { retryDueLeads } from "@/leads/retry";
 
 export const dynamic = "force-dynamic";
-/** Covers LEADS_PER_RUN leads of at most about 40 seconds each, one after the other: 240 seconds. */
+/**
+ * Covers LEADS_PER_RUN leads of at most about 40 seconds each, one after the other: 240 seconds. Then at
+ * most one email per dealer, each of at most 8 seconds.
+ */
 export const maxDuration = 300;
 
 export async function GET(request: NextRequest) {
   if (!isCronRequest(request)) return new NextResponse("Unauthorized", { status: 401 });
-  return NextResponse.json({ leads: await retryDueLeads() });
+  const leads = await retryDueLeads();
+  return NextResponse.json({ leads, heldNotices: await sendHeldNotices() });
 }

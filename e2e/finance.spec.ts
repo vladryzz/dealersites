@@ -5,7 +5,7 @@ import { decryptPII } from "@/credit/crypto";
 import type { CreditAppDetails } from "@/credit/schema";
 import { prisma } from "@/db/client";
 import { resetDb } from "../tests/helpers/db";
-import { collectErrors, emptyMailbox, readEmail } from "./helpers";
+import { collectErrors, comeBack, emptyMailbox, hasEmails, readEmail, typeLikePeople } from "./helpers";
 
 const PHONE = "(503) 386-2867";
 const CONFIRMATION = "Thanks, Testy. We received your application and we're sending a confirmation to testy@example.com.";
@@ -82,7 +82,10 @@ async function fillAll(page: Page, open = () => page.goto("/finance") as Promise
   await fillCredit(page);
   await expect(heading(page, "Review and send")).toBeFocused();
 }
-const agree = (page: Page) => main(page).locator("#authorization").check();
+const agree = async (page: Page) => {
+  await main(page).locator("#authorization").check();
+  await typeLikePeople(page);
+};
 const confirmation = (page: Page) => main(page).getByText(CONFIRMATION);
 
 const stored = async () => {
@@ -205,7 +208,7 @@ test("a large ID photo is shrunk, loses its name, can be checked and arrives enc
   await prisma.creditApp.update({ where: { id: app.id }, data: { purgeAfter: new Date(0) } });
   const purge = (secret: string) => page.request.get("/api/cron/purge-pii", { headers: { authorization: `Bearer ${secret}` } });
   expect((await purge("wrong")).status()).toBe(401);
-  expect(await (await purge("e2e-cron-secret")).json()).toEqual({ cleared: 1, scansDeleted: 1, strayScans: 0, loginAttempts: 0, failed: 0, left: 0, codes: [] });
+  expect(await (await purge("e2e-cron-secret")).json()).toEqual({ cleared: 1, scansDeleted: 1, strayScans: 0, loginAttempts: 0, visitorKeys: 0, failed: 0, left: 0, codes: [] });
   expect(await readdir(SCANS)).toEqual([]);
   expect((await prisma.creditApp.findFirstOrThrow()).encrypted).toBe("");
 });
@@ -524,6 +527,33 @@ test.describe("what the page says about the details", () => {
     await expect(steps(page)).toBeHidden();
     await expect(main(page).getByText(NOTE)).toBeVisible();
   });
+});
+
+test("an application with its hidden field filled is held: saved encrypted, confirmed without an email", async ({ page }) => {
+  await fillAll(page);
+  await agree(page);
+  await expect(page.locator('input[name="website"]')).toBeHidden();
+  await page.locator('input[name="website"]').evaluate((input: HTMLInputElement) => void (input.value = "x"));
+  await press(page, "Send application");
+  await expect(main(page).getByText("Thanks, Testy. We received your application.")).toBeVisible();
+  await expect(page.locator("div:focus")).toContainText(`For a quick answer, call us at ${PHONE}`);
+  await expect(main(page)).not.toContainText(/confirmation|testy@example\.com/);
+  const { app, details } = await stored();
+  expect(app.lead).toMatchObject({ heldReason: "HIDDEN_FIELD", nextAttemptAt: null });
+  expect(app.encrypted).not.toMatch(SECRETS);
+  expect(details.ssn).toBe(SSN);
+  expect(await hasEmails(app.lead.id)).toBe(false);
+});
+
+test("an application on a page that came back from the browser's memory is sent on", async ({ page }) => {
+  await page.goto("/finance");
+  await main(page).locator("form").waitFor();
+  await comeBack(page);
+  await fillAll(page, async () => {});
+  await agree(page);
+  await press(page, "Send application");
+  await expect(confirmation(page)).toBeVisible();
+  expect((await stored()).app.lead.heldReason).toBeNull();
 });
 
 test("the page is never stored, and every page has the security headers", async ({ request }) => {

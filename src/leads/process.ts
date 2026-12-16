@@ -6,7 +6,7 @@ import { buildAdf } from "./adf";
 import { buildAlert } from "./alert";
 import type { ClaudeLike } from "./claude";
 import { oneLine } from "./details";
-import { dealerAddress, EMAIL_TIMEOUT_MS, EmailFailure, fromAddress, isEmailAddress, sendEmail, type EmailMessage } from "./email";
+import { alertAddresses, dealerAddress, EMAIL_TIMEOUT_MS, EmailFailure, fromAddress, isEmailAddress, sendEmail, type EmailMessage } from "./email";
 import { templateReply, writeReply, type ReplyContext } from "./reply";
 
 /** The wait after each failed attempt. One more attempt follows the last wait, and then we give up. */
@@ -22,6 +22,9 @@ export const LEASE_MS = 90_000;
 
 /** Every shopper is promised a reply this soon after sending the form. */
 const REPLY_DEADLINE_MS = 30_000;
+
+/** A held lead is never worked on, whatever else its row says. */
+export const NOT_HELD = { heldReason: null };
 
 type Deps = { claude?: ClaudeLike };
 type Run = {
@@ -44,7 +47,7 @@ export const STEPS = [
 
 /**
  * Processes a saved lead: replies to the shopper, sends the lead to DealerCenter and alerts the
- * dealer. Does nothing if the lead isn't due, is finished or is being processed elsewhere. Never
+ * dealer. Does nothing if the lead is held, isn't due, is finished or is being processed elsewhere. Never
  * throws: what could not be sent stays due, and the cron job calls this again later.
  */
 export async function processLead(leadId: string, deps: Deps = {}): Promise<void> {
@@ -62,7 +65,7 @@ export async function processLead(leadId: string, deps: Deps = {}): Promise<void
 async function claim(id: string) {
   const now = new Date();
   const { count } = await prisma.lead.updateMany({
-    where: { id, nextAttemptAt: { lte: now }, attempts: { lt: MAX_ATTEMPTS } },
+    where: { id, ...NOT_HELD, nextAttemptAt: { lte: now }, attempts: { lt: MAX_ATTEMPTS } },
     data: { nextAttemptAt: new Date(now.getTime() + LEASE_MS), attempts: { increment: 1 } },
   });
   return count === 1 ? prisma.lead.findUnique({ where: { id }, include: { vehicle: true } }) : null;
@@ -210,15 +213,10 @@ async function sendAlert({ lead, vehicle, dealer }: Run): Promise<void> {
   const { subject, text } = earlier || buildAlert({ lead, vehicle, dealer, willRetry: lead.attempts < MAX_ATTEMPTS });
   await save(lead, { alertSubject: subject, alertText: text });
 
-  const addresses = dealer.notifyEmails.map(dealerAddress);
-  const usable = addresses.filter(isEmailAddress);
-  if (usable.length > 0 && usable.length < addresses.length) {
-    console.warn("Alert address skipped:", { dealer: dealer.slug, code: "invalid_address" });
-  }
   try {
     await sendEmail({
       from: fromAddress(dealer),
-      to: usable.length > 0 ? usable : addresses,
+      to: alertAddresses(dealer),
       replyTo: lead.email,
       subject,
       text,
