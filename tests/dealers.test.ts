@@ -1,7 +1,8 @@
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { DealerConfigSchema } from "@/dealers/schema";
 import { allDealers, getDealer, resolveDealer } from "@/dealers";
+import { isPlatformHost } from "@/auth/platform";
 import { middleware } from "@/middleware";
 
 afterEach(() => vi.unstubAllEnvs());
@@ -158,5 +159,61 @@ describe("middleware", () => {
     } finally {
       delete d.redirects["/old-page"];
     }
+  });
+});
+
+describe("middleware on the platform host", () => {
+  const req = (host: string, path = "/", headers: Record<string, string> = {}) =>
+    new NextRequest(`https://${host}${path}`, { headers: { host, ...headers } });
+  const forwarded = (res: Response, name: string) => res.headers.get(`x-middleware-request-${name}`);
+  const HOST = "app.platform.example.com";
+  const PRIVATE = ["/login", "/logout", "/portal", "/portal/leads/abc", "/portal/leads/abc/id-scan", "/admin", "/admin/dealers/aamotorpdx"];
+  beforeEach(() => void vi.stubEnv("PLATFORM_SENDING_DOMAIN", "platform.example.com"));
+
+  test("only the private pages exist, and / leads to the login", () => {
+    for (const path of PRIVATE) {
+      const res = middleware(req(HOST, `${path}?a=b`));
+      expect(res.status, path).toBe(200);
+      expect(forwarded(res, "x-platform-path")).toBe(`${path}?a=b`);
+    }
+    const start = middleware(req(`${HOST.toUpperCase()}:443`));
+    expect(start.status).toBe(307);
+    expect(new URL(start.headers.get("location")!).pathname).toBe("/login");
+    for (const path of ["/finance", "/cars/2020-honda-civic-000001", "/robots.txt", "/sitemap.xml", "/api/other", "/portals", "/administrator", "/dealers/aamotorpdx/logo.svg"]) {
+      expect(middleware(req(HOST, path)).status, path).toBe(404);
+    }
+  });
+  test("x-dealer-slug is always removed there", () => {
+    const res = middleware(req(HOST, "/portal", { "x-dealer-slug": "aamotorpdx" }));
+    expect(res.headers.get("x-middleware-override-headers") ?? "").not.toContain("x-dealer-slug");
+  });
+  test("portal routes 404 on dealer domain", () => {
+    for (const host of ["aamotorpdx.com", "www.aamotorpdx.com", "aamotorpdx.localhost:3000"]) {
+      for (const path of PRIVATE) expect(middleware(req(host, path)).status, host + path).toBe(404);
+    }
+  });
+  test("a client can't claim to be on the platform host", () => {
+    for (const [host, path] of [["aamotorpdx.com", "/"], ["cron.example.com", "/api/cron/x"]]) {
+      const res = middleware(req(host, path, { "x-platform-path": "/portal" }));
+      expect(res.headers.get("x-middleware-override-headers") ?? "", host).not.toContain("x-platform-path");
+    }
+  });
+  test("unknown hosts and lookalikes get a 404", () => {
+    for (const host of ["platform.example.com", "app.example.com", "www.app.platform.example.com", "app.platform.example.com.evil.example", "evilapp.platform.example.com"]) {
+      expect(middleware(req(host, "/portal")).status, host).toBe(404);
+    }
+  });
+  test("without a platform domain there is no platform host", () => {
+    vi.stubEnv("PLATFORM_SENDING_DOMAIN", "");
+    for (const host of [HOST, "app.", "app.undefined", ""]) expect(isPlatformHost(host), host).toBe(false);
+  });
+  test("app.localhost works in development and in the e2e run, never in production", () => {
+    expect(isPlatformHost("app.localhost:3000")).toBe(true);
+    vi.stubEnv("NODE_ENV", "production");
+    expect(isPlatformHost("app.localhost:3000")).toBe(false);
+    vi.stubEnv("E2E_BUILD", "1");
+    expect(isPlatformHost("app.localhost:3000")).toBe(true);
+    vi.stubEnv("VERCEL", "1");
+    expect(isPlatformHost("app.localhost:3000")).toBe(false);
   });
 });

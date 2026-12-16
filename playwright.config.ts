@@ -24,7 +24,8 @@ export default defineConfig({
     channel: "chrome", // the installed Google Chrome, in its own temporary profile
   },
   webServer: {
-    command: `pnpm exec next build && pnpm exec next start -p ${PORT}`,
+    // What the running app writes goes to a file, which the portal's specs search for personal details.
+    command: `pnpm exec next build && pnpm exec next start -p ${PORT} > .next-e2e/server.log 2>&1`,
     env: {
       DATABASE_URL,
       E2E_BUILD: "1",
@@ -39,6 +40,7 @@ export default defineConfig({
       PII_ENCRYPTION_KEY,
       ID_SCAN_STORAGE: "file",
       CRON_SECRET: "e2e-cron-secret",
+      SESSION_SECRET: "for the e2e run only, protects nothing",
       ANTHROPIC_API_KEY: "",
       RESEND_API_KEY: "",
     },

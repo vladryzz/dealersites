@@ -43,9 +43,12 @@ export async function storeIdScan(key: string, owner: ScanOwner, bytes: Buffer, 
   await writeFile(file, payload, { flag: "wx", mode: 0o600 });
 }
 
+/** Somebody is waiting for it on the page. */
+const READ_TIMEOUT_MS = 10_000;
+
 export async function readIdScan(key: string, owner: ScanOwner): Promise<{ contentType: ScanType; data: Buffer }> {
   const file = localFile(key);
-  const payload = file ? await readFile(file, "utf8") : await getObjectText(key);
+  const payload = file ? await readFile(file, "utf8") : await getObjectText(key, READ_TIMEOUT_MS);
   const { contentType, data } = decryptPII<{ contentType: ScanType; data: string }>(payload, scanContext(owner));
   return { contentType, data: Buffer.from(data, "base64") };
 }

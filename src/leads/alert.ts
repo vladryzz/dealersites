@@ -1,3 +1,4 @@
+import { platformHost } from "@/auth/platform";
 import type { DealerConfig } from "@/dealers/schema";
 import type { Lead, Vehicle } from "@/generated/prisma/client";
 import { formatMiles, formatPrice, vehicleTitle } from "@/inventory/format";
@@ -11,8 +12,8 @@ const section = (title: string, ...lines: (string | null | false | undefined)[])
 
 /** Where the dealer opens a lead once signed in. Null if the platform's domain isn't set. */
 function portalUrl(lead: Lead): string | null {
-  const domain = process.env.PLATFORM_SENDING_DOMAIN;
-  return domain ? `https://app.${domain}/portal/leads/${lead.id}` : null;
+  const host = platformHost();
+  return host && `https://${host}/portal/leads/${lead.id}`;
 }
 
 function carSection(lead: Lead, vehicle: Vehicle | null): { title: string; text: string } | null {

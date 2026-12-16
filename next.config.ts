@@ -1,4 +1,5 @@
 import type { NextConfig } from "next";
+import { SCAN_HEADERS } from "./src/credit/scan-headers";
 
 // The e2e run builds into its own folder, so it never disturbs a running `pnpm dev`.
 const isE2e = process.env.E2E_BUILD === "1";
@@ -14,10 +15,15 @@ const SECURITY_HEADERS = [
     : []),
 ];
 
+const NEVER_STORED = { key: "Cache-Control", value: "private, no-store" };
+
 const nextConfig: NextConfig = {
   headers: async () => [
     { source: "/:path*", headers: SECURITY_HEADERS },
-    { source: "/finance", headers: [{ key: "Cache-Control", value: "no-store" }] },
+    { source: "/finance", headers: [NEVER_STORED] },
+    { source: "/:section(portal|admin|login)/:path*", headers: [NEVER_STORED, { key: "X-Robots-Tag", value: "noindex" }] },
+    // Last, because of several rules for one header the last wins.
+    { source: "/portal/leads/:id/id-scan", headers: Object.entries(SCAN_HEADERS).map(([key, value]) => ({ key, value })) },
   ],
   // The host refuses a request over 4.5 MB. An ID scan may be 4 MB (MAX_SCAN_BYTES in src/credit/scan.ts).
   experimental: { serverActions: { bodySizeLimit: 4_500_000 } },

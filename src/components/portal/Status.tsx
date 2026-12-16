@@ -1,0 +1,20 @@
+import { Check, CircleAlert, Clock, type LucideIcon } from "lucide-react";
+import type { StepTone } from "@/portal/status";
+
+const LOOKS: Record<StepTone, { icon: LucideIcon; className: string }> = {
+  done: { icon: Check, className: "text-ink-2" },
+  waiting: { icon: Clock, className: "text-ink-2" },
+  late: { icon: Clock, className: "-my-0.5 rounded-md bg-warn/10 px-2 py-0.5 font-medium text-warn" },
+  failed: { icon: CircleAlert, className: "-my-0.5 rounded-md bg-bad/10 px-2 py-0.5 font-medium text-bad" },
+};
+
+/** A state in an icon and words, so never by color alone. What went well stays quiet. */
+export function Status({ tone, label }: { tone: StepTone; label: string }) {
+  const { icon: Icon, className } = LOOKS[tone];
+  return (
+    <span className={`inline-flex items-baseline gap-1.5 whitespace-nowrap tabular-nums ${className}`}>
+      <Icon aria-hidden className="size-4 shrink-0 self-center" strokeWidth={1.5} />
+      {label}
+    </span>
+  );
+}

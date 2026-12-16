@@ -13,7 +13,7 @@ pnpm install             # also generates the Prisma client (src/generated, not 
 pnpm db:start            # start both servers, detached; writes DATABASE_URL to .env if unset
 pnpm db:migrate          # create/apply migrations on the dev database (refuses the test server)
 pnpm db:deploy           # apply committed migrations without creating new ones
-pnpm db:seed             # fill the dev database with the invented sample cars
+pnpm db:seed             # fill the dev database with the invented sample cars and two logins
 pnpm db:stop             # stop both servers
 pnpm db:reset-test       # wipe and recreate the test server (needed once for a pre-marker test DB)
 ```
@@ -36,6 +36,26 @@ pnpm dev                 # then open http://aamotorpdx.localhost:3000
 ```
 
 The dealer comes from the host name, so plain `localhost:3000` is a 404.
+
+### Dealer portal and owner admin
+
+Both are on the platform host and nowhere else: <http://app.localhost:3000> in development, `app.` in front of
+`PLATFORM_SENDING_DOMAIN` on the host. Dealers see their own leads at `/portal`; the owner sees every dealer at
+`/admin`. `pnpm db:seed` adds a dealer and an owner to sign in with; their emails and password are at the top of
+`scripts/seed-dev.ts` and exist only in the development database.
+
+```bash
+pnpm user <email> --dealer <slug>   # a dealer's user
+pnpm user <email> --owner           # an owner
+pnpm user <email>                   # a new password for an existing user
+```
+
+The command asks for the password (at least 12 characters) without showing it, and prints which database it
+writes to: the one in `DATABASE_URL`. A new password signs the user out everywhere at once. To end somebody's
+access, give them a new password that nobody knows. A user who opened a credit application can't be deleted,
+because the record of who opened it has to stay.
+
+`SESSION_SECRET` (at least 32 characters, `openssl rand -base64 32`) is required on the host.
 
 ### Reading emails locally
 

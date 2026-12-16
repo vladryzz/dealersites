@@ -38,6 +38,12 @@ enum ReplySource {
   TEMPLATE
 }
 
+/// What of a credit application somebody opened.
+enum AccessPart {
+  DETAILS
+  ID_SCAN
+}
+
 enum Role {
   OWNER
   DEALER
@@ -139,11 +145,13 @@ model IdScanUpload {
   createdAt DateTime @default(now())
 }
 
+/// Somebody opened a credit application. Written before anything is decrypted.
 model CreditAppAccess {
-  id          String   @id @default(cuid())
+  id          String     @id @default(cuid())
   creditAppId String
   userId      String
-  at          DateTime @default(now())
+  part        AccessPart @default(DETAILS)
+  at          DateTime   @default(now())
 
   // Restrict: access-log rows are never silently deleted with their parents.
   creditApp CreditApp @relation(fields: [creditAppId], references: [id], onDelete: Restrict)
@@ -173,4 +181,19 @@ model ImportRun {
   updated    Int
   sold       Int
   error      String?
+}
+
+/// A failed login, or one that is being checked. Counted to limit guessing and deleted soon after.
+/// The keys are hashes that need SESSION_SECRET, so no email or address can be read from them.
+model LoginAttempt {
+  id         String   @id @default(cuid())
+  accountKey String
+  addressKey String
+  /// Only from a browser that signed in to this account before.
+  browserKey String?
+  at         DateTime
+
+  @@index([accountKey, at])
+  @@index([addressKey, at])
+  @@index([at])
 }

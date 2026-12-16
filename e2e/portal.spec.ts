@@ -1,0 +1,280 @@
+import { readFile, rm } from "node:fs/promises";
+import path from "node:path";
+import { expect, test, type Page } from "@playwright/test";
+import { hashPassword } from "@/auth/password";
+import { storeIdScan } from "@/credit/storage";
+import { prisma } from "@/db/client";
+import { leaks, scans, SPECIMEN_SSN } from "../tests/helpers/credit";
+import { resetDb } from "../tests/helpers/db";
+import { makeApplication, makeLead } from "../tests/helpers/leads";
+import { collectErrors } from "./helpers";
+
+// The same folder for ID scans as the app.
+process.env.E2E_BUILD = "1";
+process.env.ID_SCAN_STORAGE = "file";
+
+const APP = "http://app.localhost:3100";
+const SITE = "http://aamotorpdx.localhost:3100";
+const PASSWORD = "quiet-harbor-52";
+const DEALER = "pat@example.com";
+const OWNER = "sam@example.com";
+const SCANS = path.join(import.meta.dirname, "../.id-scans-e2e");
+/** One white pixel. */
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=", "base64");
+
+const serverLog = () => readFile(path.join(import.meta.dirname, "../.next-e2e/server.log"), "utf8");
+const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
+const view = (page: Page) => button(page, "View credit application");
+
+async function fillLogin(page: Page, email = DEALER, password = PASSWORD) {
+  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Password").fill(password);
+  await button(page, "Sign in").click();
+}
+async function signIn(page: Page, email = DEALER) {
+  await page.goto(`${APP}/login`);
+  await fillLogin(page, email);
+  await expect(page).toHaveURL(email === OWNER ? `${APP}/admin` : `${APP}/portal`);
+}
+async function addScan(app: { id: string }, bytes: Buffer, type: Parameters<typeof storeIdScan>[3]) {
+  const key = `id-scans/aamotorpdx/${app.id}`;
+  await storeIdScan(key, { dealerSlug: "aamotorpdx", creditAppId: app.id }, bytes, type);
+  await prisma.creditApp.update({ where: { id: app.id }, data: { idScanKey: key } });
+}
+
+test.beforeEach(async () => {
+  await resetDb();
+  const passwordHash = await hashPassword(PASSWORD);
+  await prisma.user.create({ data: { email: DEALER, passwordHash, role: "DEALER", dealerSlug: "aamotorpdx" } });
+  await prisma.user.create({ data: { email: OWNER, passwordHash, role: "OWNER" } });
+});
+test.afterEach(() => rm(SCANS, { recursive: true, force: true }));
+test.afterAll(() => prisma.$disconnect());
+
+test("dealer logs in and sees their lead with reply time", async ({ page }) => {
+  const errors = collectErrors(page);
+  const lead = await makeLead({ firstName: "Marisol", lastName: "Trentham", phone: "503-555-0147", message: "Is it still there?", replySubject: "About your message", replyText: "Hi Marisol," });
+  await makeLead({ dealerSlug: "other", firstName: "Somebody", lastName: "Else" });
+
+  // The link in the alert email: first the login, then the lead.
+  await page.goto(`${APP}/portal/leads/${lead.id}`);
+  await expect(page).toHaveURL(`${APP}/login?next=%2Fportal%2Fleads%2F${lead.id}`);
+  await fillLogin(page, DEALER, "not-the-password");
+  await expect(page.getByRole("alert").getByText("That email and password don't match.")).toBeVisible();
+  await expect(page.getByLabel("Email")).toHaveValue(DEALER);
+  await fillLogin(page, " PAT@example.com");
+  await expect(page).toHaveURL(`${APP}/portal/leads/${lead.id}`);
+  await expect(page.getByRole("heading", { level: 1, name: "Marisol Trentham" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Call 503-555-0147" })).toHaveAttribute("href", "tel:+15035550147");
+  await expect(page.getByRole("link", { name: "testy@example.com" })).toHaveAttribute("href", "mailto:testy@example.com");
+  await expect(page.getByText("Is it still there?")).toBeVisible();
+  await expect(page.getByText("Hi Marisol,")).toBeVisible();
+
+  await page.getByRole("main").getByRole("link", { name: "Leads" }).click();
+  const row = page.getByRole("row", { name: /Marisol Trentham/ });
+  await expect(row).toContainText("9 s");
+  await expect(page.getByText("Somebody Else")).toHaveCount(0);
+  await row.click();
+  await expect(page).toHaveURL(`${APP}/portal/leads/${lead.id}`);
+  expect(errors).toEqual([]);
+});
+
+test("an application opens only with its button, and none of it stays anywhere", async ({ page }) => {
+  const errors = collectErrors(page);
+  const { lead, creditApp } = await makeApplication();
+  await addScan(creditApp, PNG, "image/png");
+  const urls: string[] = [];
+  page.on("request", (request) => urls.push(request.url()));
+  await signIn(page);
+
+  const response = await page.goto(`${APP}/portal/leads/${lead.id}`);
+  expect(leaks(await response!.text())).toEqual([]);
+  expect(response!.headers()["cache-control"]).toContain("no-store");
+  expect(response!.headers()["x-robots-tag"]).toBe("noindex");
+  await page.reload();
+  await expect(view(page)).toBeVisible();
+  expect(await prisma.creditAppAccess.count()).toBe(0);
+
+  const answer = page.waitForResponse((r) => r.request().method() === "POST");
+  await view(page).click();
+  await expect(page.getByText("07/23/1984")).toBeVisible();
+  expect((await answer).headers()["cache-control"]).toContain("no-store");
+  await expect(page.getByText("•••-••-9999")).toBeVisible();
+  expect(await page.content()).not.toContain(SPECIMEN_SSN);
+  await button(page, "Show Social Security number").click();
+  await expect(page.getByText(SPECIMEN_SSN)).toBeVisible();
+  for (const text of ["ZQ4471902", "742 Zephyrquarry Ln, Imaginaryville, OR 97299", "$43,217 before taxes", "2015 Subaru Outbackish"]) {
+    await expect(page.getByText(text, { exact: true })).toBeVisible();
+  }
+
+  const scan = page.waitForResponse(/id-scan$/);
+  await button(page, "View ID scan").click();
+  await expect(page.getByAltText("ID scan")).toBeVisible();
+  expect((await scan).headers()).toMatchObject({
+    "content-type": "image/png",
+    "content-disposition": 'inline; filename="id-scan.png"',
+    "x-content-type-options": "nosniff",
+    "cache-control": "private, no-store",
+    "content-security-policy": "default-src 'none'; frame-ancestors 'none'; sandbox",
+  });
+  expect((await prisma.creditAppAccess.findMany({ orderBy: { at: "asc" } })).map(({ part }) => part)).toEqual(["DETAILS", "ID_SCAN"]);
+
+  expect(leaks(urls.join("\n"))).toEqual([]);
+  expect(await page.title()).toBe("Lead | Dealer portal");
+  expect(await page.evaluate(() => [localStorage.length, sessionStorage.length, document.cookie])).toEqual([0, 0, ""]);
+  expect(leaks(await page.evaluate(() => JSON.stringify(history.state)))).toEqual([]);
+
+  await button(page, "Close application").click();
+  await expect(page.getByAltText("ID scan")).toHaveCount(0);
+  expect(leaks(await page.content())).toEqual([]);
+
+  // What a browser keeps for "Back" is taken after this event.
+  await view(page).click();
+  await expect(page.getByText("07/23/1984")).toBeVisible();
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true })));
+  expect(leaks(await page.content())).toEqual([]);
+  const log = await serverLog();
+  expect(log).toContain("Ready in"); // or the next line would prove nothing
+  expect(leaks(log)).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test("after logging out, Back shows the login, and other tabs lose the details too", async ({ page, context }) => {
+  const { lead } = await makeApplication();
+  await signIn(page);
+  await page.goto(`${APP}/portal/leads/${lead.id}`);
+  await view(page).click();
+  await expect(page.getByText("07/23/1984")).toBeVisible();
+
+  const second = await context.newPage();
+  await second.goto(`${APP}/portal/leads/${lead.id}`);
+  await view(second).click();
+  await expect(second.getByText("07/23/1984")).toBeVisible();
+
+  await button(page, "Log out").click();
+  await expect(page).toHaveURL(`${APP}/login`);
+  expect((await context.cookies()).map(({ name }) => name)).toEqual(["__Host-browser"]);
+  await expect(second).toHaveURL(/\/login\?next=/);
+  expect(leaks(await second.content())).toEqual([]);
+  await page.goBack();
+  await expect(page).toHaveURL(/\/login\?next=/);
+  await expect(page.getByText(lead.email)).toHaveCount(0);
+});
+
+test("coming back with Back keeps the application closed", async ({ page }) => {
+  const { lead } = await makeApplication();
+  await signIn(page);
+  await page.goto(`${APP}/portal/leads/${lead.id}`);
+  await view(page).click();
+  await expect(page.getByText("07/23/1984")).toBeVisible();
+  for (const leave of [() => page.getByRole("main").getByRole("link", { name: "Leads" }).click(), () => page.goto(`${APP}/portal`)]) {
+    await leave();
+    await expect(page).toHaveURL(`${APP}/portal`);
+    await page.goBack();
+    await expect(view(page)).toBeVisible();
+    expect(leaks(await page.content())).toEqual([]);
+  }
+  expect(await prisma.creditAppAccess.count()).toBe(1);
+});
+
+test("the request behind the button opens nothing for anybody else, wherever it is sent", async ({ page, playwright }) => {
+  const { lead, creditApp } = await makeApplication();
+  await addScan(creditApp, PNG, "image/png");
+  await signIn(page);
+  await page.goto(`${APP}/portal/leads/${lead.id}`);
+  const sent = page.waitForRequest((request) => request.method() === "POST");
+  await view(page).click();
+  const request = await sent;
+  const headers = { "next-action": request.headers()["next-action"], "content-type": request.headers()["content-type"], accept: "text/x-component" };
+  expect(headers["next-action"]).toBeTruthy();
+  await expect(page.getByText("07/23/1984")).toBeVisible();
+
+  const stranger = await playwright.request.newContext();
+  for (const [base, at] of [[APP, "/login"], [APP, `/portal/leads/${lead.id}`], [SITE, "/"], [SITE, "/finance"]]) {
+    const reply = await stranger.post(base + at, { data: request.postData()!, headers: { ...headers, origin: base }, maxRedirects: 0 });
+    expect(leaks(await reply.text()), base + at).toEqual([]);
+  }
+  expect((await stranger.post(`${APP}/portal/leads/${lead.id}/id-scan`, { headers: { origin: APP } })).status()).toBe(401);
+  expect((await stranger.get(`${APP}/portal/leads/${lead.id}/id-scan`)).status()).toBe(405);
+  expect(await prisma.creditAppAccess.count()).toBe(1);
+  await stranger.dispose();
+});
+
+test("a PDF is downloaded under a neutral name", async ({ page }) => {
+  const { lead, creditApp } = await makeApplication();
+  await addScan(creditApp, Buffer.from(await scans.pdf().arrayBuffer()), "application/pdf");
+  await signIn(page);
+  await page.goto(`${APP}/portal/leads/${lead.id}`);
+  const download = page.waitForEvent("download");
+  await button(page, "View ID scan").click();
+  expect((await download).suggestedFilename()).toBe("id-scan.pdf");
+  await expect(page.getByRole("status")).toContainText("The ID scan was downloaded");
+});
+
+test("each way an application can't be opened has its own words", async ({ page }) => {
+  const purged = await makeApplication({ app: { encrypted: "", purgedAt: new Date() } });
+  const waiting = await makeApplication({ app: { encrypted: "", idScanKey: "id-scans/aamotorpdx/waiting" } });
+  const changed = await makeApplication({ app: { encrypted: Buffer.alloc(60).toString("base64"), idScanKey: "id-scans/aamotorpdx/not-there" } });
+  await signIn(page);
+  for (const { lead } of [purged, waiting]) {
+    await page.goto(`${APP}/portal/leads/${lead.id}`);
+    await expect(page.getByText("The details were deleted, as they are for every application after 90 days.")).toBeVisible();
+    await expect(page.getByText("The ID scan is still being deleted")).toHaveCount(lead === waiting.lead ? 1 : 0);
+    await expect(view(page)).toHaveCount(0);
+    await expect(button(page, "View ID scan")).toHaveCount(0);
+  }
+  await page.goto(`${APP}/portal/leads/${changed.lead.id}`);
+  await view(page).click();
+  await expect(page.getByRole("alert").getByText("This can't be decrypted")).toBeVisible();
+  await button(page, "View ID scan").click();
+  await expect(page.getByRole("alert").getByText("The ID scan can't be loaded right now.")).toBeVisible();
+});
+
+test("public pages don't exist on the platform host, nor private ones on a dealer's site", async ({ page, request }) => {
+  const { lead } = await makeApplication();
+  for (const at of ["/finance", "/sell", "/robots.txt", "/sitemap.xml", "/about"]) expect((await request.get(APP + at)).status(), at).toBe(404);
+  await signIn(page);
+  for (const at of ["/login", "/portal", "/%70ortal", `/portal/leads/${lead.id}`, "/admin"]) expect((await request.get(SITE + at)).status(), at).toBe(404);
+  expect((await request.get("http://unknown.localhost:3100/portal")).status()).toBe(404);
+
+  // In the dealer's own browser.
+  expect((await page.goto(`${APP}/admin`))!.status()).toBe(404);
+  expect((await page.goto(`${APP}/portal/leads/c000000000000000000000000`))!.status()).toBe(404);
+  await page.goto(APP);
+  await expect(page).toHaveURL(`${APP}/portal`);
+});
+
+test("the owner sees what needs attention, and every lead", async ({ page }) => {
+  await makeLead({ adfStatus: "FAILED" });
+  await makeLead({ replyStatus: "FAILED", replySentAt: null, firstName: "Waiting", lastName: "Shopper" });
+  await signIn(page, OWNER);
+  await expect(page.getByRole("heading", { level: 1, name: "1 dealer needs attention" })).toBeVisible();
+  const row = page.getByRole("row", { name: /A&A MOTOR PDX/ });
+  await expect(row).toContainText("50%");
+  await expect(row).toContainText("Never ran");
+  await row.click();
+  await expect(page.getByText("No import has run yet.")).toBeVisible();
+  await page.getByRole("link", { name: "Waiting Shopper" }).click();
+  await expect(page.getByText("Our reply could not be sent. Please contact the shopper yourself.")).toBeVisible();
+});
+
+test("the list fits a phone, with the failed steps in view", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await makeLead({ firstName: "Maximiliana-Alexandria", lastName: "Featherstonehaugh-Cholmondeley", adfStatus: "FAILED" });
+  await makeLead({ type: "TRADE", tradeInfo: { year: 2015, make: "Subaru", model: "Outback 3.6R Limited with everything", mileage: 98765 } });
+  await signIn(page);
+  await expect(page.getByText("Not confirmed")).toBeInViewport();
+  for (const at of ["/portal", `/portal/leads/${(await prisma.lead.findFirstOrThrow()).id}`]) {
+    await page.goto(APP + at);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth), at).toBe(375);
+  }
+});
+
+test.describe("without JavaScript", () => {
+  test.use({ javaScriptEnabled: false });
+  test("signing in and out works", async ({ page }) => {
+    await signIn(page);
+    await button(page, "Log out").click();
+    await expect(page).toHaveURL(`${APP}/login`);
+  });
+});

@@ -44,6 +44,11 @@ export function encryptPII(obj: unknown, context: PiiContext): string {
   return Buffer.concat([iv, cipher.getAuthTag(), ciphertext]).toString("base64");
 }
 
+/** The payload was changed, or belongs to another key or context. */
+export class DecryptError extends Error {
+  readonly code = "undecryptable";
+}
+
 /** What `encryptPII` was given. Throws if the payload was changed, or belongs to another key or context. */
 export function decryptPII<T>(payload: string, context: PiiContext): T {
   const key = encryptionKey();
@@ -56,7 +61,7 @@ export function decryptPII<T>(payload: string, context: PiiContext): T {
     return JSON.parse(text.toString("utf8")) as T;
   } catch {
     // Not passed on: a JSON error quotes the text it could not read.
-    throw new Error("Could not decrypt");
+    throw new DecryptError("Could not decrypt");
   }
 }
 

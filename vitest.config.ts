@@ -4,6 +4,8 @@ import { resolveTestDatabaseUrl } from "./tests/helpers/guard.ts";
 
 export default defineConfig({
   resolve: { alias: { "@": path.resolve(import.meta.dirname, "src") } },
+  // Some tests call a page as the function it is.
+  oxc: { jsx: { runtime: "automatic" } },
   test: {
     environment: "node",
     include: ["tests/**/*.test.ts"],

@@ -1,0 +1,44 @@
+import { ChevronLeft } from "lucide-react";
+import type { Metadata } from "next";
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { requireUser } from "@/auth/session";
+import { ImportTable } from "@/components/portal/ImportTable";
+import { LeadList } from "@/components/portal/LeadList";
+import { PAGE_TITLE, SECTION_TITLE, Shell } from "@/components/portal/Shell";
+import { allDealers } from "@/dealers";
+import { recentImports } from "@/portal/figures";
+import { listLeads } from "@/portal/leads";
+
+export const metadata: Metadata = { title: "Dealer" };
+
+type Props = { params: Promise<{ slug: string }>; searchParams: Promise<{ before?: string }> };
+
+export default async function AdminDealerPage({ params, searchParams }: Props) {
+  const user = await requireUser("OWNER");
+  const { slug } = await params;
+  const dealer = allDealers().find((d) => d.slug === slug);
+  if (!dealer) notFound();
+  const { before } = await searchParams;
+  const list = await listLeads(user, { before, dealerSlug: slug });
+  if (!list) notFound();
+  const imports = await recentImports(slug);
+  return (
+    <Shell user={user}>
+      <Link
+        href="/admin"
+        prefetch={false}
+        className="-mt-3 -ml-2 inline-flex min-h-11 items-center gap-1 rounded-lg pr-3 pl-1 font-medium text-ink-2 transition-colors hover:bg-well hover:text-ink"
+      >
+        <ChevronLeft aria-hidden className="size-5" strokeWidth={1.5} />
+        All dealers
+      </Link>
+      <h1 className={`${PAGE_TITLE} mt-2`}>{dealer.name}</h1>
+      <p className="mt-1 text-ink-2">Times are the dealership&apos;s, in {dealer.address.city}</p>
+      <h2 className={`${SECTION_TITLE} mt-8 mb-2`}>Leads</h2>
+      <LeadList {...list} isFirstPage={before === undefined} dealer={dealer} path={`/admin/dealers/${slug}`} />
+      <h2 className={`${SECTION_TITLE} mt-14 mb-2`}>Inventory imports</h2>
+      <ImportTable runs={imports} timeZone={dealer.timeZone} now={new Date()} />
+    </Shell>
+  );
+}

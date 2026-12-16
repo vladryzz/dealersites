@@ -1,25 +1,37 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { isPlatformHost, isPlatformPath, PLATFORM_PATH_HEADER } from "@/auth/platform";
 import { resolveDealer } from "@/dealers";
 
+const notFound = () => new NextResponse("Not found", { status: 404 });
+
+/** Passes the request on with the headers our pages trust. Whatever the client sent in them is gone. */
+function pass(request: NextRequest, trusted: Record<string, string> = {}) {
+  const headers = new Headers(request.headers);
+  headers.delete("x-dealer-slug");
+  headers.delete(PLATFORM_PATH_HEADER);
+  for (const [name, value] of Object.entries(trusted)) headers.set(name, value);
+  return NextResponse.next({ request: { headers } });
+}
+
 export function middleware(request: NextRequest) {
+  const { pathname, search } = request.nextUrl;
   // The scheduler calls a host that is not a dealer domain; the route checks CRON_SECRET itself.
   // This is the only path exempt from host resolution.
-  if (request.nextUrl.pathname.startsWith("/api/cron/")) {
-    const requestHeaders = new Headers(request.headers);
-    requestHeaders.delete("x-dealer-slug");
-    return NextResponse.next({ request: { headers: requestHeaders } });
+  if (pathname.startsWith("/api/cron/")) return pass(request);
+
+  const host = request.headers.get("host") ?? "";
+  if (isPlatformHost(host)) {
+    // The login sends whoever is signed in already to their start page.
+    if (pathname === "/") return NextResponse.redirect(new URL("/login", request.url), 307);
+    return isPlatformPath(pathname) ? pass(request, { [PLATFORM_PATH_HEADER]: pathname + search }) : notFound();
   }
 
-  const dealer = resolveDealer(request.headers.get("host") ?? "");
-  if (!dealer) return new NextResponse("Not found", { status: 404 });
+  const dealer = resolveDealer(host);
+  if (!dealer || isPlatformPath(pathname)) return notFound();
 
-  const target = dealer.redirects[request.nextUrl.pathname];
+  const target = dealer.redirects[pathname];
   if (target) return NextResponse.redirect(new URL(target, request.url), 301);
-
-  // Overwrites any x-dealer-slug the client sent, so a visitor can't pick a dealer.
-  const requestHeaders = new Headers(request.headers);
-  requestHeaders.set("x-dealer-slug", dealer.slug);
-  return NextResponse.next({ request: { headers: requestHeaders } });
+  return pass(request, { "x-dealer-slug": dealer.slug });
 }
 
 export const config = {

@@ -1,14 +1,18 @@
 import type { Metadata } from "next";
 import { Geist } from "next/font/google";
 import type { CSSProperties } from "react";
-import { currentDealer } from "@/dealers";
+import { siteDealer } from "@/dealers";
 import { accentTheme, siteUrl } from "@/dealers/format";
 import "./globals.css";
 
 const geist = Geist({ variable: "--font-geist-sans", subsets: ["latin"] });
 
+/** For the platform's own pages, which belong to no dealer's site. */
+const PLATFORM_ACCENT = "#e8590c";
+
 export async function generateMetadata(): Promise<Metadata> {
-  const dealer = await currentDealer();
+  const dealer = await siteDealer();
+  if (!dealer) return { title: { default: "Dealer portal", template: "%s | Dealer portal" }, robots: { index: false } };
   return {
     metadataBase: new URL(siteUrl(dealer)),
     title: { default: dealer.name, template: `%s | ${dealer.name}` },
@@ -17,7 +21,7 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
-  const { light, dark } = accentTheme((await currentDealer()).brand.accent);
+  const { light, dark } = accentTheme((await siteDealer())?.brand.accent ?? PLATFORM_ACCENT);
   const accentVariables = {
     "--dealer-accent-light": light.fill,
     "--dealer-accent-light-ink": light.ink,

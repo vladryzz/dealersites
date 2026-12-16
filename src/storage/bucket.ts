@@ -24,10 +24,10 @@ function getClient(): S3Client {
   return client;
 }
 
-/** Reads one object from the private bucket as UTF-8 text. */
-export async function getObjectText(key: string): Promise<string> {
-  const bucket = bucketName();
-  const res = await getClient().send(new GetObjectCommand({ Bucket: bucket, Key: key }));
+/** Reads one object from the private bucket as UTF-8 text, within `timeoutMs` if that is given. */
+export async function getObjectText(key: string, timeoutMs?: number): Promise<string> {
+  const command = new GetObjectCommand({ Bucket: bucketName(), Key: key });
+  const res = await getClient().send(command, timeoutMs ? { abortSignal: AbortSignal.timeout(timeoutMs) } : {});
   if (!res.Body) throw new Error(`Object "${key}" is empty`);
   return res.Body.transformToString("utf-8");
 }

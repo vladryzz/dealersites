@@ -16,6 +16,8 @@
   --ink-2: #5f5a51;
   /* Only for errors. */
   --bad: #c0392b;
+  /* Only for what is late but still being tried. */
+  --warn: #85560f;
   /* Warm charcoal that stays dark in both themes, and the text on it. */
   --deep: #1b1916;
   --on-deep: #efede8;
@@ -35,6 +37,7 @@
     --ink: #efede8;
     --ink-2: #a39e94;
     --bad: #ff6b5e;
+    --warn: #e2b04a;
     --deep: #0f0e0c;
     --accent: var(--dealer-accent-dark);
     --accent-ink: var(--dealer-accent-dark-ink);
@@ -51,6 +54,7 @@
   --color-ink: var(--ink);
   --color-ink-2: var(--ink-2);
   --color-bad: var(--bad);
+  --color-warn: var(--warn);
   --color-deep: var(--deep);
   --color-on-deep: var(--on-deep);
   --color-on-deep-2: var(--on-deep-2);
