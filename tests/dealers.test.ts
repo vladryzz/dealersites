@@ -62,6 +62,13 @@ describe("dealer config", () => {
     for (const name of found) expect(allowed).toContain(name);
     expect(subject + body).not.toMatch(/\$|%|\bapr\b|\bfinanc|\bavailable\b|\bguarantee/i);
   });
+  test("every dealer's reply template is signed with name, phone and address", () => {
+    for (const { slug, replyTemplate } of allDealers()) {
+      for (const placeholder of ["{dealerName}", "{phone}", "{address}"]) {
+        expect(replyTemplate.body, slug).toContain(placeholder);
+      }
+    }
+  });
   test("schema rejects an unknown template placeholder", () => {
     const d = structuredClone(getDealer("aamotorpdx"));
     d.replyTemplate.body = "Hi {firstName}, your {price} is ready";

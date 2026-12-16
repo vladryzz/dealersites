@@ -62,14 +62,17 @@ export const aamotorpdx: DealerConfig = {
   ],
   redirects: {},
   // OWNER REVIEW. No price, financing terms or availability promise belongs here.
+  // {vehicle} is a whole phrase: "the 2020 Honda Civic EX", "your 2015 Ford Focus", "your message"
+  // or "your credit application". A line about a sold car is added after the paragraph that has it.
   replyTemplate: {
-    subject: "Thanks for your interest in {vehicle}",
+    subject: "About {vehicle}",
     body:
       "Hi {firstName},\n\n" +
-      "Thanks for reaching out to {dealerName} about the {vehicle}. " +
-      "Someone from our team will follow up with you personally.\n\n" +
-      "You are welcome to call us at {phone} or stop by.\n\n" +
-      "{dealerName}\n{address}\nHours: {hours}",
+      "This is {dealerName}, writing back about {vehicle}. We received what you sent, " +
+      "and someone from our team will read it and follow up with you personally.\n\n" +
+      "If you would rather talk to someone, please call us at {phone} or stop by. " +
+      "Our hours are {hours}.\n\n" +
+      "Thank you,\n{dealerName}\n{phone}\n{address}",
   },
   smsEnabled: false,
 };

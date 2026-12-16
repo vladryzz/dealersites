@@ -101,3 +101,14 @@ export async function getVehicle(dealerSlug: string, slug: string): Promise<Publ
   const matches = vehicles.filter((v) => vinPart === vinEnding(v.vin) || vinPart === vinText(v.vin));
   return matches.length === 1 ? matches[0] : null;
 }
+
+/** Up to 3 other listed cars of the same type from the same dealer, nearest in price first. */
+export async function similarVehicles(vehicle: Vehicle): Promise<PublicVehicle[]> {
+  // A price of 0 is unknown: such a car comes last, and without our own price none is nearer.
+  const distance = (price: number) =>
+    vehicle.price === 0 ? 0 : price === 0 ? Number.MAX_SAFE_INTEGER : Math.abs(price - vehicle.price);
+  return (await listVehicles(vehicle.dealerSlug, { type: vehicle.bodyType }))
+    .filter((v) => v.id !== vehicle.id)
+    .sort((a, b) => distance(a.price) - distance(b.price))
+    .slice(0, 3);
+}
