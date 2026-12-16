@@ -352,7 +352,7 @@ describe("a step that fails", () => {
     const { id } = await newLead();
     await processLead(id, { claude: fakeClaude().claude });
     expect(provider.steps).toEqual(["reply", "alert"]);
-    expect(provider.step("alert").text).toContain("NOT IN DEALERCENTER");
+    expect(provider.step("alert").text).toContain("We could not confirm that DealerCenter got this lead.");
     expect(provider.step("alert").text).not.toContain("NOT ANSWERED");
     const first = await read(id);
     expect(first).toMatchObject({ replyStatus: "SENT", adfStatus: "PENDING", dealerAlertStatus: "SENT", lastError: "adf:resend_500" });

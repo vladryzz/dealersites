@@ -47,7 +47,7 @@ function carSection(lead: Lead, vehicle: Vehicle | null): { title: string; text:
  * application holds, so a lead is never lost even if the reply and DealerCenter both failed.
  */
 export function buildAlert({ lead, vehicle, dealer, willRetry }: {
-  /** With the state its reply and ADF have now. */
+  /** With the state its reply and ADF have now. An ADF text that is still kept may have been delivered. */
   lead: Lead;
   vehicle: Vehicle | null;
   dealer: DealerConfig;
@@ -68,7 +68,9 @@ export function buildAlert({ lead, vehicle, dealer, willRetry }: {
           : "NOT ANSWERED: The shopper has NOT been answered yet."
       } Please contact them yourself.${willRetry ? " We will keep trying to send the automatic reply." : ""}`,
     lead.adfStatus !== "SENT" &&
-      `NOT IN DEALERCENTER: DealerCenter has NOT received this lead. ${willRetry ? "We will keep trying. If it isn't there in two hours, please add it yourself." : "Please add it yourself."}`,
+      (lead.adfText !== null
+        ? `NOT CONFIRMED: We could not confirm that DealerCenter got this lead. ${willRetry ? "We will keep trying for up to two hours. " : ""}Please look in DealerCenter before you add it yourself.`
+        : `NOT IN DEALERCENTER: DealerCenter has NOT received this lead. ${willRetry ? "We will keep trying. If it isn't there in two hours, please add it yourself." : "Please add it yourself."}`),
     `Press Reply to write to the shopper at ${lead.email}.`,
     section(
       "CONTACT",

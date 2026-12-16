@@ -329,6 +329,8 @@ describe("the request", () => {
 
   test.each([
     ["DOB 1/2/1980\n503-555-0188 call me", "DOB [date removed]\n[number removed] call me"],
+    ["born January 2, 1980 555-0188", "born [date removed] [number removed]"],
+    ["birthday 1980 555-0188", "[date removed] [number removed]"],
     ["born in 1980 503-555-0188", "[date removed] [number removed]"],
     ["It's my wife's birthday, call 503-555-0188", "It's my wife's birthday, call [number removed]"],
     ["A birthday gift for my wife, is the 2020 Honda Civic still there?", "A birthday gift for my wife, is the 2020 Honda Civic still there?"],

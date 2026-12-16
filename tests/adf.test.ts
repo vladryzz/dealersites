@@ -142,6 +142,7 @@ describe("messageForDealer", () => {
     "I was born 2 drive the 2020 Civic.",
     "Zip 972661234", "My zip code is 972661234.", "ZIP+4: 972661234", "Stock number 123456789", "stock #123456789", "Stock: 123456789",
     "Zip 97266-1234", "It has 98,400 miles.",
+    "BMW 328 - 06/2012", "It costs $12,500. 12/2026 works too.",
   ])("keeps %j as it is", (message) => expect(cleaned(message)).toBe(message));
 
   test.each([
@@ -164,6 +165,13 @@ describe("messageForDealer", () => {
     ["SSN123 45 6789", "SSN[number removed]"],
     ["SSN/DOB 123-45-6789 1/2/1980", "SSN/[date removed]"],
     ["zip 123-45-6789", "zip [number removed]"],
+    ["SSN 123.45.6789", "SSN [number removed]"],
+    ["SSN 123\u201145\u20116789", "SSN [number removed]"],
+    ["SSN 123\u201345-6789", "SSN [number removed]"],
+    ["bday 3/4/1975", "[date removed]"],
+    ["Date-of-birth 3/4/1975", "[date removed]"],
+    ["DOBs 3/4/1975", "[date removed]"],
+    ["date  of  birth 3/4/1975", "[date removed]"],
   ])("cleans %j", (message, expected) => expect(cleaned(message)).toBe(expected));
 
   test.each([
@@ -173,6 +181,17 @@ describe("messageForDealer", () => {
     ["born in 1980 (503) 555-0100", "[date removed] (503) 555-0100"],
     ["DOB January 2, 1980\n12/20 works for me", "[date removed]\n12/20 works for me"],
     ["birthday January 2 503-555-0100", "[date removed] 503-555-0100"],
+    ["DOB 1/2/1980 555-0100", "[date removed] 555-0100"],
+    ["DOB 1/2/1980\n5550100", "[date removed]\n5550100"],
+    ["born January 2, 1980 555-0100", "[date removed] 555-0100"],
+    ["birthday 1980 555-0100", "[date removed] 555-0100"],
+    ["DOB\nJanuary 1980 555-0100", "[date removed] 555-0100"],
+    ["DOB 1/2/1980 1-503-555-0100", "[date removed] 1-503-555-0100"],
+    ["DOB 1/2/1980 1 (503) 555-0100", "[date removed] 1 (503) 555-0100"],
+    ["born January 2 1-503-555-0100", "[date removed] 1-503-555-0100"],
+    ["DOB January 2 1(503) 555-0100", "[date removed] 1(503) 555-0100"],
+    ["DOB January 2 15035550100", "[date removed] 15035550100"],
+    ["DOB 010280 2015 Focus", "[date removed] 2015 Focus"],
     ["DOB 2 Jan 1980 2020 Civic please", "[date removed] 2020 Civic please"],
   ])("stops after one date in %j", (message, expected) => expect(cleaned(message)).toBe(expected));
 });

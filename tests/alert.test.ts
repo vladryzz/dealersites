@@ -95,4 +95,11 @@ describe("buildAlert", () => {
     expect(text).toContain("We could not confirm that the shopper got our reply.");
     expect(text).not.toContain("NOT been answered");
   });
+
+  test("after an unclear ADF failure it asks to look in DealerCenter first", () => {
+    const { text } = alert("CONTACT", { adfStatus: "PENDING", adfText: "<adf/>" });
+    expect(text).toContain("We could not confirm that DealerCenter got this lead.");
+    expect(text).toContain("Please look in DealerCenter before you add it yourself.");
+    expect(text).not.toContain("has NOT received");
+  });
 });

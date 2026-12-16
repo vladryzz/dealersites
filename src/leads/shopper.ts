@@ -136,8 +136,12 @@ const WHOLE_DATE =
   `|\\b(?:the\\s+)?${DAY}[\\s/.-]*${OF}${MONTH}[\\s,/-]*(?:of\\s+)?${MONTH_YEAR}`;
 const DATES = new RegExp(WHOLE_DATE, "gi");
 
+/**
+ * US area codes and exchanges start at 2, so "010280 2015" is a date and a car. The "1" before them needs
+ * a separator, a bracket or all ten digits: "1980 555-0100" is a year and a phone number.
+ */
 const NOT_A_PHONE =
-  `(?!(?:1${SEP}*)?\\(?\\d{3}\\)?${SEP}*\\d{3}${SEP}*\\d{4}(?!\\d)|\\d{3}${SEP}\\d{4}(?!\\d))`;
+  `(?!(?:1(?:${SEP}+|(?=\\(|\\d{10}(?!\\d))))?\\(?[2-9]\\d\\d\\)?${SEP}*[2-9]\\d\\d${SEP}*\\d{4}(?!\\d)|\\d{3}${SEP}\\d{4}(?!\\d))`;
 /** Between the parts of a date, on one line. */
 const GAP = "[^\\S\\n]*[./,'’–—-]?[^\\S\\n]*['’]?";
 const DAY_OR_MONTH = `\\d{1,2}(?!\\d)(?:\\s?(?:st|nd|rd|th)\\b)?`;
@@ -155,11 +159,11 @@ const WORDS_BETWEEN = `(?:${MONTH}|\\[number removed\\]|[^\\n.!?\\d[]){0,30}?`;
 
 const BIRTH_DATES = new RegExp(
   // "Date of birth": any date or number soon after it.
-  `\\b(?:dob|d\\.o\\.b\\.?|date of birth|birth ?date)(?![a-z])[\\s:.=(–—-]*${WORDS_BETWEEN}${ONE_DATE}` +
+  `\\b(?:dobs?|d\\.o\\.b\\.?|date(?:[^\\S\\n]+|-)of(?:[^\\S\\n]+|-)birth|birth ?date)(?![a-z])[\\s:.=(–—-]*${WORDS_BETWEEN}${ONE_DATE}` +
     // "Birthday" is also said of a gift or a party, so only a whole date counts unless it follows directly.
-    `|\\bbirth ?day(?![a-z])${WORDS_BETWEEN}(?:${WHOLE_DATE})` +
+    `|\\b(?:birth ?day|bday)(?![a-z])${WORDS_BETWEEN}(?:${WHOLE_DATE})` +
     // "Born to drive, is the 2020 Civic for sale?" has no date.
-    "|\\b(?:born|birth ?day)(?![a-z])(?:['’]s)?[\\s:=(–—-]*(?:(?:on|in|around|about|the|is|was)[\\s:]+)*" +
+    "|\\b(?:born|birth ?day|bday)(?![a-z])(?:['’]s)?[\\s:=(–—-]*(?:(?:on|in|around|about|the|is|was)[\\s:]+)*" +
     `(?:${MONTH}[\\s,/–—-]*(?:of\\s+|the\\s+)?(?:[a-z-]+,?\\s+(?=${FULL_YEAR}))?['’]?(?=\\d)` +
     `|(?=${FULL_YEAR}(?!\\d)|\\d{6,8}(?!\\d)|\\d{1,2}(?:st|nd|rd|th)\\b|\\d{1,2}[\\s/.,–—-]*${OF}(?:\\d|${MONTH}))|['’](?=\\d\\d(?!\\d)))` +
     ONE_DATE,
@@ -169,8 +173,14 @@ const BIRTH_DATES = new RegExp(
 /** Removes dates of birth: those that come with a word that says so. Any other date stays. */
 export const removeBirthDates = (text: string) => text.replace(BIRTH_DATES, "[date removed]");
 
-/** A Social Security number in three groups, also as "123 - 45 - 6789". */
-export const GROUPED_SSN = /(?<!\d)\d{3}[\s./–—-]{1,5}\d{2}[\s./–—-]{1,5}\d{4}(?!\d)/g;
+const SPACE = "[^\\S\\n]";
+/** Dashes include the non-breaking hyphen and its relatives. */
+const SSN_SEPARATORS = ["[-\\u2010-\\u2014]", "\\.", "/"].map((mark) => `${SPACE}*${mark}${SPACE}*`);
+/** A Social Security number in three groups, also as "123 - 45 - 6789", with the same separator twice. */
+export const GROUPED_SSN = new RegExp(
+  `(?<!\\d)\\d{3}(?:${[...SSN_SEPARATORS, `${SPACE}+`].map((between) => `${between}\\d{2}${between}`).join("|")})\\d{4}(?!\\d)`,
+  "g",
+);
 
 /** The shopper's own address, also with spaces in it or with "[at]" and "dot" written out. */
 function emailPattern(email: string): RegExp {
