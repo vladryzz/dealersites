@@ -565,23 +565,69 @@ describe("a flood", () => {
       return saved;
     }) as never);
     const input = lead();
-    await consoleOf(async () => expect(await submitLead(input)).toEqual({ ok: false, errors: { form: UNCONFIRMED } }));
+    await startCounting(40 * MINUTE);
+    const output = await consoleOf(async () => expect(await submitLead(input)).toEqual({ ok: false, errors: { form: UNCONFIRMED } }));
+    expect(output).toContain("Lead not confirmed");
+    expect(output).not.toMatch(/could not be saved|refused/);
     const again = await submitLead(input);
     expect(again).toMatchObject({ ok: true, held: false });
     await runAfter();
     expect(provider.steps).toEqual(["reply", "adf", "alert"]);
     expect(await prisma.lead.count()).toBe(1);
+    // It was saved, so nothing was refused.
+    expect(await prisma.refusedForms.count()).toBe(0);
   }, 20_000);
 
-  test("an application whose saving never ends leaves its scan to nobody", async () => {
+  test("a form that took too long and was not saved counts as refused once that is known", async () => {
+    await startCounting(60 * MINUTE);
     const real = prisma.$transaction.bind(prisma) as (...args: unknown[]) => Promise<unknown>;
-    vi.spyOn(prisma, "$transaction").mockReturnValueOnce(new Promise(() => {}) as never).mockImplementation(real as never);
-    await consoleOf(async () => expect((await submitCreditApp(finance({ idScan: scans.jpeg() }))).ok).toBe(false));
-    vi.restoreAllMocks();
-    // Side by side, as Next does it: one of them waits for the saving.
-    for (const [task] of after.mock.calls.splice(0)) void task();
-    await vi.waitFor(() => expect(bucket.objects.size).toBe(0));
-    await vi.waitFor(async () => expect(await prisma.idScanUpload.count()).toBe(0));
+    let fail = () => {};
+    vi.spyOn(prisma, "$transaction")
+      .mockReturnValueOnce(new Promise((_, reject) => void (fail = () => reject(new Error("gone")))) as never)
+      .mockImplementation(real as never);
+    const output = await consoleOf(async () => {
+      expect(await submitLead(lead())).toEqual({ ok: false, errors: { form: UNCONFIRMED } });
+      expect(await prisma.refusedForms.count()).toBe(0);
+      fail();
+      await runAfter();
+    });
+    expect(output).toContain("Forms refused");
+    expect(await prisma.refusedForms.findMany()).toMatchObject([{ rule: "BUSY", forms: 1 }]);
+  }, 20_000);
+
+  test("an application that is saved late keeps its scan: nothing is deleted before the saving is over", async () => {
+    const real = prisma.$transaction.bind(prisma) as (...args: unknown[]) => Promise<unknown>;
+    let save = () => {};
+    // As if the database took its time before it began.
+    vi.spyOn(prisma, "$transaction")
+      .mockImplementationOnce(((...args: unknown[]) => new Promise((resolve, reject) => void (save = () => real(...args).then(resolve, reject)))) as never)
+      .mockImplementation(real as never);
+    await consoleOf(async () => {
+      expect((await submitCreditApp(finance({ idScan: scans.jpeg() }))).ok).toBe(false);
+      // Side by side, as Next does it.
+      const rest = Promise.all(after.mock.calls.splice(0).map(([task]) => task()));
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect([bucket.objects.size, await prisma.idScanUpload.count()]).toEqual([1, 1]);
+      save();
+      await rest;
+    });
+    const { idScanKey } = await prisma.creditApp.findFirstOrThrow();
+    expect([...bucket.objects.keys()]).toEqual([idScanKey]);
+    expect(await prisma.idScanUpload.count()).toBe(0);
+  }, 20_000);
+
+  test("an application whose saving fails late leaves no scan behind", async () => {
+    const real = prisma.$transaction.bind(prisma) as (...args: unknown[]) => Promise<unknown>;
+    let fail = () => {};
+    vi.spyOn(prisma, "$transaction")
+      .mockReturnValueOnce(new Promise((_, reject) => void (fail = () => reject(new Error("gone")))) as never)
+      .mockImplementation(real as never);
+    await consoleOf(async () => {
+      expect((await submitCreditApp(finance({ idScan: scans.jpeg() }))).ok).toBe(false);
+      const rest = Promise.all(after.mock.calls.splice(0).map(([task]) => task()));
+      fail();
+      await rest;
+    });
     expect([bucket.objects.size, await prisma.idScanUpload.count(), await prisma.creditApp.count()]).toEqual([0, 0, 0]);
   }, 20_000);
 

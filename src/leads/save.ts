@@ -5,7 +5,7 @@ import type { DealerConfig } from "@/dealers";
 import { Prisma, type HoldReason, type RefusalRule } from "@/generated/prisma/client";
 import { FORM_LIMITS_MS, FORM_PLACES, LEAD_LIMITS } from "./limits";
 import { processLead } from "./process";
-import { noteRefusal } from "./refusals";
+import { countRefusal, noteRefusal } from "./refusals";
 import { inTurn, TOO_BUSY, TOO_LATE } from "./turns";
 
 // Saving a lead, shared by every form. Not in submit.ts: whatever that file exports can be called by anyone.
@@ -105,9 +105,9 @@ export const unconfirmed = (dealer: DealerConfig) => ({
 });
 
 /** The log of every form that may or may not have been saved. Never the error: Prisma's messages can quote what the visitor typed. */
-const logUnsure = ({ dealer }: SentForm, code: string) => console.error("Lead could not be saved", { dealer: dealer.slug, code });
+const logUnsure = ({ dealer }: SentForm, code: string) => console.error("Lead not confirmed", { dealer: dealer.slug, code });
 
-type Early = { answer: SaveResult; isUnsure?: boolean } | { answer?: undefined; heldReason: HoldReason | null };
+type Early = { answer: SaveResult; isBusy?: boolean } | { answer?: undefined; heldReason: HoldReason | null };
 
 /**
  * What is known about a form before it is saved: the answer if it is refused as things are now. Takes no
@@ -122,7 +122,7 @@ async function checkEarly(form: SentForm, { alsoUsed = false } = {}): Promise<Ea
     return { earlier, refusedBy, heldReason };
   });
   if (early === TOO_LATE) logUnsure(form, "timeout");
-  if (early === TOO_BUSY || early === TOO_LATE) return { answer: refuse(form, "BUSY"), isUnsure: true };
+  if (early === TOO_BUSY || early === TOO_LATE) return { answer: refuse(form, "BUSY"), isBusy: true };
   if (early.earlier) return { answer: early.earlier };
   if (early.refusedBy) return { answer: refuse(form, early.refusedBy) };
   return { heldReason: early.heldReason };
@@ -136,21 +136,24 @@ type LeadData = Omit<Prisma.LeadUncheckedCreateInput, "dealerSlug" | "idempotenc
 /**
  * Saves a form as a lead, once, and has it processed after the response unless it is held.
  * `leadData` runs inside the transaction, so whatever it or the lead's nested rows write is saved with
- * the lead or not at all. `isUnsure` if the answer is `unconfirmed`: it may be saved all the same.
+ * the lead or not at all. `settled` if the answer is `unconfirmed`: the form may be saved all the same, and
+ * once that has ended nothing of this attempt is running any more.
  */
 export async function saveOnce(
   form: SentForm,
   leadData: (tx: Prisma.TransactionClient) => Promise<LeadData>,
-): Promise<{ result: SaveResult; isNew: boolean; isUnsure?: boolean }> {
+): Promise<{ result: SaveResult; isNew: boolean; settled?: Promise<unknown> }> {
   const { dealer, email, visitorKey } = form;
   let saving: Promise<Saved> | undefined;
   const unsure = (code: string) => {
     logUnsure(form, code);
-    if (saving) after(() => processIfSaved(form, saving!));
+    const settled = Promise.resolve(saving).catch(() => {});
+    if (saving) after(() => settled.then(() => finishUnsure(form, { isTimeout: code === "timeout" })));
+    return { result: { ok: false, errors: unconfirmed(dealer) } as const, isNew: false, settled };
   };
   try {
     const early = await checkEarly(form);
-    if (early.answer) return { result: early.answer, isNew: false, isUnsure: early.isUnsure };
+    if (early.answer) return { result: early.answer, isNew: false, ...(early.isBusy && { settled: Promise.resolve() }) };
     // One lead at a time per dealer, so simultaneous ones can't all pass the same count. First by a line on
     // this server, then by a lock for all servers: so at most one connection of ours waits for a dealer.
     const terms = { places: FORM_PLACES.save, patienceMs: FORM_LIMITS_MS.place, workMs: FORM_LIMITS_MS.save, isFirst: early.heldReason === null };
@@ -177,9 +180,11 @@ export async function saveOnce(
       );
       return saving;
     });
-    if (saved === TOO_LATE) unsure("timeout");
-    if (saved === TOO_LATE || saved === TOO_BUSY) return { result: refuse(form, "BUSY"), isNew: false, isUnsure: true };
-    if ("refusedBy" in saved) return { result: refuse(form, saved.refusedBy), isNew: false, isUnsure: saved.refusedBy === "BUSY" };
+    if (saved === TOO_LATE) return unsure("timeout");
+    if (saved === TOO_BUSY) return { result: refuse(form, "BUSY"), isNew: false, settled: Promise.resolve() };
+    if ("refusedBy" in saved) {
+      return { result: refuse(form, saved.refusedBy), isNew: false, ...(saved.refusedBy === "BUSY" && { settled: Promise.resolve() }) };
+    }
     const { result, isNew } = saved;
     if (isNew && result.ok && !result.lead.heldReason) after(() => processLead(result.lead.id));
     return saved;
@@ -190,16 +195,19 @@ export async function saveOnce(
       const earlier = await alreadyUsed(prisma, form).catch(() => undefined);
       if (earlier) return { result: earlier, isNew: false };
     }
-    unsure(code ?? "unknown");
-    return { result: { ok: false, errors: unconfirmed(dealer) }, isNew: false, isUnsure: true };
+    return unsure(code ?? "unknown");
   }
 }
 
 type Saved = { result: SaveResult; isNew: boolean } | { refusedBy: RefusalRule };
 
-/** After an answer that couldn't confirm anything: the shopper of a lead that was saved all the same gets the reply in time. */
-async function processIfSaved(form: SentForm, saving: Promise<Saved>): Promise<void> {
-  await saving.catch(() => {});
-  const saved = await alreadyUsed(prisma, form).catch(() => undefined);
+/**
+ * After an answer that couldn't confirm anything, once the saving has ended. A lead that was saved all the
+ * same is processed, so its shopper gets the reply in time. If it took too long and wasn't saved, it was refused.
+ */
+async function finishUnsure(form: SentForm, { isTimeout }: { isTimeout: boolean }): Promise<void> {
+  const saved = await alreadyUsed(prisma, form).catch(() => null);
   if (saved?.ok && !saved.lead.heldReason) await processLead(saved.lead.id);
+  // Null: we can't tell, so it isn't called refused.
+  if (saved === undefined && isTimeout) await countRefusal(form.dealer.slug, "BUSY");
 }

@@ -18,10 +18,21 @@ const uncounted = new Map<string, Refusals>();
 const unlogged = new Map<string, { forms: number; lastAt: number }>();
 let isWriting = false;
 
+/** Counts it after the response. */
 export function noteRefusal(dealerSlug: string, rule: RefusalRule): void {
+  note(dealerSlug, rule);
+  after(writeRefusals);
+}
+
+/** Counts it now, for whoever runs after the response already. */
+export function countRefusal(dealerSlug: string, rule: RefusalRule): Promise<void> {
+  note(dealerSlug, rule);
+  return writeRefusals();
+}
+
+function note(dealerSlug: string, rule: RefusalRule) {
   keep({ dealerSlug, hour: new Date(Math.floor(Date.now() / HOUR_MS) * HOUR_MS), rule, forms: 1 });
   log(dealerSlug, rule, `${dealerSlug}:${rule}`);
-  after(writeRefusals);
 }
 
 function keep(refusals: Refusals) {

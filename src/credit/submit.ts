@@ -81,7 +81,7 @@ async function submit(input: CreditAppInput, dealer: DealerConfig): Promise<Subm
     authorization: { text: details.authorization, agreedAt: new Date(now).toISOString() },
   };
   const encrypted = encryptPII(stored, { kind: "credit-app", ...owner });
-  const { result, isNew, isUnsure } = await saveOnce(form, async (tx) => {
+  const { result, isNew, settled } = await saveOnce(form, async (tx) => {
     // Fails if the purge took the upload for a stray one.
     if (idScanKey) await tx.idScanUpload.delete({ where: { key: idScanKey } });
     return {
@@ -96,8 +96,9 @@ async function submit(input: CreditAppInput, dealer: DealerConfig): Promise<Subm
       discardUpload(idScanKey).then(() => {}, (error) => {
         console.error("ID scan left for the purge", { creditApp: creditAppId, code: errorCode(error) });
       });
-    // The database is slow or gone, and the visitor has waited long enough.
-    if (isUnsure) after(discard);
+    // The database is slow or gone, and the visitor has waited long enough. An application that is still
+    // being saved needs its scan. Should the host stop us first, the purge deletes what nobody holds.
+    if (settled) after(() => settled.then(discard));
     else await discard();
   }
   return submitResult(result);

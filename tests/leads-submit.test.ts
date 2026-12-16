@@ -326,7 +326,7 @@ describe("when the database fails", () => {
     broken.mockRestore();
     log.mockRestore();
     expect(errors.form).toContain(PHONE);
-    expect(logged).toContain("Lead could not be saved");
+    expect(logged).toContain("Lead not confirmed");
     expect(logged).not.toMatch(/testy/i);
   });
 });
