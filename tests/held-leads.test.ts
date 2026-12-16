@@ -41,7 +41,7 @@ const { purgeCreditApps } = await import("@/credit/purge");
 const { processLead } = await import("@/leads/process");
 const { retryDueLeads } = await import("@/leads/retry");
 const { sendHeldNotices } = await import("@/leads/held-notice");
-const { noteRefusal } = await import("@/leads/refusals");
+const { MOST_UNCOUNTED, noteRefusal } = await import("@/leads/refusals");
 const { saveOnce } = await import("@/leads/save");
 const { START } = await import("@/leads/form");
 type SentForm = import("@/leads/save").SentForm;
@@ -464,6 +464,8 @@ describe("a flood", () => {
   const contact = async () => ({ type: "CONTACT" as const, firstName: "Testy", lastName: "McSample" });
   const spam = (extra = {}) => lead({ website: "x", email: `${randomUUID()}@example.com`, ...extra });
 
+  const UNCONFIRMED = `We couldn't confirm that we got this. Please send it again in a minute, or call us at ${PHONE}.`;
+
   /** Earlier tests had refusals too. Counts them, and goes to a time when the log says the same thing again. */
   async function startCounting(later: number) {
     await consoleOf(async () => noteRefusal(DEALER, "BUSY"));
@@ -531,7 +533,7 @@ describe("a flood", () => {
       run({ $queryRaw: async () => [{ isOurs: false }] })) as never);
     const output = await consoleOf(async () => {
       const result = await submitLead(lead());
-      expect(result).toEqual({ ok: false, errors: { form: `We're very busy online right now, so this was not saved. Please send it again in a minute, or call us at ${PHONE}.` } });
+      expect(result).toEqual({ ok: false, errors: { form: UNCONFIRMED } });
       await runAfter();
     });
     expect(output).toContain("busy");
@@ -540,6 +542,82 @@ describe("a flood", () => {
     expect(await prisma.lead.count()).toBe(0);
     expect(await prisma.refusedForms.findMany()).toMatchObject([{ rule: "BUSY", forms: 1 }]);
   });
+
+  test.each(["$queryRaw", "$transaction"] as const)("forms whose %s never ends are answered in time, and the next one is saved", async (call) => {
+    const spy = vi.spyOn(prisma, call).mockReturnValue(new Promise(() => {}) as never);
+    const start = Date.now();
+    const output = await consoleOf(async () => {
+      const answers = await Promise.all(Array.from({ length: 3 }, () => submitLead(lead({ email: `${randomUUID()}@example.com` }))));
+      for (const answer of answers) expect(answer).toEqual({ ok: false, errors: { form: UNCONFIRMED } });
+    });
+    expect(Date.now() - start).toBeLessThan(10 * SECOND);
+    expect(output).toContain("timeout");
+    spy.mockRestore();
+    expect(await outcomeOf(lead())).toBe("sent");
+    expect(await prisma.lead.count()).toBe(1);
+  }, 20_000);
+
+  test("a lead that is saved after the shopper got an answer is still processed, and sent again it is the same lead", async () => {
+    const real = prisma.$transaction.bind(prisma) as (run: unknown, options: unknown) => Promise<unknown>;
+    vi.spyOn(prisma, "$transaction").mockImplementationOnce((async (run: unknown, options: unknown) => {
+      const saved = await real(run, options);
+      await new Promise((resolve) => setTimeout(resolve, 5 * SECOND));
+      return saved;
+    }) as never);
+    const input = lead();
+    await consoleOf(async () => expect(await submitLead(input)).toEqual({ ok: false, errors: { form: UNCONFIRMED } }));
+    const again = await submitLead(input);
+    expect(again).toMatchObject({ ok: true, held: false });
+    await runAfter();
+    expect(provider.steps).toEqual(["reply", "adf", "alert"]);
+    expect(await prisma.lead.count()).toBe(1);
+  }, 20_000);
+
+  test("an application whose saving never ends leaves its scan to nobody", async () => {
+    const real = prisma.$transaction.bind(prisma) as (...args: unknown[]) => Promise<unknown>;
+    vi.spyOn(prisma, "$transaction").mockReturnValueOnce(new Promise(() => {}) as never).mockImplementation(real as never);
+    await consoleOf(async () => expect((await submitCreditApp(finance({ idScan: scans.jpeg() }))).ok).toBe(false));
+    vi.restoreAllMocks();
+    // Side by side, as Next does it: one of them waits for the saving.
+    for (const [task] of after.mock.calls.splice(0)) void task();
+    await vi.waitFor(() => expect(bucket.objects.size).toBe(0));
+    await vi.waitFor(async () => expect(await prisma.idScanUpload.count()).toBe(0));
+    expect([bucket.objects.size, await prisma.idScanUpload.count(), await prisma.creditApp.count()]).toEqual([0, 0, 0]);
+  }, 20_000);
+
+  test("refusals that can't be written are kept for the next time, in their own hour", async () => {
+    await startCounting(20 * MINUTE);
+    const upsert = vi.spyOn(prisma.refusedForms, "upsert").mockRejectedValue(Object.assign(new Error("x"), { code: "P1001" }));
+    const output = await consoleOf(async () => {
+      for (let i = 0; i < 3; i++) noteRefusal("another-dealer", "SAME_EMAIL");
+      await runAfter();
+      expect(await prisma.refusedForms.count()).toBe(0);
+      upsert.mockRestore();
+      vi.setSystemTime(Date.now() + HOUR);
+      noteRefusal("another-dealer", "SAME_EMAIL");
+      await runAfter();
+    });
+    expect(output).toContain("P1001");
+    const rows = await prisma.refusedForms.findMany({ orderBy: { hour: "asc" } });
+    expect(rows.map(({ forms }) => forms)).toEqual([3, 1]);
+    expect(rows[1].hour.getTime() - rows[0].hour.getTime()).toBe(HOUR);
+  });
+
+  test("a database that is gone for long doesn't fill the memory with refusals", async () => {
+    await startCounting(30 * MINUTE);
+    const upsert = vi.spyOn(prisma.refusedForms, "upsert").mockRejectedValue(Object.assign(new Error("x"), { code: "P1001" }));
+    await consoleOf(async () => {
+      for (let i = 0; i < MOST_UNCOUNTED + 50; i++) {
+        vi.setSystemTime(Date.now() + HOUR);
+        noteRefusal("another-dealer", "SAME_EMAIL");
+      }
+      upsert.mockRestore();
+      await runAfter();
+    });
+    // The newest ones: /admin shows the last 24 hours.
+    expect(await prisma.refusedForms.count()).toBe(MOST_UNCOUNTED);
+    expect(await prisma.refusedForms.count({ where: { hour: { gt: new Date(Date.now() - HOUR) } } })).toBe(1);
+  }, 20_000);
 
   test("refusals are counted by dealer, hour and rule, and a flood writes one line to the log", async () => {
     await startCounting(10 * MINUTE);
@@ -570,6 +648,14 @@ describe("the purge", () => {
     expect(await purgeCreditApps()).toMatchObject({ visitorKeys: 1, failed: 0 });
     const rows = await prisma.lead.findMany({ orderBy: { createdAt: "asc" }, select: { email: true, visitorKey: true } });
     expect(rows).toEqual([{ email: "old@example.com", visitorKey: null }, { email: "new@example.com", visitorKey: "counts" }]);
+  });
+
+  test("deletes the counts of refused forms after 30 days", async () => {
+    const hour = (daysAgo: number) => new Date(Math.floor((Date.now() - daysAgo * 24 * HOUR) / HOUR) * HOUR);
+    const row = { dealerSlug: DEALER, rule: "BUSY" as const, forms: 1 };
+    await prisma.refusedForms.createMany({ data: [{ ...row, hour: hour(31) }, { ...row, hour: hour(29) }] });
+    expect(await purgeCreditApps()).toMatchObject({ refusalCounts: 1, failed: 0 });
+    expect(await prisma.refusedForms.findMany()).toEqual([{ ...row, hour: hour(29) }]);
   });
 
   test("says so if it can't", async () => {

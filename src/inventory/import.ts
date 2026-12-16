@@ -1,10 +1,14 @@
 import { prisma } from "@/db/client";
+import { takeLock } from "@/db/lock";
 import type { VehicleInput } from "./feed";
 
 export type ImportResult = { ok: boolean; added: number; updated: number; sold: number; error?: string };
 
 /** A feed with fewer usable rows than this share of the listed count is treated as broken. */
 const MIN_FEED_SHARE = 0.5;
+
+/** An import takes a few seconds. This one is worth the wait, because the next comes in 3 hours. */
+const LOCK_PATIENCE_MS = 20_000;
 
 const COMPARED = [
   "stockNumber", "year", "make", "model", "trim", "price", "mileage", "bodyType",
@@ -60,7 +64,9 @@ export async function importInventory(
     const result = await prisma.$transaction(
       async (tx) => {
         // One import per dealer at a time, so overlapping runs can't fight over the same rows.
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"import-inventory:" + dealerSlug}))`;
+        if (!(await takeLock(tx, `import-inventory:${dealerSlug}`, LOCK_PATIENCE_MS))) {
+          throw new Rejected("Another import of this dealer is still running; inventory left as is");
+        }
 
         const existing = await tx.vehicle.findMany({ where: { dealerSlug } });
         const listedCount = existing.filter((v) => v.status === "LISTED").length;

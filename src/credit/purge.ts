@@ -1,6 +1,7 @@
 import { deleteOldAttempts } from "@/auth/limit";
 import { prisma } from "@/db/client";
 import { errorCode } from "./error-code";
+import { deleteOldRefusals } from "@/leads/refusals";
 import { forgetVisitors } from "@/visitor/forget";
 import { deleteIdScan, discardUpload } from "./storage";
 
@@ -12,12 +13,12 @@ const BUDGET_MS = 240_000;
 /**
  * Clears the applications whose time is up, then deletes their ID scans and those that were uploaded
  * for an application that was never saved. Clearing needs only the database, so a storage problem
- * can't delay it. What fails or is left over stays noted for the next run. Login attempts and visitors'
- * keys that no longer count are deleted here too.
+ * can't delay it. What fails or is left over stays noted for the next run. Login attempts, visitors'
+ * keys and counts of refused forms that no longer count are deleted here too.
  */
 export async function purgeCreditApps() {
   const start = Date.now();
-  const counts = { cleared: 0, scansDeleted: 0, strayScans: 0, loginAttempts: 0, visitorKeys: 0, failed: 0, left: 0, codes: [] as string[] };
+  const counts = { cleared: 0, scansDeleted: 0, strayScans: 0, loginAttempts: 0, visitorKeys: 0, refusalCounts: 0, failed: 0, left: 0, codes: [] as string[] };
   const noteFailure = (message: string, what: object, error: unknown) => {
     const code = errorCode(error);
     counts.failed++;
@@ -58,6 +59,12 @@ export async function purgeCreditApps() {
     counts.visitorKeys = await forgetVisitors();
   } catch (error) {
     noteFailure("Visitors' keys could not be deleted", {}, error);
+  }
+
+  try {
+    counts.refusalCounts = await deleteOldRefusals();
+  } catch (error) {
+    noteFailure("Old counts of refused forms could not be deleted", {}, error);
   }
 
   const cleared = await prisma.creditApp.findMany({

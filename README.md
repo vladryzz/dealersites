@@ -12,7 +12,7 @@ Development and tests use two separate local Postgres servers from Prisma's own
 pnpm install             # also generates the Prisma client (src/generated, not committed)
 pnpm db:start            # start both servers, detached; writes DATABASE_URL to .env if unset
 pnpm db:migrate          # create/apply migrations on the dev database (refuses the test server)
-pnpm db:deploy           # apply committed migrations without creating new ones
+pnpm db:deploy           # apply committed migrations without creating new ones (refuses a marked test database)
 pnpm db:seed             # fill the dev database with the invented sample cars and two logins
 pnpm db:stop             # stop both servers
 pnpm db:reset-test       # wipe and recreate the test server (needed once for a pre-marker test DB)
@@ -146,9 +146,9 @@ seconds is left to the run that its form started. To retry one right away, set i
 the past.
 
 `purge-pii` deletes credit applications and ID scans 90 days after they were sent, and scans whose application
-was never saved. It also deletes login attempts and the hashes of visitors' addresses that no longer count; `/privacy`
-promises the latter within 48 hours, so the retry job deletes them too. It answers with counts, such as
-`{"cleared":2,"scansDeleted":1,"strayScans":0,"loginAttempts":12,"visitorKeys":30,"failed":0,"left":0,"codes":[]}`, where `left`
+was never saved. It also deletes login attempts and the hashes of visitors' addresses that no longer count, and the counts of refused
+forms after 30 days; `/privacy` promises the hashes within 48 hours, so the retry job deletes them too. It answers with counts, such as
+`{"cleared":2,"scansDeleted":1,"strayScans":0,"loginAttempts":12,"visitorKeys":30,"refusalCounts":4,"failed":0,"left":0,"codes":[]}`, where `left`
 is what it had no time for. If anything failed or was left, the status is 500 and the next run tries it again. The
 application itself is cleared even if its scan can't be deleted yet. The portal opens nothing that is past its 90
 days, even if the purge hasn't run.
@@ -175,10 +175,15 @@ CHECK_DATABASE_URL=postgres://... pnpm check:database
 ```
 
 It acts as four servers and checks the lead limits, the login limits, one run per lead, one email an hour about held
-leads, and overlapping imports. It refuses a database that isn't empty or marked as a test database, uses only
-invented data and sends nothing. An empty database is empty again afterwards; a marked one loses its rows. Use a
-direct connection, not a pooler, and run it close to the database. Its last line says whether the result counts. Run
-it before the first launch and after changing anything that takes a lock.
+leads, and overlapping imports. It uses only invented data and sends nothing. Use a direct connection, not a pooler,
+and run it close to the database. Its last line says whether the result counts. Run it before the first launch and
+after changing anything that takes a lock.
+
+**Use a separate, new, empty database, never the one the site will use, not even while it is empty.** The check
+deletes everything in it. It refuses a database that isn't empty, and the one in `DATABASE_URL` (from the shell or an
+`.env` file here; it can't know one that is set only at the host). Afterwards the database is empty again. If a run was
+cut off, its tables and its mark stay: the next run cleans up if they hold no rows, and otherwise asks for a new
+database. `pnpm db:deploy` refuses a marked database. One that you marked as a test database yourself loses its rows.
 
 No test calls Claude. To see how the live reviewer judges the replies in
 `tests/fixtures/reply-checks.json`, put `ANTHROPIC_API_KEY` in `.env` and run

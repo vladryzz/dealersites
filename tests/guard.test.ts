@@ -1,11 +1,14 @@
+import { execFile } from "node:child_process";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { startPrismaDevServer, type Server } from "@prisma/dev";
 import pg from "pg";
 import { assertDevServer, MARKER_SCHEMA, MARKER_TABLE, prismaDevUrl, DEV_SERVER, TEST_SERVER } from "../scripts/db-identity.mjs";
-import { leaveDatabase, takeDatabase } from "./helpers/check-database";
+import packageJson from "../package.json";
+import { leaveDatabase, refuseSiteDatabase, takeDatabase } from "./helpers/check-database";
 import { resetDb } from "./helpers/db";
 import { prepareTestDatabase } from "./helpers/global-setup";
 import { resolveTestDatabaseUrl } from "./helpers/guard";
+import { startProxy } from "./helpers/silent-proxy";
 
 // A disposable third server: never the dev server, never the real test server.
 let server: Server;
@@ -102,6 +105,52 @@ describe("the database of check:database", () => {
     expect(await things()).toEqual([]);
     await takeDatabase(url); // so nothing else was left either
     await leaveDatabase(url);
+  });
+
+  test("is refused after a run that died, once anybody has written to it", async () => {
+    await takeDatabase(url);
+    await sql("CREATE TABLE users (id int PRIMARY KEY)");
+    await sql(`CREATE TABLE "_prisma_migrations" (id int PRIMARY KEY)`);
+    await sql(`INSERT INTO "_prisma_migrations" VALUES (1)`); // the check itself made these
+    await takeDatabase(url);
+    await sql("INSERT INTO users VALUES (7)");
+    const before = await things();
+    await expect(takeDatabase(url)).rejects.toThrow(/new, empty database/);
+    expect(await things()).toEqual(before);
+    expect(await sql("SELECT id FROM users")).toEqual([{ id: 7 }]);
+    await sql("TRUNCATE users");
+    await leaveDatabase(url);
+  });
+
+  test("is refused if it is the site's own, however its address is written", async () => {
+    await expect(refuseSiteDatabase(url, [url])).rejects.toThrow(/DATABASE_URL/);
+    const other = new URL(url);
+    other.hostname = "127.0.0.1";
+    other.searchParams.set("application_name", "x");
+    await expect(refuseSiteDatabase(url, [other.toString()])).rejects.toThrow(/DATABASE_URL/);
+    // Another address that leads to the same server, such as a pooler's.
+    const proxy = await startProxy(url);
+    await expect(refuseSiteDatabase(url, [proxy.url])).rejects.toThrow(/DATABASE_URL/);
+    proxy.stop();
+    expect(await things()).toEqual([]);
+    await refuseSiteDatabase(url, [resolveTestDatabaseUrl(), "postgres://u:p@127.0.0.1:9/gone"]);
+  });
+
+  test("with the marker it is refused by db:deploy, which says what to do", async () => {
+    // Not spawnSync: the database runs in this process and has to answer.
+    const deploy = () =>
+      new Promise<{ status: unknown; stderr: string }>((resolve) =>
+        execFile("node", ["scripts/db-identity.mjs", "assert-deploy"], { env: { ...process.env, DATABASE_URL: url } }, (error, _stdout, stderr) =>
+          resolve({ status: error ? error.code : 0, stderr }),
+        ),
+      );
+    expect((await deploy()).status).toBe(0);
+    await takeDatabase(url);
+    const { status, stderr } = await deploy();
+    expect(status).toBe(1);
+    expect(stderr).toMatch(/marked as a test database[^]*new, empty database/);
+    await leaveDatabase(url);
+    expect(packageJson.scripts["db:deploy"]).toBe("node scripts/db-identity.mjs assert-deploy && prisma migrate deploy");
   });
 
   test("keeps its tables and its marker if it was marked before, without their rows", async () => {

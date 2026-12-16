@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { PrismaPg } from "@prisma/adapter-pg";
+import pg from "pg";
 import { afterAll, beforeAll, beforeEach, expect, inject, test, vi } from "vitest";
-import { PrismaClient, type HoldReason, type Prisma } from "@/generated/prisma/client";
+import type { HoldReason, Prisma, PrismaClient } from "@/generated/prisma/client";
 import type { VehicleInput } from "@/inventory/feed";
 import type { SentForm } from "@/leads/save";
 import { emptyTables } from "./helpers/check-database";
@@ -24,11 +24,7 @@ const provider = new FakeProvider();
 /** The app as one more server runs it: modules, waiting lines and connections of its own. */
 async function startServer(connections: number) {
   vi.resetModules();
-  const prisma = new PrismaClient({
-    adapter: new PrismaPg({ connectionString: url, max: connections }),
-    // The database may be far away, and what is checked here is the count, not the speed.
-    transactionOptions: { maxWait: 90_000, timeout: 90_000 },
-  });
+  const prisma = (await import("@/db/connect")).connect(url, connections);
   (globalThis as unknown as { prisma?: PrismaClient }).prisma = prisma;
   const { setEmailTransport } = await import("@/leads/email");
   setEmailTransport(provider.send);
@@ -79,7 +75,7 @@ const there = (count: number, extra: Partial<Prisma.LeadCreateManyInput> = {}) =
     })),
   });
 
-/** Sends a form as a shopper does who is asked to try again while we are busy. */
+/** Sends a form as a shopper does who is asked to send it again while we are busy. */
 async function send(server: Server, extra: Partial<SentForm> = {}) {
   const form: SentForm = {
     dealer: server.dealer, formKey: randomUUID(), contentHash: "h", email: `${randomUUID()}@example.com`, suspicion: null, visitorKey: null, ...extra,
@@ -87,7 +83,7 @@ async function send(server: Server, extra: Partial<SentForm> = {}) {
   for (let tries = 0; tries < 50; tries++) {
     const { result } = await server.saveOnce(form, async () => person);
     if (result.ok) return result.lead.heldReason ?? "sent";
-    if (!result.errors.form?.includes("busy")) return "refused";
+    if (!result.errors.form?.includes("couldn't confirm")) return "refused";
   }
   throw new Error("This database is too slow for the check. Run it from a machine close to the database.");
 }
@@ -120,14 +116,23 @@ test("the same form sent 12 times at once is one lead", async () => {
   expect(await prisma.lead.count()).toBe(1);
 });
 
+/** Asks again while too many others hold the lock, which counts nothing. */
+async function attempt(server: Server, source: Parameters<Server["startAttempt"]>[0]) {
+  for (let tries = 0; tries < 50; tries++) {
+    const answer = await server.startAttempt(source).catch(() => null);
+    if (answer !== null) return answer;
+  }
+  throw new Error("This database is too slow for the check. Run it from a machine close to the database.");
+}
+
 test("login limits: of 30 guesses at once at one account from one address, 5 are checked", async () => {
   const source = { email: "pat@dealer.example", address: "203.0.113.10" };
-  const results = await atOnce(30, (server) => server.startAttempt(source));
+  const results = await atOnce(30, (server) => attempt(server, source));
   expect(results.filter(Boolean)).toHaveLength(5);
 });
 
 test("login limits: of 40 guesses at once at many accounts from one address, 20 are checked", async () => {
-  const results = await atOnce(40, (server, index) => server.startAttempt({ email: `user${index}@dealer.example`, address: "203.0.113.10" }));
+  const results = await atOnce(40, (server, index) => attempt(server, { email: `user${index}@dealer.example`, address: "203.0.113.10" }));
   expect(results.filter(Boolean)).toHaveLength(20);
 });
 
@@ -145,6 +150,37 @@ test("of 12 jobs started at once, one writes to the dealer about held leads", as
   expect(provider.requests.map(stepOf)).toEqual(["notice"]);
   expect(await prisma.heldNotice.findMany()).toMatchObject([{ dealerSlug: SLUG, attempts: 1 }]);
   expect(await prisma.lead.count({ where: { heldNoticeId: null } })).toBe(0);
+});
+
+// Not on a server that runs one transaction at a time: there everything would wait for the one that holds the locks.
+test.skipIf(!inject("runsTogether"))("nobody waits without limit for a lock that another server holds", async () => {
+  await there(1, SPAM);
+  const holder = new pg.Client({ connectionString: url });
+  await holder.connect();
+  await holder.query("BEGIN");
+  // Every lock there is.
+  await holder.query("SELECT pg_advisory_xact_lock(hashtext(name)) FROM unnest($1::text[]) AS name", [
+    [`submit-lead:${SLUG}`, `held-notice:${SLUG}`, `import-inventory:${SLUG}`],
+  ]);
+  await holder.query('LOCK TABLE "LoginAttempt"');
+  const [server] = servers;
+  const start = performance.now();
+  const took = async (work: Promise<unknown>) => (await work.catch(() => {}), performance.now() - start);
+  const form: SentForm = { dealer: server.dealer, formKey: randomUUID(), contentHash: "h", ...EMAIL, suspicion: null, visitorKey: null };
+  const [lead, login, notice, importing] = await Promise.all([
+    took(server.saveOnce(form, async () => person)),
+    took(server.startAttempt({ email: "pat@dealer.example", address: "203.0.113.10" })),
+    took(server.sendHeldNotices()),
+    took(server.importInventory(SLUG, [])),
+  ]);
+  await holder.query("ROLLBACK");
+  await holder.end();
+  expect(lead).toBeLessThan(10_000);
+  expect(login).toBeLessThan(10_000);
+  expect(notice).toBeLessThan(10_000);
+  expect(importing).toBeLessThan(30_000);
+  expect(await prisma.lead.count()).toBe(1);
+  expect(await prisma.heldNotice.count()).toBe(0);
 });
 
 test("8 imports of one dealer at once all succeed, and each car is there once", async () => {

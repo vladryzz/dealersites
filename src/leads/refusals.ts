@@ -6,21 +6,30 @@ import type { RefusalRule } from "@/generated/prisma/client";
 // How many forms were turned away, per dealer, hour and rule. Nothing about the forms themselves. In a
 // flood one write covers all refusals since the last, so that counting them costs next to nothing.
 
-type Refusals = { dealerSlug: string; rule: RefusalRule; forms: number };
+type Refusals = { dealerSlug: string; hour: Date; rule: RefusalRule; forms: number };
 
 const HOUR_MS = 60 * 60 * 1000;
 const LOG_EVERY_MS = 60_000;
+
+/** So many counts are kept while the database can't take them. With more, the oldest are dropped. */
+export const MOST_UNCOUNTED = 500;
 
 const uncounted = new Map<string, Refusals>();
 const unlogged = new Map<string, { forms: number; lastAt: number }>();
 let isWriting = false;
 
 export function noteRefusal(dealerSlug: string, rule: RefusalRule): void {
-  const name = `${dealerSlug}:${rule}`;
-  const forms = (uncounted.get(name)?.forms ?? 0) + 1;
-  uncounted.set(name, { dealerSlug, rule, forms });
-  log(dealerSlug, rule, name);
+  keep({ dealerSlug, hour: new Date(Math.floor(Date.now() / HOUR_MS) * HOUR_MS), rule, forms: 1 });
+  log(dealerSlug, rule, `${dealerSlug}:${rule}`);
   after(writeRefusals);
+}
+
+function keep(refusals: Refusals) {
+  const name = `${refusals.dealerSlug}:${refusals.rule}:${refusals.hour.getTime()}`;
+  uncounted.set(name, { ...refusals, forms: refusals.forms + (uncounted.get(name)?.forms ?? 0) });
+  if (uncounted.size <= MOST_UNCOUNTED) return;
+  const [[oldest]] = [...uncounted].sort(([, a], [, b]) => a.hour.getTime() - b.hour.getTime());
+  uncounted.delete(oldest);
 }
 
 /** At most one line a minute per dealer and rule. It says how many there were since the line before. */
@@ -35,17 +44,18 @@ async function writeRefusals(): Promise<void> {
   if (isWriting) return; // that run takes these along
   isWriting = true;
   try {
-    while (uncounted.size > 0) {
-      const batch = [...uncounted.values()];
-      uncounted.clear();
-      const hour = new Date(Math.floor(Date.now() / HOUR_MS) * HOUR_MS);
-      for (const { dealerSlug, rule, forms } of batch) {
+    for (let next = takeOne(); next; next = takeOne()) {
+      const { dealerSlug, hour, rule, forms } = next;
+      try {
         await prisma.refusedForms.upsert({
           where: { dealerSlug_hour_rule: { dealerSlug, hour, rule } },
           create: { dealerSlug, hour, rule, forms },
           update: { forms: { increment: forms } },
           select: { forms: true },
         });
+      } catch (error) {
+        keep(next); // for the next time somebody is refused
+        throw error;
       }
     }
   } catch (error) {
@@ -53,4 +63,20 @@ async function writeRefusals(): Promise<void> {
   } finally {
     isWriting = false;
   }
+}
+
+function takeOne(): Refusals | undefined {
+  const [first] = uncounted;
+  if (!first) return undefined;
+  uncounted.delete(first[0]);
+  return first[1];
+}
+
+/** /admin shows the last 24 hours. */
+const KEPT_DAYS = 30;
+
+/** For the daily purge: deletes the counts that nobody needs any more, and says how many. */
+export async function deleteOldRefusals(): Promise<number> {
+  const { count } = await prisma.refusedForms.deleteMany({ where: { hour: { lt: new Date(Date.now() - KEPT_DAYS * 24 * HOUR_MS) } } });
+  return count;
 }

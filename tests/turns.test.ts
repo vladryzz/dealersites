@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { inTurn, TOO_BUSY } from "@/leads/turns";
+import { inTurn, TOO_BUSY, TOO_LATE } from "@/leads/turns";
 
 beforeEach(() => void vi.useFakeTimers());
 afterEach(() => void vi.useRealTimers());
 
-const terms = (patienceMs = 1000, isFirst = false, places = 1) => ({ places, patienceMs, isFirst });
+const terms = (patienceMs = 1000, isFirst = false, places = 1) => ({ places, patienceMs, isFirst, workMs: 5000 });
 const taking = (ms: number, log: string[], name: string) => async () => {
   log.push(`${name} starts`);
   await new Promise((resolve) => setTimeout(resolve, ms));
@@ -34,6 +34,24 @@ test("gives up after its patience, without running, and the line goes on", async
   await vi.runAllTimersAsync();
   expect(await Promise.all([first, third])).toEqual(["first", "third"]);
   expect(log).not.toContain("second starts");
+});
+
+test("work that never ends gives its place back after its time", async () => {
+  const stuck = inTurn("a", terms(), () => new Promise<never>(() => {}));
+  const next = inTurn("a", terms(6000), async () => "next");
+  await vi.advanceTimersByTimeAsync(4999);
+  expect(await Promise.race([stuck, "still waiting"])).toBe("still waiting");
+  await vi.advanceTimersByTimeAsync(1);
+  expect(await stuck).toBe(TOO_LATE);
+  expect(await next).toBe("next");
+});
+
+test("work that fails after its time disturbs nobody", async () => {
+  const late = inTurn("a", terms(), () => new Promise<never>((_, reject) => setTimeout(() => reject(new Error("x")), 6000)));
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(await late).toBe(TOO_LATE);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(await inTurn("a", terms(), async () => "next")).toBe("next");
 });
 
 test("an error frees the turn", async () => {

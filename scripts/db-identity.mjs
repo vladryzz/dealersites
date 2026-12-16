@@ -82,6 +82,17 @@ export async function assertNotTestDatabase(url) {
   }
 }
 
+/** For `pnpm db:deploy`: a marked database is emptied by tests and checks, so no site may live in it. */
+export async function assertNoTestMarker(url) {
+  if (await hasTestMarker(url)) {
+    throw new Error(
+      `Refused: the database at ${hostPort(url)} is marked as a test database (schema ${MARKER_SCHEMA}), so tests or ` +
+        "`pnpm check:database` may delete everything in it. Nothing was changed.\n" +
+        "Point DATABASE_URL to a new, empty database for the site, and never use that one for tests or checks.",
+    );
+  }
+}
+
 /**
  * Strict check for scripts that write sample data: the URL must be the running Prisma dev
  * server named dealersites-dev, and that server must not carry the test marker.
@@ -115,7 +126,7 @@ export async function verifyOrMarkTestDatabase(url, { markIfEmpty = false } = {}
   });
 }
 
-// ---- CLI: node scripts/db-identity.mjs <assert-dev | env> ----
+// ---- CLI: node scripts/db-identity.mjs <assert-dev | assert-deploy | env> ----
 async function main(cmd) {
   try {
     process.loadEnvFile?.(".env");
@@ -138,6 +149,9 @@ async function main(cmd) {
     if (!url) throw new Error('DATABASE_URL is not set. Run "pnpm db:start" to write it to .env.');
     if (testUrl && hostPort(url) === hostPort(testUrl)) throw new Error(`Refusing: DATABASE_URL points at the test server (${hostPort(url)}).`);
     await assertNotTestDatabase(url);
+  } else if (cmd === "assert-deploy") {
+    if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is not set.");
+    await assertNoTestMarker(process.env.DATABASE_URL);
   } else {
     throw new Error(`unknown command: ${cmd}`);
   }

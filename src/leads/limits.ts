@@ -25,8 +25,17 @@ export const LEAD_LIMITS = {
  */
 export const FORM_PLACES = { check: 2, save: 1 };
 
-/** How long a form waits for each of those places, and then for other servers. After that the visitor is asked to send it again. */
-export const FORM_PATIENCE_MS = { place: 3_000, lock: 2_000 };
+/**
+ * How long a form takes at most, so that the visitor gets an answer within 10 seconds whatever the
+ * database does: a wait for a place and then the work, once to check the form and once to save it.
+ */
+export const FORM_LIMITS_MS = {
+  place: 1_500,
+  check: 2_500,
+  save: 4_000,
+  /** Part of `save`: the wait for other servers. */
+  lock: 2_000,
+};
 
 /** A form that was sent sooner or later than this after it was opened is held. */
 export const FORM_OPEN_MS = { min: 2_000, max: 24 * HOUR_MS };

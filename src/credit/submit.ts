@@ -1,9 +1,10 @@
 "use server";
 
 import { createHash, randomUUID } from "node:crypto";
+import { after } from "next/server";
 import { currentDealer, type DealerConfig } from "@/dealers";
 import { botSuspicion } from "@/leads/bot-check";
-import { answerEarly, BAD_KEY, saveOnce, tryAgain, type SaveResult, type SentForm } from "@/leads/save";
+import { answerEarly, BAD_KEY, saveOnce, unconfirmed, type SaveResult, type SentForm } from "@/leads/save";
 import { visitorKey } from "@/visitor/key";
 import { encryptPII, isPiiKeyReady, keyedHash } from "./crypto";
 import { errorCode } from "./error-code";
@@ -32,7 +33,7 @@ export async function submitCreditApp(input: CreditAppInput): Promise<SubmitResu
     return await submit(input, dealer);
   } catch (error) {
     console.error("Credit application failed", { dealer: dealer.slug, code: errorCode(error) });
-    return { ok: false, errors: tryAgain(dealer) };
+    return { ok: false, errors: unconfirmed(dealer) };
   }
 }
 
@@ -80,7 +81,7 @@ async function submit(input: CreditAppInput, dealer: DealerConfig): Promise<Subm
     authorization: { text: details.authorization, agreedAt: new Date(now).toISOString() },
   };
   const encrypted = encryptPII(stored, { kind: "credit-app", ...owner });
-  const { result, isNew } = await saveOnce(form, async (tx) => {
+  const { result, isNew, isUnsure } = await saveOnce(form, async (tx) => {
     // Fails if the purge took the upload for a stray one.
     if (idScanKey) await tx.idScanUpload.delete({ where: { key: idScanKey } });
     return {
@@ -90,9 +91,14 @@ async function submit(input: CreditAppInput, dealer: DealerConfig): Promise<Subm
     };
   });
   if (idScanKey && !isNew) {
-    await discardUpload(idScanKey).catch((error) => {
-      console.error("ID scan left for the purge", { creditApp: creditAppId, code: errorCode(error) });
-    });
+    // Does nothing if the application was saved after all.
+    const discard = () =>
+      discardUpload(idScanKey).then(() => {}, (error) => {
+        console.error("ID scan left for the purge", { creditApp: creditAppId, code: errorCode(error) });
+      });
+    // The database is slow or gone, and the visitor has waited long enough.
+    if (isUnsure) after(discard);
+    else await discard();
   }
   return submitResult(result);
 }

@@ -508,12 +508,15 @@ describe("a failure at any stage saves nothing, logs nothing sensitive and says 
 
   async function failing(input = application({ idScan: scans.jpeg() })) {
     let errors: Record<string, string> = {};
-    const output = await outputOf(async () => (errors = await errorsOf(input)));
+    const output = await outputOf(async () => {
+      errors = await errorsOf(input);
+      // What is left for after the answer, side by side as Next does it.
+      await Promise.all(after.mock.calls.splice(0).map(([task]) => task()));
+    });
     expect(leaks(output + JSON.stringify(errors))).toEqual([]);
     expect(output).not.toContain(SCAN_MARK);
     expect(output).not.toMatch(/testy/i);
     expect(output).not.toBe("");
-    expect(after).not.toHaveBeenCalled();
     return errors;
   }
   const nothingSaved = async () => expect([await prisma.lead.count(), await prisma.creditApp.count()]).toEqual([0, 0]);
@@ -590,6 +593,8 @@ describe("a failure at any stage saves nothing, logs nothing sensitive and says 
     await failing(input);
     const { idScanKey } = await prisma.creditApp.findFirstOrThrow();
     expect([...bucket.objects.keys()]).toEqual([idScanKey]);
+    // And it was worked on, although nobody could tell the shopper that it was saved.
+    expect((await prisma.lead.findFirstOrThrow()).attempts).toBe(1);
     expect((await submitCreditApp(input)).ok).toBe(true);
     expect(await prisma.lead.count()).toBe(1);
   });
@@ -616,7 +621,7 @@ describe("purge", () => {
   const result = async () => (await run()).json();
   const overdue = (id: string) => prisma.creditApp.update({ where: { id }, data: { purgeAfter: new Date(Date.now() - 1000) } });
 
-  const DONE = { cleared: 0, scansDeleted: 0, strayScans: 0, loginAttempts: 0, visitorKeys: 0, failed: 0, left: 0, codes: [] };
+  const DONE = { cleared: 0, scansDeleted: 0, strayScans: 0, loginAttempts: 0, visitorKeys: 0, refusalCounts: 0, failed: 0, left: 0, codes: [] };
 
   /** An application whose time is up, with or without a scan, made without the form and its hourly limit. */
   async function dueApp(id: string, hasScan = true) {

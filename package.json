@@ -22,7 +22,7 @@
     "db:seed": "tsx scripts/seed-dev.ts",
     "db:stop": "prisma dev stop dealersites-dev && prisma dev stop dealersites-test",
     "db:migrate": "node scripts/db-identity.mjs assert-dev && prisma migrate dev",
-    "db:deploy": "prisma migrate deploy",
+    "db:deploy": "node scripts/db-identity.mjs assert-deploy && prisma migrate deploy",
     "db:reset-test": "prisma dev rm dealersites-test --force && prisma dev -n dealersites-test -d"
   },
   "dependencies": {
