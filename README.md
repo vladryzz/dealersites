@@ -56,10 +56,30 @@ is the dealer's template. The file mailbox refuses to run in production.
 With neither `EMAIL_TRANSPORT` nor `RESEND_API_KEY` set, emails fail with `no_transport` (see the lead's
 `lastError`) and the lead stays due for a retry.
 
+### Credit applications
+
+`/finance` takes Social Security numbers, so it works only with an encryption key. Make one, put it in `.env`
+as `PII_ENCRYPTION_KEY`, and restart `pnpm dev`:
+
+```bash
+openssl rand -base64 32
+```
+
+Without a valid key the page shows the dealer's phone number instead of the form, and the server refuses
+applications. Use a different key on the host, and keep a safe copy of that one: nothing can be decrypted
+without it, and changing it makes every stored application unreadable.
+
+Name, email and phone go on the lead. Everything else is one encrypted value in `CreditApp.encrypted`, and the
+ID scan is encrypted into the S3 bucket. To keep scans in `.id-scans/` (git-ignored) instead, add
+`ID_SCAN_STORAGE=file`; it refuses to run in production. The bucket must be private and must not keep old
+versions of deleted files, or scans would outlive their 90 days.
+
+Use only invented people when you try the form. `219-09-9999` is a published specimen number that it accepts.
+
 ### Running the cron jobs locally
 
-On the host, `vercel.json` calls `/api/cron/retry-leads` every minute and `/api/cron/import-inventory`
-every 3 hours. Locally nothing calls them. Set `CRON_SECRET` in `.env` to any value, restart `pnpm dev`,
+On the host, `vercel.json` calls `/api/cron/retry-leads` every minute, `/api/cron/import-inventory`
+every 3 hours and `/api/cron/purge-pii` once a day. Locally nothing calls them. Set `CRON_SECRET` in `.env` to any value, restart `pnpm dev`,
 and call one yourself:
 
 ```bash
@@ -70,6 +90,10 @@ It answers with the number of leads it took on, such as `{"leads":1}`. A lead is
 60 minutes after its failed attempts, and is marked `FAILED` after the sixth. A lead younger than 45
 seconds is left to the run that its form started. To retry one right away, set its `nextAttemptAt` to
 the past.
+
+`purge-pii` deletes credit applications and ID scans 90 days after they were sent, and scans whose application
+was never saved. It answers with counts, such as `{"purged":2,"strayScans":0,"failed":0}`. What failed is tried
+again on the next run.
 
 ## Tests
 
@@ -96,4 +120,4 @@ marker), set `DATABASE_URL=postgres://postgres:postgres@localhost:5432/dealersit
 `pnpm vitest run` (not `pnpm test`, which starts Prisma's servers).
 
 The e2e run builds the app into `.next-e2e`, serves it on port 3100 against the test database, and
-stops it afterwards. Emails go to `.emails-e2e/`, and Claude is never called. It wipes and reseeds the test database, so don't run it alongside `pnpm test`.
+stops it afterwards. Emails go to `.emails-e2e/`, encrypted ID scans to `.id-scans-e2e/` (deleted afterwards), and Claude is never called. It wipes and reseeds the test database, so don't run it alongside `pnpm test`.

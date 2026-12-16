@@ -3,7 +3,24 @@ import type { NextConfig } from "next";
 // The e2e run builds into its own folder, so it never disturbs a running `pnpm dev`.
 const isE2e = process.env.E2E_BUILD === "1";
 
+/** For every page and file. No page is ever shown in a frame, and other sites learn only our domain. */
+const SECURITY_HEADERS = [
+  { key: "X-Content-Type-Options", value: "nosniff" },
+  { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },
+  { key: "X-Frame-Options", value: "DENY" },
+  { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+  ...(process.env.NODE_ENV === "production"
+    ? [{ key: "Strict-Transport-Security", value: "max-age=31536000" }]
+    : []),
+];
+
 const nextConfig: NextConfig = {
+  headers: async () => [
+    { source: "/:path*", headers: SECURITY_HEADERS },
+    { source: "/finance", headers: [{ key: "Cache-Control", value: "no-store" }] },
+  ],
+  // The host refuses a request over 4.5 MB. An ID scan may be 4 MB (MAX_SCAN_BYTES in src/credit/scan.ts).
+  experimental: { serverActions: { bodySizeLimit: 4_500_000 } },
   distDir: isE2e ? ".next-e2e" : ".next",
   typescript: { tsconfigPath: isE2e ? "tsconfig.e2e.json" : "tsconfig.json" },
 };

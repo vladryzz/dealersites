@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { inspect } from "node:util";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { prisma } from "@/db/client";
 import { Prisma } from "@/generated/prisma/client";
@@ -366,7 +367,7 @@ describe("when the database fails", () => {
       .spyOn(prisma, "$transaction")
       .mockRejectedValueOnce(new Error("Invalid invocation: firstName: Testy, email: testy@example.com"));
     const errors = await errorsOf(lead());
-    const logged = JSON.stringify(log.mock.calls);
+    const logged = inspect(log.mock.calls, { depth: null }); // also shows errors inside objects
     broken.mockRestore();
     log.mockRestore();
     expect(errors.form).toContain(PHONE);

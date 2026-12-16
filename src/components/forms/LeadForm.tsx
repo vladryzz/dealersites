@@ -1,12 +1,13 @@
 "use client";
 
-import { Check } from "lucide-react";
 import Link from "next/link";
 import { type FormEvent, type MouseEvent, type ReactNode, useActionState, useEffect, useRef, useState } from "react";
 import { type LeadFormState, readLeadForm, START } from "@/leads/form";
 import type { LeadInput } from "@/leads/schema";
 import { submitLeadForm } from "@/leads/submit";
 import { buttonClass } from "../button";
+import { Checkbox } from "./Checkbox";
+import { Confirmation } from "./Confirmation";
 import { Field, FIELD_GRID, HALF_WHEN_WIDE } from "./Field";
 
 /** What every lead form needs from the page that shows it. */
@@ -118,18 +119,8 @@ function LeadFormRound({
   }, [isRestart]);
 
   if (state.status === "sent") {
-    const [mailbox, host] = state.email.split(/(?<=@)/);
     return (
-      <div ref={confirmation} tabIndex={-1} className="confirm-in rounded-lg bg-well p-5 outline-none">
-        <span className="flex size-10 items-center justify-center rounded-full bg-ink text-bg">
-          <Check aria-hidden className="size-5" strokeWidth={2} />
-        </span>
-        <p className="mt-4 text-lg font-semibold tracking-tight wrap-anywhere">
-          Thanks, {state.firstName}. We&apos;re sending a reply to {mailbox}
-          {/* A long address breaks after the @ rather than anywhere. */}
-          <wbr />
-          {host}.
-        </p>
+      <Confirmation ref={confirmation} text={`Thanks, ${state.firstName}. We're sending a reply to`} email={state.email}>
         <a
           href={returnTo.split("#")[0]}
           onClick={(event: MouseEvent) => {
@@ -140,7 +131,7 @@ function LeadFormRound({
         >
           Send another message
         </a>
-      </div>
+      </Confirmation>
     );
   }
 
@@ -185,20 +176,7 @@ function LeadFormRound({
           </div>
 
           <div className="mt-4 flex gap-3">
-            <div className="relative mt-0.5 size-5 shrink-0">
-              <input
-                id="smsConsent"
-                name="smsConsent"
-                type="checkbox"
-                defaultChecked={values.smsConsent !== undefined}
-                className="peer block size-5 cursor-pointer appearance-none rounded-md border border-line-strong bg-surface transition-colors checked:border-ink checked:bg-ink hover:border-ink"
-              />
-              <Check
-                aria-hidden
-                className="pointer-events-none absolute inset-0.5 size-4 text-bg opacity-0 peer-checked:opacity-100"
-                strokeWidth={2.5}
-              />
-            </div>
+            <Checkbox id="smsConsent" name="smsConsent" defaultChecked={values.smsConsent !== undefined} />
             <div className="text-ink-2">
               <label htmlFor="smsConsent">{consentLabel}</label>{" "}
               <Link

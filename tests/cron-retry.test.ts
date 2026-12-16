@@ -28,9 +28,10 @@ test("retries the due leads and says how many", async () => {
   expect(await response.json()).toEqual({ leads: 3 });
 });
 
-test("the schedule has the retry every minute and the import every 3 hours", () => {
+test("the schedule has the retry every minute, the import every 3 hours and the purge once a day", () => {
   expect(vercel.crons).toEqual([
     { path: "/api/cron/retry-leads", schedule: "* * * * *" },
     { path: "/api/cron/import-inventory", schedule: "0 */3 * * *" },
+    { path: "/api/cron/purge-pii", schedule: "0 9 * * *" },
   ]);
 });

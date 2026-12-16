@@ -12,6 +12,12 @@ vi.mock("@aws-sdk/client-s3", () => ({
   GetObjectCommand: class {
     constructor(public input: unknown) {}
   },
+  PutObjectCommand: class {
+    constructor(public input: unknown) {}
+  },
+  DeleteObjectCommand: class {
+    constructor(public input: unknown) {}
+  },
 }));
 
 beforeEach(() => {
@@ -47,4 +53,16 @@ describe("getObjectText", () => {
     expect(err.message).toContain("S3_SECRET_KEY");
     expect(err.message).not.toContain("AKIA-SECRET-ACCESS");
   });
+});
+
+test("putObjectText and deleteObject use the same bucket, each with a time limit", async () => {
+  send.mockResolvedValue({});
+  const { putObjectText, deleteObject } = await import("@/storage/bucket");
+  await putObjectText("a/b", "text");
+  await deleteObject("a/b");
+  expect(send.mock.calls.map(([command]) => command.input)).toEqual([
+    { Bucket: "feeds", Key: "a/b", Body: "text", ContentType: "text/plain" },
+    { Bucket: "feeds", Key: "a/b" },
+  ]);
+  for (const [, options] of send.mock.calls) expect(options.abortSignal).toBeInstanceOf(AbortSignal);
 });

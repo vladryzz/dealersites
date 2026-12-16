@@ -44,7 +44,7 @@ test("home shows listed cars and vehicle page loads", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
-const CONTENT_PAGES = ["/sell", "/visit", "/about", "/faq", "/contact", "/privacy", "/texting-terms"];
+const CONTENT_PAGES = ["/finance", "/sell", "/visit", "/about", "/faq", "/contact", "/privacy", "/texting-terms"];
 const DIRECTIONS = "https://maps.google.com/?q=5713%20SE%2082nd%20Ave%2C%20Portland%2C%20OR%2097266";
 const TEL = "tel:+15033862867";
 
@@ -240,7 +240,7 @@ test("sitemap and robots use the dealer's domain and only its cars", async ({ re
   await prisma.vehicle.update({ where: byVin("02"), data: { status: "SOLD", soldAt: new Date() } });
   const sitemap = await (await request.get("/sitemap.xml")).text();
   const urls = [...sitemap.matchAll(/<loc>(.*?)<\/loc>/g)].map((m) => m[1]);
-  expect(urls).toHaveLength(18); // home, seven content pages, ten listed cars
+  expect(urls).toHaveLength(19); // home, eight content pages, ten listed cars
   for (const path of CONTENT_PAGES) expect(urls).toContain(`https://aamotorpdx.com${path}`);
   expect(urls.every((u) => u.startsWith("https://aamotorpdx.com/"))).toBe(true);
   expect(urls.join()).not.toMatch(/000001|000002/);

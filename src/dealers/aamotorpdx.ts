@@ -34,6 +34,7 @@ export const aamotorpdx: DealerConfig = {
   notifyEmails: [PLACEHOLDER],
   phone: "(503) 386-2867",
   address: { street: "5713 SE 82nd Ave", city: "Portland", state: "OR", zip: "97266" },
+  timeZone: "America/Los_Angeles",
   hours: [
     { day: "Monday", open: "10:00", close: "18:00" },
     { day: "Tuesday", open: "10:00", close: "18:00" },

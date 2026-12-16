@@ -142,7 +142,7 @@ describe("messageForDealer", () => {
     "I was born 2 drive the 2020 Civic.",
     "Zip 972661234", "My zip code is 972661234.", "ZIP+4: 972661234", "Stock number 123456789", "stock #123456789", "Stock: 123456789",
     "Zip 97266-1234", "It has 98,400 miles.",
-    "BMW 328 - 06/2012", "It costs $12,500. 12/2026 works too.",
+    "BMW 328 - 06/2012", "It costs $12,500. 12/2026 works too.", "I have $12,500 12-2026 at the latest.",
   ])("keeps %j as it is", (message) => expect(cleaned(message)).toBe(message));
 
   test.each([
@@ -168,6 +168,9 @@ describe("messageForDealer", () => {
     ["SSN 123.45.6789", "SSN [number removed]"],
     ["SSN 123\u201145\u20116789", "SSN [number removed]"],
     ["SSN 123\u201345-6789", "SSN [number removed]"],
+    ["SSN 123-45 6789", "SSN [number removed]"],
+    ["SSN 123 45-6789", "SSN [number removed]"],
+    ["SSN 123 45\u20116789, thanks", "SSN [number removed], thanks"],
     ["bday 3/4/1975", "[date removed]"],
     ["Date-of-birth 3/4/1975", "[date removed]"],
     ["DOBs 3/4/1975", "[date removed]"],

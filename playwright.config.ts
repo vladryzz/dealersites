@@ -3,6 +3,10 @@ import { resolveTestDatabaseUrl } from "./tests/helpers/guard.ts";
 
 const PORT = 3100;
 
+// Only for the e2e run. The specs need it too, to read what was saved.
+const PII_ENCRYPTION_KEY = Buffer.alloc(32, "e2e-only").toString("base64");
+process.env.PII_ENCRYPTION_KEY = PII_ENCRYPTION_KEY;
+
 // The app server and the spec files (which seed) both use the test database, never the one in .env.
 const DATABASE_URL = resolveTestDatabaseUrl();
 process.env.DATABASE_URL = DATABASE_URL;
@@ -31,6 +35,10 @@ export default defineConfig({
       PLACEHOLDER_EMAIL: "dealer@example.com",
       PLATFORM_SENDING_DOMAIN: "platform.example.com",
       AI_REPLIES: "off",
+      // ID scans go to .id-scans-e2e, encrypted with a key that protects nothing.
+      PII_ENCRYPTION_KEY,
+      ID_SCAN_STORAGE: "file",
+      CRON_SECRET: "e2e-cron-secret",
       ANTHROPIC_API_KEY: "",
       RESEND_API_KEY: "",
     },

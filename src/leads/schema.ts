@@ -27,11 +27,11 @@ export type LeadInput = {
 const ONE_LINE = /^[^\p{Cc}\p{Zl}\p{Zp}]*$/u;
 const tooLong = (max: number) => `Use ${max} characters or fewer`;
 
-const line = (missing: string, max: number) =>
+export const line = (missing: string, max: number) =>
   z.string({ error: missing }).regex(ONE_LINE, "Remove the line break").trim().min(1, missing).max(max, tooLong(max));
 
 /** Treats a blank field as one that was left out. */
-const optional = <T extends z.ZodType>(schema: T) =>
+export const optional = <T extends z.ZodType>(schema: T) =>
   z.preprocess((value) => (typeof value === "string" && value.trim() === "" ? undefined : value), schema.optional());
 
 const digits = (phone: string) => phone.replace(/\D/g, "").length;
@@ -43,7 +43,7 @@ const wholeNumber = (help: string, inRange: (n: number) => boolean) =>
     .transform((value) => String(value).trim().replace(/,/g, ""))
     .pipe(z.string().regex(/^\d{1,9}$/, help).transform(Number).refine(inRange, help));
 
-const contact = {
+export const contact = {
   idempotencyKey: z.uuid().toLowerCase(),
   firstName: line("Enter your first name", 60),
   lastName: line("Enter your last name", 60),
@@ -66,7 +66,7 @@ const contact = {
   smsConsent: z.boolean(),
 };
 
-const trade = z.object({
+export const trade = z.object({
   year: wholeNumber("Enter the year, like 2015", (n) => n >= 1900 && n <= new Date().getFullYear() + 1),
   make: line("Enter the make, like Toyota", 40),
   model: line("Enter the model, like Camry", 60),
@@ -86,7 +86,7 @@ const LeadSchema = z.discriminatedUnion("type", [
 ]);
 
 /** The first problem of each field, keyed by its name ("email", "trade.year"). */
-function fieldErrors(error: z.ZodError): Record<string, string> {
+export function fieldErrors(error: z.ZodError): Record<string, string> {
   const errors: Record<string, string> = {};
   for (const { path, message } of error.issues) errors[path.join(".") || "form"] ??= message;
   return errors;

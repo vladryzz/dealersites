@@ -119,8 +119,9 @@ model Lead {
 model CreditApp {
   id         String    @id @default(cuid())
   leadId     String    @unique
-  /// Base64 AES-GCM payload.
+  /// Base64 AES-GCM payload. Empty once purged.
   encrypted  String
+  /// Where the encrypted ID scan is stored.
   idScanKey  String?
   purgeAfter DateTime
   purgedAt   DateTime?
@@ -128,6 +129,13 @@ model CreditApp {
   // Restrict: a lead with a credit app is never silently deleted.
   lead     Lead              @relation(fields: [leadId], references: [id], onDelete: Restrict)
   accesses CreditAppAccess[]
+}
+
+/// An ID scan that was uploaded, or is about to be, and that no credit application holds yet. Removed
+/// in the transaction that saves the application; the purge deletes the scans of those that stay.
+model IdScanUpload {
+  key       String   @id
+  createdAt DateTime @default(now())
 }
 
 model CreditAppAccess {

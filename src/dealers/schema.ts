@@ -19,6 +19,15 @@ const templateText = nonEmpty.superRefine((text, ctx) => {
   }
 });
 
+function isTimeZone(name: string): boolean {
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: name });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function containsPlaceholder(value: unknown): boolean {
   if (typeof value === "string") return value.includes(PLACEHOLDER);
   if (Array.isArray(value)) return value.some(containsPlaceholder);
@@ -41,6 +50,8 @@ export const DealerConfigSchema = z
     phone: nonEmpty,
     address: z.object({ street: nonEmpty, city: nonEmpty, state: nonEmpty, zip: nonEmpty }),
     geo: z.object({ lat: z.number(), lng: z.number() }).optional(),
+    /** Decides what day it is at the dealership, like "America/Los_Angeles". */
+    timeZone: nonEmpty.refine(isTimeZone, "timeZone must be a name like America/Los_Angeles"),
     hours: z
       .array(z.object({ day: nonEmpty, open: z.string().optional(), close: z.string().optional() }))
       .min(1),

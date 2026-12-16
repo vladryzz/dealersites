@@ -54,6 +54,10 @@ next-env.d.ts
 /.emails/
 /.emails-e2e/
 
+# encrypted ID scans kept by the local file storage
+/.id-scans/
+/.id-scans-e2e/
+
 # e2e build and Playwright output
 /.next-e2e/
 /test-results/

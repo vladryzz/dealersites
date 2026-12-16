@@ -335,6 +335,8 @@ describe("the request", () => {
     ["It's my wife's birthday, call 503-555-0188", "It's my wife's birthday, call [number removed]"],
     ["A birthday gift for my wife, is the 2020 Honda Civic still there?", "A birthday gift for my wife, is the 2020 Honda Civic still there?"],
     ["SSN 123 - 45 - 6789", "SSN [number removed]"],
+    ["SSN 123-45 6789", "SSN [number removed]"],
+    ["SSN 123 45-6789", "SSN [number removed]"],
   ])("a birth date ends after one date, and the number after it is its own: %j", async (message, expected) =>
     expect(await cleaned(message)).toBe(expected),
   );

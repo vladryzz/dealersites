@@ -1,0 +1,429 @@
+import { readdir, readFile, rm, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { expect, test, type Page } from "@playwright/test";
+import { decryptPII } from "@/credit/crypto";
+import type { CreditAppDetails } from "@/credit/schema";
+import { prisma } from "@/db/client";
+import { resetDb } from "../tests/helpers/db";
+import { collectErrors, emptyMailbox, readEmail } from "./helpers";
+
+const PHONE = "(503) 386-2867";
+const CONFIRMATION = "Thanks, Testy. We received your application and we're sending a confirmation to testy@example.com.";
+const AUTHORIZATION = "I authorize A&A MOTOR PDX and its lenders to check my credit and verify my employment, and accept the Privacy Policy.";
+/** Published by the Social Security Administration as a specimen. */
+const SSN = "219-09-9999";
+/** Whatever of the application must never leave it, in the forms it is typed and stored in. */
+const SECRETS = /219-?09-?9999|1984|Zephyrquarry|ZQ4471902|Fakecorp|43,?217|12,?389|Outbackish/;
+const SCANS = path.join(import.meta.dirname, "../.id-scans-e2e");
+
+const main = (page: Page) => page.locator("main");
+const field = (page: Page, label: string | RegExp) => main(page).getByLabel(label);
+const press = (page: Page, name: string) => main(page).getByRole("button", { name, exact: true }).click();
+const heading = (page: Page, name: string) => main(page).getByRole("heading", { level: 2, name, exact: true });
+const choose = (page: Page, group: string, option: string) =>
+  main(page).getByRole("radiogroup", { name: group }).getByText(option, { exact: true }).click();
+
+/** A drawing that looks nothing like a real document, as a PNG of the given width. */
+async function drawnPhoto(page: Page, width = 3200): Promise<Buffer> {
+  const url = await page.evaluate((w) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = w;
+    canvas.height = Math.round(w * 0.63);
+    const context = canvas.getContext("2d")!;
+    context.fillStyle = "#c9bfae";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.fillStyle = "#4a443a";
+    context.font = `${w / 14}px sans-serif`;
+    context.fillText("SAMPLE, NOT AN ID", w / 12, w / 4);
+    return canvas.toDataURL("image/png");
+  }, width);
+  return Buffer.from(url.split(",")[1], "base64");
+}
+
+const addScan = (page: Page, buffer: Buffer, name = "holiday in Testville.png") =>
+  main(page).locator("#idScan").setInputFiles({ name, mimeType: "image/png", buffer });
+
+async function fillYou(page: Page) {
+  await field(page, "First name").fill("Testy");
+  await field(page, "Last name").fill("McSample");
+  await field(page, /^Phone/).fill("503-555-0100");
+  await field(page, "Email").fill("testy@example.com");
+  await field(page, /^Date of birth/).fill("07231984");
+  await press(page, "Continue");
+}
+async function fillHome(page: Page) {
+  await field(page, "Street address").fill("742 Zephyrquarry Ln");
+  await field(page, "City").fill("Imaginaryville");
+  await field(page, "State").selectOption("OR");
+  await field(page, "ZIP code").fill("97299");
+  await choose(page, "Do you rent or own?", "Rent");
+  await choose(page, "Time at this address", "2 to 5 years");
+  await press(page, "Continue");
+}
+async function fillWork(page: Page) {
+  await choose(page, "Work status", "Employed");
+  await choose(page, "Time at this job", "Over 5 years");
+  await field(page, /^Employer/).fill("Fakecorp Widgets");
+  await field(page, /^Monthly income/).fill("43217");
+  await press(page, "Continue");
+}
+async function fillCredit(page: Page) {
+  await field(page, /^Down payment/).fill("$12,389");
+  await main(page).getByRole("textbox", { name: "Social Security number" }).fill("219099999");
+  await press(page, "Continue");
+}
+/** From the first step to the review, without anything for the ID step. */
+async function fillAll(page: Page) {
+  await page.goto("/finance");
+  await fillYou(page);
+  await fillHome(page);
+  await press(page, "Skip this step");
+  await fillWork(page);
+  await fillCredit(page);
+  await expect(heading(page, "Review and send")).toBeFocused();
+}
+const agree = (page: Page) => main(page).locator("#authorization").check();
+const confirmation = (page: Page) => main(page).getByText(CONFIRMATION);
+
+const stored = async () => {
+  const app = await prisma.creditApp.findFirstOrThrow({ include: { lead: true } });
+  return { app, details: decryptPII<CreditAppDetails>(app.encrypted) };
+};
+
+const emptyScans = () => rm(SCANS, { recursive: true, force: true });
+
+test.beforeEach(() => resetDb());
+test.beforeAll(emptyMailbox);
+test.beforeEach(emptyScans);
+test.afterAll(async () => {
+  await emptyScans();
+  await prisma.$disconnect();
+});
+
+test("a whole application without an ID photo is saved encrypted, confirmed and announced by email", async ({ page }) => {
+  const errors = collectErrors(page);
+  const hosts = new Set<string>();
+  const urls: string[] = [];
+  page.on("request", (request) => {
+    urls.push(request.url());
+    if (!request.url().startsWith("blob:")) hosts.add(new URL(request.url()).host);
+  });
+  await fillAll(page);
+
+  const review = main(page).locator("form");
+  for (const text of ["Testy McSample", "07/23/1984", "742 Zephyrquarry Ln, Imaginaryville, OR 97299", "2 to 5 years", "$43,217", "$12,389", "•••-••-9999"]) {
+    await expect(review.getByText(text, { exact: true })).toBeVisible();
+  }
+  expect(await page.content()).not.toMatch(/219-?09/);
+
+  await expect(main(page).getByRole("checkbox", { name: AUTHORIZATION })).not.toBeChecked();
+  await expect(review.getByRole("link", { name: "Privacy Policy" })).toHaveAttribute("href", "/privacy");
+  await press(page, "Send application");
+  await expect(main(page).locator("#authorization")).toBeFocused();
+  await expect(main(page).locator("#authorization")).toHaveAccessibleDescription("Tick this box to send your application");
+  expect(await prisma.lead.count()).toBe(0);
+
+  await field(page, "I have a car to trade in").check();
+  await field(page, "Year").fill("2015");
+  await field(page, "Make").fill("Subaru");
+  await field(page, "Model").fill("Outbackish");
+  await field(page, "Mileage").fill("98,765");
+  await agree(page);
+  await press(page, "Send application");
+  await expect(confirmation(page)).toBeVisible();
+  await expect(page.locator("div:focus")).toContainText(CONFIRMATION);
+
+  const { app, details } = await stored();
+  expect(app.lead).toMatchObject({ type: "FINANCE", firstName: "Testy", email: "testy@example.com", phone: "503-555-0100", message: null, tradeInfo: null });
+  expect(app.idScanKey).toBeNull();
+  expect(details).toMatchObject({ ssn: SSN, dob: "1984-07-23", monthlyIncome: 43217, downPayment: 12389, trade: { year: 2015, model: "Outbackish" } });
+  expect(details.authorization.text).toBe(AUTHORIZATION);
+
+  for (const step of ["reply", "adf", "alert"]) {
+    const email = await readEmail(app.leadId, step);
+    expect(email, step).not.toMatch(SECRETS);
+    expect(email, step).toMatch(/credit application/i);
+  }
+
+  // Nothing stays in the browser, and nothing went anywhere else.
+  expect(await page.evaluate(() => [localStorage.length, sessionStorage.length, document.cookie])).toEqual([0, 0, ""]);
+  expect(await page.evaluate(async () => (await indexedDB.databases()).length)).toBe(0);
+  expect(await page.content()).not.toMatch(SECRETS);
+  expect(await page.evaluate(() => JSON.stringify(history.state))).not.toMatch(SECRETS);
+  expect(urls.join("\n")).not.toMatch(SECRETS);
+  expect([...hosts]).toEqual(["aamotorpdx.localhost:3100"]);
+  expect(await page.context().cookies()).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test("a large ID photo is shrunk, loses its name, can be checked and arrives encrypted", async ({ page }) => {
+  await page.goto("/finance");
+  await fillYou(page);
+  await fillHome(page);
+  await addScan(page, Buffer.from("<script>alert(1)</script>"), "id.jpg");
+  await expect(main(page).getByText("Use a photo (JPEG, PNG or HEIC) or a PDF.")).toBeVisible();
+  await addScan(page, await drawnPhoto(page, 6000));
+  await expect(main(page).getByRole("status")).toContainText("Photo added");
+  const preview = main(page).getByAltText("Your ID as it will be sent");
+  await expect(preview).toBeVisible();
+  expect(await preview.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(2400);
+  await field(page, /^License number/).fill("ZQ4471902");
+  await press(page, "Continue");
+  await fillWork(page);
+  await fillCredit(page);
+  await agree(page);
+
+  // Playwright can't read the files in a request, so note their names on the way out.
+  const names = page.waitForEvent("console", (message) => message.text().startsWith("files:"));
+  await page.evaluate(() => {
+    const send = window.fetch;
+    window.fetch = (input, init) => {
+      if (init?.body instanceof FormData) {
+        console.info("files:", [...init.body.values()].filter((value) => value instanceof File).map((file) => file.name).join());
+      }
+      return send(input, init);
+    };
+  });
+  await press(page, "Send application");
+  await expect(confirmation(page)).toBeVisible();
+  expect((await names).text()).toBe("files: id.jpg");
+
+  const { app, details } = await stored();
+  expect(details.licenseNumber).toBe("ZQ4471902");
+  const [name] = await readdir(SCANS);
+  expect(name).toContain(app.id);
+  const { contentType, data } = decryptPII<{ contentType: string; data: string }>(await readFile(path.join(SCANS, name), "utf8"));
+  expect(contentType).toBe("image/jpeg");
+  expect(Buffer.from(data, "base64").subarray(0, 3)).toEqual(Buffer.from([0xff, 0xd8, 0xff]));
+  for (const step of ["reply", "adf", "alert"]) expect(await readEmail(app.leadId, step)).not.toMatch(SECRETS);
+
+  // Once its time is up, the nightly job deletes both.
+  await prisma.creditApp.update({ where: { id: app.id }, data: { purgeAfter: new Date(0) } });
+  const purge = (secret: string) => page.request.get("/api/cron/purge-pii", { headers: { authorization: `Bearer ${secret}` } });
+  expect((await purge("wrong")).status()).toBe(401);
+  expect(await (await purge("e2e-cron-secret")).json()).toEqual({ purged: 1, strayScans: 0, failed: 0 });
+  expect(await readdir(SCANS)).toEqual([]);
+  expect((await prisma.creditApp.findFirstOrThrow()).encrypted).toBe("");
+});
+
+test("a PDF of almost 4 MB gets through, and a larger one is refused before it is sent", async ({ page }) => {
+  await fillAll(page);
+  await press(page, "Edit Your ID");
+  const pdf = (size: number) => Buffer.concat([Buffer.from("%PDF-1.7\n"), Buffer.alloc(size - 9)]);
+  await addScan(page, pdf(4 * 1024 * 1024 + 1), "id.pdf");
+  await expect(main(page).getByText(/^That file is over 4 MB/)).toBeVisible();
+  await expect(main(page).locator("#idScan")).toBeFocused();
+  await addScan(page, pdf(4 * 1024 * 1024), "id.pdf");
+  await expect(main(page).getByRole("status")).toContainText("PDF added, 4.2 MB");
+  await press(page, "Save and review");
+  await agree(page);
+  await press(page, "Send application");
+  await expect(confirmation(page)).toBeVisible();
+  expect((await stored()).app.idScanKey).not.toBeNull();
+});
+
+test("when the ID photo can't be stored, the application can go without it", async ({ page }) => {
+  await writeFile(SCANS, "a file where the folder should be");
+  await fillAll(page);
+  await press(page, "Edit Your ID");
+  await addScan(page, await drawnPhoto(page, 800));
+  await expect(main(page).getByRole("status")).toContainText("Photo added");
+  await press(page, "Save and review");
+  await agree(page);
+  await press(page, "Send application");
+  await expect(main(page).getByRole("alert")).toContainText("We could not store your ID photo, so nothing was sent.");
+  await expect(main(page).locator("[data-form-error]")).toBeFocused();
+  expect(await prisma.lead.count()).toBe(0);
+  await press(page, "Send without the photo");
+  await expect(confirmation(page)).toBeVisible();
+  expect((await stored()).app.idScanKey).toBeNull();
+});
+
+test("errors appear at their fields, are announced and take focus", async ({ page }) => {
+  await page.goto("/finance");
+  await field(page, "Last name").fill("McSample");
+  await field(page, "Email").fill("testy@");
+  await field(page, /^Date of birth/).fill("02/30/1984");
+  await press(page, "Continue");
+  await expect(main(page).getByRole("alert")).toHaveText("Please check the marked fields below.");
+  await expect(field(page, "First name")).toBeFocused();
+  await expect(field(page, "First name")).toHaveAccessibleDescription("Enter your first name");
+  await expect(field(page, /^Date of birth/)).toHaveAccessibleDescription("Enter your date of birth as MM/DD/YYYY");
+  await expect(field(page, "Email")).toHaveValue("testy@");
+  await field(page, "First name").fill("Testy"); // a fixed field says so at once
+  await expect(field(page, "First name")).not.toHaveAttribute("aria-invalid");
+  await expect(field(page, "Email")).toHaveAttribute("aria-invalid", "true");
+
+  await fillYou(page);
+  await expect(heading(page, "Your home")).toBeFocused();
+  await expect(heading(page, "Your home")).toHaveAccessibleDescription("Step 2 of 6");
+  await field(page, "Street address").fill("742 Zephyrquarry Ln");
+  await field(page, "City").fill("Imaginaryville");
+  await field(page, "State").selectOption("OR");
+  await field(page, "ZIP code").fill("97299");
+  await press(page, "Continue");
+  await expect(main(page).getByRole("radio", { name: "Rent" })).toBeFocused();
+  await expect(main(page).getByRole("radiogroup", { name: "Do you rent or own?" })).toHaveAccessibleDescription("Choose one");
+  await page.keyboard.press("Space");
+  await expect(main(page).getByRole("radio", { name: "Rent" })).toBeChecked();
+});
+
+test("Back and Edit keep what was entered", async ({ page }) => {
+  await page.goto("/finance");
+  await fillYou(page);
+  await fillHome(page);
+  await press(page, "Back");
+  await expect(heading(page, "Your home")).toBeFocused();
+  await expect(field(page, "City")).toHaveValue("Imaginaryville");
+  await expect(main(page).getByRole("radio", { name: "2 to 5 years" })).toBeChecked();
+  await press(page, "Back");
+  await expect(field(page, /^Date of birth/)).toHaveValue("07/23/1984");
+  await press(page, "Continue");
+  await press(page, "Continue");
+  await press(page, "Skip this step");
+  await fillWork(page);
+  await fillCredit(page);
+
+  await press(page, "Edit Your work");
+  await expect(heading(page, "Your work")).toBeFocused();
+  await expect(field(page, /^Employer/)).toHaveValue("Fakecorp Widgets");
+  await field(page, /^Monthly income/).fill("lots");
+  await press(page, "Save and review");
+  await expect(field(page, /^Monthly income/)).toBeFocused();
+  await field(page, /^Monthly income/).fill("5000");
+  await press(page, "Save and review");
+  await expect(heading(page, "Review and send")).toBeFocused();
+  await expect(main(page).getByText("$5,000", { exact: true })).toBeVisible();
+
+  // Masked again, although it was shown before.
+  await press(page, "Edit Credit check");
+  const ssn = main(page).getByRole("textbox", { name: "Social Security number" });
+  const mask = () => ssn.evaluate((input) => getComputedStyle(input).getPropertyValue("-webkit-text-security"));
+  await expect(ssn).toHaveValue(SSN);
+  expect(await mask()).toBe("disc");
+  await press(page, "Show Social Security number");
+  expect(await mask()).toBe("none");
+  await press(page, "Save and review");
+  await press(page, "Edit Credit check");
+  expect(await mask()).toBe("disc");
+  await expect(ssn).toHaveAttribute("inputmode", "numeric");
+  await expect(ssn).toHaveAttribute("autocomplete", "off");
+  await expect(ssn).toHaveAttribute("spellcheck", "false");
+});
+
+test("a double click sends one application", async ({ page }) => {
+  let requests = 0;
+  await fillAll(page);
+  await page.route("**/finance", async (route) => {
+    if (route.request().method() === "POST") {
+      requests++;
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+    await route.continue();
+  });
+  await agree(page);
+  await main(page).getByRole("button", { name: "Send application" }).dblclick();
+  const sending = main(page).getByRole("button", { name: "Sending…" });
+  await expect(sending).toHaveAttribute("aria-disabled", "true");
+  await sending.click({ force: true });
+  await expect(confirmation(page)).toBeVisible();
+  expect(requests).toBe(1);
+  expect(await prisma.lead.count()).toBe(1);
+});
+
+test("a lost answer keeps the form, and sending it again confirms the same application", async ({ page }) => {
+  await fillAll(page);
+  await agree(page);
+  await page.route(
+    "**/finance",
+    async (route) => {
+      await route.fetch();
+      await route.abort();
+    },
+    { times: 1 },
+  );
+  await press(page, "Send application");
+  await expect(main(page).getByRole("alert")).toContainText(`call us at ${PHONE}`);
+  await expect(main(page).getByRole("alert").locator("[data-form-error]")).toBeFocused();
+  expect(await prisma.lead.count()).toBe(1);
+  await press(page, "Send application");
+  await expect(confirmation(page)).toBeVisible();
+  expect(await prisma.lead.count()).toBe(1);
+});
+
+test("leaving with entries asks first, and nothing is there after coming back", async ({ page }) => {
+  const asked: string[] = [];
+  let answer = false;
+  page.on("dialog", async (dialog) => {
+    asked.push(dialog.type());
+    await (answer ? dialog.accept() : dialog.dismiss());
+  });
+  await page.goto("/");
+  await page.getByRole("banner").getByRole("link", { name: "Financing" }).click();
+  await expect(heading(page, "About you")).toBeVisible();
+  await page.getByRole("banner").getByRole("link", { name: "Visit" }).click(); // untouched: no question
+  await expect(page).toHaveURL("/visit");
+  expect(asked).toEqual([]);
+  await page.goBack();
+
+  await field(page, "First name").pressSequentially("Testy");
+  await page.getByRole("banner").getByRole("link", { name: "Visit" }).click();
+  await expect.poll(() => asked).toEqual(["confirm"]);
+  await page.evaluate(() => history.back());
+  await expect.poll(() => asked).toEqual(["confirm", "confirm"]);
+  await page.evaluate(() => setTimeout(() => location.reload()));
+  await expect.poll(() => asked).toEqual(["confirm", "confirm", "beforeunload"]);
+  await expect(page).toHaveURL("/finance");
+  await expect(field(page, "First name")).toHaveValue("Testy");
+
+  answer = true;
+  await page.evaluate(() => history.back());
+  await expect(page).toHaveURL("/");
+  await page.goForward();
+  await expect(field(page, "First name")).toHaveValue("");
+});
+
+test("after sending, the page can be left without a question", async ({ page }) => {
+  let asked = 0;
+  page.on("dialog", (dialog) => (asked++, dialog.accept()));
+  await fillAll(page);
+  await agree(page);
+  await press(page, "Send application");
+  await expect(confirmation(page)).toBeVisible();
+  await page.getByRole("banner").getByRole("link", { name: "Visit" }).click();
+  await expect(page).toHaveURL("/visit");
+  expect(asked).toBe(0);
+});
+
+test("the page is never stored, and every page has the security headers", async ({ request }) => {
+  for (const url of ["/finance", "/", "/privacy", "/api/cron/purge-pii"]) {
+    const headers = (await request.get(url)).headers();
+    expect(headers, url).toMatchObject({
+      "x-content-type-options": "nosniff",
+      "content-security-policy": "frame-ancestors 'none'",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "strict-transport-security": "max-age=31536000",
+    });
+  }
+  expect((await request.get("/finance")).headers()["cache-control"]).toContain("no-store");
+  const soft = await request.get("/finance?_rsc=x", { headers: { RSC: "1" } });
+  expect(soft.headers()["cache-control"]).toContain("no-store");
+});
+
+test("the page says nothing about decisions or terms, and keeps the dealer's private settings", async ({ page, request }) => {
+  await fillAll(page);
+  await expect(main(page)).not.toContainText(/approv|guarantee|instant|decision|\brates?\b|\bapr\b|%/i);
+  expect(await (await request.get("/finance")).text()).not.toMatch(/TODO_FROM_OWNER|notifyEmails|leadEmail/);
+});
+
+test.describe("without JavaScript", () => {
+  test.use({ javaScriptEnabled: false });
+
+  test("there is the phone number and no form", async ({ page }) => {
+    await page.goto("/finance");
+    await expect(main(page).getByText("The online application needs JavaScript")).toBeVisible();
+    await expect(main(page).getByRole("link", { name: `Call ${PHONE}` })).toBeVisible();
+    await expect(main(page).getByText("The application is loading")).toBeHidden();
+    await expect(main(page).locator("form, input, select")).toHaveCount(0);
+  });
+});

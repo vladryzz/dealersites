@@ -77,6 +77,10 @@ describe("dealer config", () => {
     d.replyTemplate.body = "Hi {firstName}, thanks";
     expect(() => DealerConfigSchema.parse(d)).toThrow();
   });
+  test("schema rejects a time zone that doesn't exist", () => {
+    expect(getDealer("aamotorpdx").timeZone).toBe("America/Los_Angeles");
+    expect(() => DealerConfigSchema.parse({ ...getDealer("aamotorpdx"), timeZone: "Portland time" })).toThrow(/timeZone/);
+  });
   test("schema rejects a non-hex accent", () => {
     const d = structuredClone(getDealer("aamotorpdx"));
     d.brand.accent = "blue";

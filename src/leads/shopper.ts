@@ -176,9 +176,11 @@ export const removeBirthDates = (text: string) => text.replace(BIRTH_DATES, "[da
 const SPACE = "[^\\S\\n]";
 /** Dashes include the non-breaking hyphen and its relatives. */
 const SSN_SEPARATORS = ["[-\\u2010-\\u2014]", "\\.", "/"].map((mark) => `${SPACE}*${mark}${SPACE}*`);
-/** A Social Security number in three groups, also as "123 - 45 - 6789", with the same separator twice. */
+/** One tight dash and one space, in either order. "$12,500 12-2026" is a price and a month. */
+const MIXED_SSN = ["[-\\u2010-\\u2014]\\d{2}" + SPACE + "+", SPACE + "+\\d{2}[-\\u2010-\\u2014]"].join("|");
+/** A Social Security number in three groups: "123-45-6789", "123 - 45 - 6789", "123.45.6789", "123-45 6789". */
 export const GROUPED_SSN = new RegExp(
-  `(?<!\\d)\\d{3}(?:${[...SSN_SEPARATORS, `${SPACE}+`].map((between) => `${between}\\d{2}${between}`).join("|")})\\d{4}(?!\\d)`,
+  `(?<!\\d)\\d{3}(?:${[...SSN_SEPARATORS, `${SPACE}+`].map((between) => `${between}\\d{2}${between}`).join("|")}|(?<!\\d,\\d{3})(?:${MIXED_SSN}))\\d{4}(?!\\d)`,
   "g",
 );
 

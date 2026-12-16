@@ -1,4 +1,4 @@
-import { GetObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 
 let client: S3Client | undefined;
 
@@ -30,4 +30,19 @@ export async function getObjectText(key: string): Promise<string> {
   const res = await getClient().send(new GetObjectCommand({ Bucket: bucket, Key: key }));
   if (!res.Body) throw new Error(`Object "${key}" is empty`);
   return res.Body.transformToString("utf-8");
+}
+
+/** Attempts included. Together with everything else a form starts, it has to fit in the host's 60 seconds. */
+const WRITE_TIMEOUT_MS = 10_000;
+const timeLimit = () => ({ abortSignal: AbortSignal.timeout(WRITE_TIMEOUT_MS) });
+
+/** Writes one object to the private bucket. If it fails, the object may be there all the same. */
+export async function putObjectText(key: string, text: string): Promise<void> {
+  const command = new PutObjectCommand({ Bucket: bucketName(), Key: key, Body: text, ContentType: "text/plain" });
+  await getClient().send(command, timeLimit());
+}
+
+/** Deletes one object. It is no error if there is none. */
+export async function deleteObject(key: string): Promise<void> {
+  await getClient().send(new DeleteObjectCommand({ Bucket: bucketName(), Key: key }), timeLimit());
 }

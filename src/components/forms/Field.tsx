@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { LeadFormState } from "@/leads/form";
 
 /** Fields in two columns once their `@container` is wide enough for a name in each. */
@@ -18,6 +19,47 @@ type Props = {
   className?: string;
 };
 
+/** The look of every text field and list. */
+export const CONTROL =
+  "mt-1.5 block w-full rounded-[10px] border border-line-strong bg-surface px-3.5 text-base text-ink transition-colors hover:border-ink aria-invalid:border-bad";
+
+/** What a control says about its error, which `FieldFrame` shows. */
+export const errorProps = (id: string, error: string | undefined) => ({
+  "aria-invalid": error ? true : undefined,
+  "aria-describedby": error ? `${id}-error` : undefined,
+});
+
+export function FieldError({ id, error }: { id: string; error?: string }) {
+  if (!error) return null;
+  return (
+    <p id={`${id}-error`} className="mt-1.5 text-bad">
+      {error}
+    </p>
+  );
+}
+
+/** A control with its label above and its error below. */
+export function FieldFrame({ id, label, note, error, className, children }: {
+  id: string;
+  label: string;
+  /** Shown in brackets after the label. */
+  note?: string;
+  error?: string;
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className={className}>
+      <label htmlFor={id} className="font-medium">
+        {label}
+        {note && <span className="font-normal text-ink-2"> ({note})</span>}
+      </label>
+      {children}
+      <FieldError id={id} error={error} />
+    </div>
+  );
+}
+
 /** A labelled text field that shows its own error and keeps what was typed. */
 export function Field({ name, label, state, optional = false, multiline = false, className = "", ...input }: Props) {
   const invalid = state.status === "invalid" ? state : undefined;
@@ -27,24 +69,12 @@ export function Field({ name, label, state, optional = false, multiline = false,
     name,
     required: !optional,
     defaultValue: invalid?.values[name],
-    "aria-invalid": error ? true : undefined,
-    "aria-describedby": error ? `${name}-error` : undefined,
-    className: `mt-1.5 block w-full rounded-[10px] border border-line-strong bg-surface px-3.5 text-base text-ink transition-colors hover:border-ink aria-invalid:border-bad ${
-      multiline ? "min-h-24 resize-y py-2.5 leading-normal" : "h-12"
-    }`,
+    ...errorProps(name, error),
+    className: `${CONTROL} ${multiline ? "min-h-24 resize-y py-2.5 leading-normal" : "h-12"}`,
   };
   return (
-    <div className={className}>
-      <label htmlFor={name} className="font-medium">
-        {label}
-        {optional && <span className="font-normal text-ink-2"> (optional)</span>}
-      </label>
+    <FieldFrame id={name} label={label} note={optional ? "optional" : undefined} error={error} className={className}>
       {multiline ? <textarea rows={3} {...control} /> : <input type="text" {...input} {...control} />}
-      {error && (
-        <p id={`${name}-error`} className="mt-1.5 text-bad">
-          {error}
-        </p>
-      )}
-    </div>
+    </FieldFrame>
   );
 }
