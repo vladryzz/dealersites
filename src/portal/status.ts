@@ -8,10 +8,10 @@ export type StepLead = Pick<
 
 /** "late": we are still trying. "failed": we gave up, and somebody has to act. */
 export type StepTone = "done" | "waiting" | "late" | "failed";
-/** `label` fits in a table; `detail` says what it means and what to do. */
-export type StepState = { name: string; tone: StepTone; label: string; detail: string };
+/** `detail` says what `label` means and what to do. The list, with seven columns, shows `short` if there is one. */
+export type StepState = { name: string; tone: StepTone; label: string; short?: string; detail: string };
 
-const MAYBE = "May not have arrived";
+const MAYBE = { label: "May not have arrived", short: "Not confirmed" };
 
 /** A normal run is over by then. */
 const NORMAL_MS = 60_000;
@@ -24,12 +24,12 @@ function replyState(lead: StepLead, isNew: boolean): Omit<StepState, "name"> {
   }
   if (lead.replyStatus === "FAILED") {
     return lead.replyUnclear
-      ? { tone: "failed", label: MAYBE, detail: `${maybe} Please email them yourself to be sure.` }
+      ? { tone: "failed", ...MAYBE, detail: `${maybe} Please email them yourself to be sure.` }
       : { tone: "failed", label: "Not sent", detail: "The shopper got no reply from us. Please email or call them yourself." };
   }
   if (isNew) return { tone: "waiting", label: "Sending", detail: "Our reply is on its way." };
   return lead.replyUnclear
-    ? { tone: "late", label: MAYBE, detail: `${maybe} We are still trying.` }
+    ? { tone: "late", ...MAYBE, detail: `${maybe} We are still trying.` }
     : { tone: "late", label: "Not sent yet", detail: "Our reply hasn't gone out. We are still trying, but you can email or call the shopper now." };
 }
 
@@ -37,7 +37,7 @@ type EmailTexts = { sent: string; notSent: string; maybe: string };
 function emailState(status: Lead["adfStatus"], isUnclear: boolean, isNew: boolean, texts: EmailTexts): Omit<StepState, "name"> {
   if (status === "SENT") return { tone: "done", label: "Sent", detail: texts.sent };
   if (status === "FAILED") {
-    return isUnclear ? { tone: "failed", label: MAYBE, detail: texts.maybe } : { tone: "failed", label: "Not sent", detail: texts.notSent };
+    return isUnclear ? { tone: "failed", ...MAYBE, detail: texts.maybe } : { tone: "failed", label: "Not sent", detail: texts.notSent };
   }
   return isNew
     ? { tone: "waiting", label: "Sending", detail: "On its way." }

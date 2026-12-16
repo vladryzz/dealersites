@@ -25,7 +25,7 @@ export default async function AdminPage() {
       <h1 className={PAGE_TITLE}>
         {troubled === 0 ? "All dealers are running fine" : `${troubled} ${troubled === 1 ? "dealer needs" : "dealers need"} attention`}
       </h1>
-      <p className="mt-1 text-ink-2">Leads of the last {FIGURE_DAYS} days</p>
+      <p className="mt-1 text-ink-2">Leads of the last {FIGURE_DAYS} days. “Not finished” counts leads of any age.</p>
       <table className={`${TABLE} mt-6`}>
         <thead className={HEAD}>
           <tr>

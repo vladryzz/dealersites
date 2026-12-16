@@ -19,8 +19,9 @@ export function LeadTable({ leads, timeZone, now }: { leads: ListedLead[]; timeZ
     <table className={TABLE}>
       <thead className={HEAD}>
         <tr>
+          {/* From `xl` on every row is one line high. Before that the car has no column of its own. */}
           {["Received", "Name", "Type", "Car"].map((name) => (
-            <th key={name} scope="col" className={HEAD_CELL}>
+            <th key={name} scope="col" className={`${HEAD_CELL} ${name === "Car" ? "max-xl:hidden" : ""}`}>
               {name}
             </th>
           ))}
@@ -49,27 +50,28 @@ export function LeadTable({ leads, timeZone, now }: { leads: ListedLead[]; timeZ
               <td className={`${CELL} whitespace-nowrap text-ink-2 tabular-nums max-lg:order-2 max-lg:text-sm`}>
                 {formatTime(lead.createdAt, timeZone, now)}
               </td>
-              <th scope="row" className={`${CELL} min-w-0 font-semibold wrap-anywhere max-lg:order-1 max-lg:grow max-lg:basis-0`}>
-                <Link href={`/portal/leads/${lead.id}`} prefetch={false} className={ROW_LINK}>
+              <th scope="row" className={`${CELL} min-w-0 font-semibold max-lg:order-1 max-lg:wrap-anywhere max-lg:grow max-lg:basis-0`}>
+                <Link href={`/portal/leads/${lead.id}`} prefetch={false} className={`${ROW_LINK} lg:block lg:max-w-40 lg:wrap-break-word xl:max-w-52 xl:truncate`}>
                   {oneLine(`${lead.firstName} ${lead.lastName}`)}
                 </Link>
               </th>
-              <td className={`${CELL} max-lg:order-3 max-lg:basis-full`}>
+              <td className={`${CELL} max-lg:order-3 max-lg:basis-full xl:whitespace-nowrap`}>
                 {LEAD_TYPES[lead.type]}
-                {car && <span className="text-ink-2 wrap-anywhere lg:hidden">, {car}</span>}
+                {car && <span className="text-ink-2 wrap-anywhere xl:hidden">, {car}</span>}
               </td>
-              <td className={`${CELL} wrap-anywhere max-lg:hidden`}>{car}</td>
+              {/* Gets the width that the other cells leave. The lead's own page has the whole name. */}
+              <td className={`${CELL} max-xl:hidden xl:w-full xl:max-w-0 xl:truncate`}>{car}</td>
               <td className={`${CELL} max-lg:order-4 max-lg:basis-full lg:pr-10 lg:text-right`}>
                 <span className={CELL_LABEL}>{reply.tone === "done" ? "Replied in " : "Reply: "}</span>
-                {reply.tone === "done" ? <span className="tabular-nums max-lg:text-ink-2">{reply.label}</span> : <Status {...reply} />}
+                {reply.tone === "done" ? <span className="tabular-nums max-lg:text-ink-2">{reply.label}</span> : <Status tone={reply.tone} label={reply.short ?? reply.label} />}
               </td>
               <td className={`${step(crm.tone)} max-lg:order-5 max-lg:basis-full`}>
                 <span className={CELL_LABEL}>DealerCenter: </span>
-                <Status {...crm} />
+                <Status tone={crm.tone} label={crm.short ?? crm.label} />
               </td>
               <td className={`${step(alert.tone)} max-lg:order-6 max-lg:basis-full`}>
                 <span className={CELL_LABEL}>Alert email: </span>
-                <Status {...alert} />
+                <Status tone={alert.tone} label={alert.short ?? alert.label} />
               </td>
             </tr>
           );

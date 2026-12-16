@@ -57,8 +57,8 @@ access, give them a new password that nobody knows. A user who opened a credit a
 because the record of who opened it has to stay.
 
 An open credit application closes after 10 minutes without activity. The owner's page counts as "not finished"
-every lead with an email that still hasn't gone out 3 minutes after the form, and shows deletions that the daily
-purge missed by more than a day.
+every lead with an email that still hasn't gone out 3 minutes after the form, and shows deletions that are more
+than 26 hours late: the purge runs once a day.
 
 `SESSION_SECRET` (at least 32 characters, `openssl rand -base64 32`) is required on the host.
 

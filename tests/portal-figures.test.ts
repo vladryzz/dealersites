@@ -101,7 +101,8 @@ describe("dealer overview", () => {
 
 describe("what needs attention", () => {
   const MINUTE = 60_000;
-  const DAY = 24 * 60 * MINUTE;
+  const HOUR = 60 * MINUTE;
+  const DAY = 24 * HOUR;
   const before = (ms: number) => new Date(Date.now() - ms);
   const headline = async () => /[^']*(?:attention|running fine)/.exec(inspect(await AdminPage(), { depth: null }).replace(/\s+/g, " "))![0];
   const ours = async () => (await dealerOverview())[0];
@@ -116,8 +117,9 @@ describe("what needs attention", () => {
   test("nothing, when imports work and leads are handled", async () => {
     await makeLead();
     await makeLead({ createdAt: before(2.5 * MINUTE), replyStatus: "PENDING", replySentAt: null }); // may be the retry
-    await makeApplication({ app: { purgeAfter: before(0.9 * DAY) } }); // the purge runs once a day
-    await prisma.idScanUpload.create({ data: { key: "id-scans/aamotorpdx/fresh", createdAt: before(0.9 * DAY) } });
+    // The purge runs once a day, and one run may start later or take longer than the last.
+    await makeApplication({ app: { purgeAfter: before(25.9 * HOUR) } });
+    await prisma.idScanUpload.create({ data: { key: "id-scans/aamotorpdx/fresh", createdAt: before(26.9 * HOUR) } });
     expect(await ours()).toMatchObject({ lateLeads: 0, overdueDeletions: 0, importState: "ok" });
     expect(await headline()).toContain("running fine");
   });
@@ -134,16 +136,24 @@ describe("what needs attention", () => {
     expect(await headline()).toContain("attention");
   });
 
-  test("applications and scans that should have been deleted more than a day ago", async () => {
-    const late = before(1.1 * DAY);
+  test("applications and scans that should have been deleted more than 26 hours ago", async () => {
+    const late = before(26.1 * HOUR);
     await makeApplication({ app: { purgeAfter: late } });
     await makeApplication({ app: { purgeAfter: late, encrypted: "", idScanKey: "id-scans/aamotorpdx/stuck" } });
     await makeApplication({ app: { purgeAfter: late, encrypted: "", purgedAt: new Date() } }); // done
     await makeApplication({ lead: { dealerSlug: "other" }, app: { purgeAfter: late } });
-    await prisma.idScanUpload.create({ data: { key: "id-scans/aamotorpdx/stray", createdAt: before(1.1 * DAY) } });
-    await prisma.idScanUpload.create({ data: { key: "id-scans/other/stray", createdAt: before(1.1 * DAY) } });
+    await prisma.idScanUpload.create({ data: { key: "id-scans/aamotorpdx/stray", createdAt: before(27.1 * HOUR) } });
+    await prisma.idScanUpload.create({ data: { key: "id-scans/other/stray", createdAt: before(27.1 * HOUR) } });
     expect(await ours()).toMatchObject({ lateLeads: 0, overdueDeletions: 3 });
     expect(await headline()).toContain("attention");
+  });
+});
+
+describe("what the owner's page says it counts", () => {
+  test("30 days for the figures, any age for what is not finished", async () => {
+    await resetDb();
+    const page = inspect(await AdminPage(), { depth: null }).replace(/\s+/g, " ");
+    expect(page).toMatch(/Not finished.{0,40}counts? leads of any age/);
   });
 });
 

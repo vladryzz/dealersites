@@ -358,6 +358,24 @@ test("the list fits a phone, with the failed steps in view", async ({ page }) =>
   }
 });
 
+test("on a desktop every row of the list has one height, whatever happened to the lead", async ({ page }) => {
+  const car = { vin: "TESTVIN0000000001", stockNumber: "S1", year: 2020, make: "Chevrolet", model: "Silverado 1500", trim: "LT Crew Cab", price: 1, mileage: 1, bodyType: "TRUCK" } as const;
+  const { id: vehicleId } = await prisma.vehicle.create({ data: { dealerSlug: "aamotorpdx", ...car } });
+  const unclear = { replyStatus: "FAILED", replySentAt: null, replyUnclear: true, adfStatus: "FAILED", adfUnclear: true, dealerAlertStatus: "FAILED", alertUnclear: true } as const;
+  const yesterday = new Date(Date.now() - 24 * 60 * 60 * 1000);
+  await makeLead();
+  await makeLead({ type: "VEHICLE", vehicleId, firstName: "Christopher", lastName: "Montgomery", createdAt: yesterday, ...unclear });
+  await makeLead({ type: "VEHICLE", vehicleId, firstName: "Marisol", lastName: "Trentham", createdAt: yesterday, adfStatus: "FAILED" });
+  await signIn(page);
+  for (const width of [1440, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    const heights = await page.locator("tbody tr").evaluateAll((rows) => rows.map((row) => Math.round(row.getBoundingClientRect().height)));
+    expect(new Set(heights).size, `${width}: ${heights}`).toBe(1);
+    expect(heights[0]).toBeLessThan(60);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+  }
+});
+
 test.describe("without JavaScript", () => {
   test.use({ javaScriptEnabled: false });
   test("signing in and out works", async ({ page }) => {
