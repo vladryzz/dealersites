@@ -137,6 +137,20 @@ the old website again. This works only while the old website is still running. L
 - **When an email says that something is wrong,** it also says what to do. If it isn't clear, ask Claude.
 - **Never cancel** the host, the database, the storage or the AI account without asking Claude what stops.
 
+### If a dealer stops paying
+
+You do this yourself at `app.`: click the dealer's name, and look under "Website". Each change works within a minute.
+
+1. **Press "Set to payment due".** The dealer sees a notice above their leads that the payment is late. Shoppers see
+   nothing of it, and the website works as before. The dealer gets no email about it, so also call or write to them.
+2. **If they still don't pay, press "Pause website"**, and once more to confirm. Shoppers then see one plain page, and no
+   new leads come in. Nothing is deleted, and the dealer can still open the leads they had. A pause of more than a few
+   days can cost the website its place in Google.
+3. **When they have paid, press "Turn back on".** After "payment due" the button is called "Set to active". The website is
+   back as it was, with today's cars.
+
+*It worked when* the dealer's page says the new state, and after a minute the website on your phone fits it.
+
 ## Part 2: the test sheet
 
 Tell the dealer first that tests are coming. Invent a person, such as "Test Person". **Never type a real Social Security
@@ -166,6 +180,12 @@ Then check:
   without a word. **If one is missing there, don't do step 15** before DealerCenter has said what to send instead.
 - ☐ The dealer can open the credit application at `app.`, with its photo.
 - ☐ On the iPhone the menu, the photos of a car and the phone number all work.
+- ☐ Last, pause the website: at `app.` click the dealer's name, then "Pause website". Within a minute your phone shows
+  one plain page that says the website is unavailable.
+- ☐ While it is paused, ask Claude to check two things. `/` and `/finance` each answer 503, with one `Cache-Control` and
+  one `Content-Security-Policy`. And right after a new release, when the server has just started, the website is still
+  paused.
+- ☐ Press "Turn back on". Within a minute the cars are there again.
 
 The three leads that didn't arrive make your page at `app.` show a problem, for up to a day. That is expected.
 
@@ -226,6 +246,7 @@ first. A change counts only from the next deployment.
 | `RESEND_WEBHOOK_SECRET` | yes | Resend, Webhooks, the page of the webhook from T4 |
 | `OWNER_ALERT_EMAIL` | no | the owner's address; several with commas. Best not at the platform domain |
 | `PLATFORM_SENDING_DOMAIN` | no | the platform domain, without `app.` |
+| `PLATFORM_CONTACT` | no | optional: your email address or phone number, for dealers whose payment is late. Only signed-in dealers see it |
 | `PII_ENCRYPTION_KEY` | yes | the command above. **Two safe copies before anything else.** Never just replace it: see the README |
 | `SESSION_SECRET` | yes | the command above once more, for a different value |
 | `CRON_SECRET` | yes | the command above with `-hex` instead of `-base64`: only letters and digits |

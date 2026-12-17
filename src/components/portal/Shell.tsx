@@ -4,9 +4,33 @@ import type { ReactNode } from "react";
 import { startPage } from "@/auth/return-path";
 import type { SessionUser } from "@/auth/session";
 import { allDealers } from "@/dealers";
+import { tryReadAccount } from "@/dealers/website-state";
 import { PrivatePage } from "./PrivatePage";
+import { Warning } from "./Warning";
 
 export { PAGE_TITLE, SECTION_TITLE } from "./styles";
+
+/** For a dealer whose payment is late or whose website is paused. If that can't be read, the page opens without it. */
+async function WebsiteNotice({ slug }: { slug: string }) {
+  const state = (await tryReadAccount(slug))?.state;
+  if (state !== "PAYMENT_DUE" && state !== "PAUSED") return null;
+  const contact = process.env.PLATFORM_CONTACT?.trim();
+  const contactUs = `Please contact us${contact ? ` at ${contact}` : ""}`;
+  return (
+    <div className="mb-8">
+      {state === "PAYMENT_DUE" ? (
+        <Warning label="Payment due" tone="late" what="Your payment is late." todo={`${contactUs} to keep your website on.`} />
+      ) : (
+        <Warning
+          label="Paused"
+          tone="held"
+          what="Your website is paused."
+          todo={`Shoppers can't see it, and no new leads come in. ${contactUs} to turn it back on.`}
+        />
+      )}
+    </div>
+  );
+}
 
 /** Around every page that needs a login. The pages check the login themselves. */
 export function Shell({ user, children }: { user: SessionUser; children: ReactNode }) {
@@ -34,7 +58,10 @@ export function Shell({ user, children }: { user: SessionUser; children: ReactNo
           </div>
         </div>
       </header>
-      <main className="mx-auto max-w-7xl px-5 pt-8 pb-16 sm:px-8 lg:pt-12 lg:pb-24">{children}</main>
+      <main className="mx-auto max-w-7xl px-5 pt-8 pb-16 sm:px-8 lg:pt-12 lg:pb-24">
+        {user.role === "DEALER" && dealer && <WebsiteNotice slug={dealer.slug} />}
+        {children}
+      </main>
     </>
   );
 }

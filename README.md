@@ -79,6 +79,21 @@ time and whether it was right, never with what was typed, and deleted after 365 
 shopper who asks for it. Both ask first and can't be undone. `OwnerAction` keeps who did it, when and the lead's id. The
 record of who had opened the application stays too. Copies in emails, in DealerCenter and in backups are not reached.
 
+**Active, payment due or paused.** On a dealer's page the owner sets the state of that dealer's website. A change works
+within a minute, and `OwnerAction` keeps who made it and when. A dealer without a state (`DealerAccount`) is active.
+
+| State | Shoppers | The dealer, signed in |
+| --- | --- | --- |
+| Active | the website | their leads |
+| Payment due | the website, with no sign of it | their leads, with a notice on top |
+| Paused | one plain page (status 503), without forms or phone number | the leads and credit applications they had, with a notice |
+
+`PLATFORM_CONTACT` is the address or phone number in the notice. During a pause only new leads stop: leads from before
+are still answered and retried, DealerCenter's file is still read, and credit applications are still deleted after 90
+days. If the database can't say within a second whether a website is paused, the last known state counts, and otherwise
+the website is open (`src/dealers/website-state.ts`), so a fault of ours never closes a paying dealer's website. The
+dealer's pages then open without the notice, and the owner's say "Not known".
+
 An open credit application closes after 10 minutes without activity. The owner's page counts as "not finished"
 every lead with an email that still hasn't gone out 3 minutes after the form, and shows deletions that are more
 than 26 hours late: the purge runs once a day.

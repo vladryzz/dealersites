@@ -1,5 +1,8 @@
 import { inspect } from "node:util";
+import { text } from "node:stream/consumers";
+import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { prerenderToNodeStream } from "react-dom/static";
 import { afterAll, afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { prisma } from "@/db/client";
 import { resetDb } from "./helpers/db";
@@ -609,6 +612,87 @@ describe("the switch of a dealer's website", () => {
       expect(output.match(/code: '\w+'/g)).toEqual(["code: 'P2021'", "code: 'P2021'"]);
     });
     expect((await offers()).part).toContain("Paused");
+  });
+});
+
+describe("the notice on the dealer's pages", () => {
+  const CONTACT = "help@platform.example.com or (503) 555-0100";
+  const set = (websiteState: "ACTIVE" | "PAYMENT_DUE" | "PAUSED", dealerSlug = "aamotorpdx") =>
+    prisma.dealerAccount.upsert({ where: { dealerSlug }, create: { dealerSlug, websiteState }, update: { websiteState } });
+  /** The words of a page, as the browser shows them. Unlike renderToStaticMarkup, this waits for what a part of the page asks the database. */
+  const wordsOf = async (page: ReactNode) =>
+    (await text((await prerenderToNodeStream(page)).prelude))
+      .replace(/<!-- -->/g, "").replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").replace(/\s+/g, " ");
+  /** Every page of the dealer's portal. */
+  const pages = async (leadId: string) => ({ list: await wordsOf(await openPortal()), lead: await wordsOf(await openLeadPage(leadId)) });
+  const ANY_NOTICE = /payment|paused|please contact us/i;
+  beforeEach(() => void vi.stubEnv("PLATFORM_CONTACT", CONTACT));
+
+  test.each([
+    ["PAYMENT_DUE", "Payment due Your payment is late.", (us: string) => `Please ${us} to keep your website on.`],
+    ["PAUSED", "Paused Your website is paused.", (us: string) => `Shoppers can't see it, and no new leads come in. Please ${us} to turn it back on.`],
+  ] as const)("%s: on every page, above everything else on it, with whom to contact", async (state, what, todo) => {
+    const { id } = await makeLead();
+    await signInAs("ours");
+    await set(state);
+    for (const [contact, us] of [[CONTACT, `contact us at ${CONTACT}`], [" Sam <sam@x.example> & Co ", "contact us at Sam <sam@x.example> & Co"], ["", "contact us"], [" \t ", "contact us"], [undefined, "contact us"]] as const) {
+      vi.stubEnv("PLATFORM_CONTACT", contact);
+      const { list, lead } = await pages(id);
+      expect(list).toContain(`Log out ${what} ${todo(us)} Leads `);
+      expect(lead).toContain(`Log out ${what} ${todo(us)} Leads `);
+      expect(lead).toContain("Testy McSample");
+    }
+  });
+
+  test("none while the website is active, whatever another dealer's is", async () => {
+    const { id } = await makeLead();
+    await signInAs("ours");
+    await set("PAUSED", "other");
+    for (const change of [async () => {}, () => set("ACTIVE")]) {
+      await change();
+      for (const words of Object.values(await pages(id))) expect(words).not.toMatch(ANY_NOTICE);
+    }
+  });
+
+  test("an owner never sees it", async () => {
+    const { id } = await makeLead();
+    await signInAs("owner");
+    for (const state of ["PAYMENT_DUE", "PAUSED"] as const) {
+      await set(state);
+      expect(await wordsOf(await openLeadPage(id))).not.toMatch(ANY_NOTICE);
+      for (const page of [await AdminPage(), await AdminDealerPage({ params: Promise.resolve({ slug: "aamotorpdx" }), searchParams: Promise.resolve({}) })]) {
+        expect(await wordsOf(page)).not.toMatch(/your payment|your website|please contact us/i);
+      }
+    }
+  });
+
+  test("a state that can't be read keeps nobody from their leads", async () => {
+    const { id } = await makeLead();
+    await signInAs("ours");
+    await set("PAUSED");
+    await withoutAccounts(async () => {
+      const output = await consoleOf(async () => {
+        const { list, lead } = await pages(id);
+        for (const words of [list, lead]) {
+          expect(words).toContain("Testy McSample");
+          expect(words).not.toMatch(ANY_NOTICE);
+        }
+      });
+      expect(output.split("\n")).toEqual(["'Website state not read'", "{ code: 'P2021' }", "'Website state not read'", "{ code: 'P2021' }"]);
+    });
+  });
+
+  test("a paused dealer still opens the leads and credit applications they had, and each opening is still logged", async () => {
+    const { lead, details, bytes } = await withScan(scans.jpeg());
+    const user = await signInAs("ours");
+    await set("PAUSED");
+    const { list, lead: page } = await pages(lead.id);
+    expect(list).toContain("Testy McSample");
+    expect(page).toContain("View credit application");
+    expect(await viewCreditApp(lead.id)).toMatchObject({ state: "open", details: { ssnLast4: details.ssn.slice(-4) } });
+    expect(await viewSsn(lead.id)).toEqual({ state: "open", ssn: details.ssn });
+    expect(Buffer.from(await (await askForScan(lead.id)).arrayBuffer()).equals(bytes)).toBe(true);
+    expect(await accesses()).toMatchObject(["DETAILS", "SSN", "ID_SCAN"].map((part) => ({ part, userId: user.id })));
   });
 });
 

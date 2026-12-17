@@ -1,15 +1,17 @@
 import { expect, test, type Page } from "@playwright/test";
 import { prisma } from "@/db/client";
 import { aamotorpdx } from "@/dealers/aamotorpdx";
+import { makeApplication } from "../tests/helpers/leads";
 import { agree, fillAll, main, press } from "./application";
 import { collectErrors, seedInventory, typeLikePeople } from "./helpers";
-import { APP, button, DEALER, makeLogins, OWNER, signIn } from "./login";
+import { APP, button, DEALER, fillLogin, makeLogins, OWNER, signIn } from "./login";
 
 // The switch on a dealer's website. The server remembers the state for 15 seconds, so each change takes a while to
 // show, and each test waits until the website is open again: no other test may meet a paused one.
 test.describe.configure({ timeout: 120_000 });
 
 const PHONE = "(503) 386-2867";
+const SITE = "http://aamotorpdx.localhost:3100";
 const CAR = "/cars/2020-honda-civic-000001";
 const dealerSlug = aamotorpdx.slug;
 
@@ -244,6 +246,69 @@ test("two owners at once each see what is true afterwards, and a dealer can't us
   expect(await changes()).toEqual(["PAYMENT_DUE", "ACTIVE", "PAUSED", "PAYMENT_DUE"]);
   await stranger.dispose();
   await dealerContext.close();
+});
+
+const CONTACT = "accounts-and-billing@dealer-websites.platform.example.com";
+
+test("a dealer sees on every page that a payment is late or the website is paused, and still opens what they had", async ({ page, browser }) => {
+  const { lead, creditApp } = await makeApplication();
+  await makeLogins();
+  await signIn(page, DEALER);
+  const errors = collectErrors(page);
+  const notice = (name: string) => page.getByRole("region", { name, exact: true });
+  const pages = [`${APP}/portal`, `${APP}/portal/leads/${lead.id}`];
+  for (const url of pages) {
+    await page.goto(url);
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    for (const name of ["Payment due", "Paused"]) await expect(notice(name)).toHaveCount(0);
+  }
+
+  const states = [
+    ["PAYMENT_DUE", "Payment due", `Your payment is late. Please contact us at ${CONTACT} to keep your website on.`],
+    ["PAUSED", "Paused", `Your website is paused. Shoppers can't see it, and no new leads come in. Please contact us at ${CONTACT} to turn it back on.`],
+  ] as const;
+  for (const [websiteState, label, words] of states) {
+    await prisma.dealerAccount.upsert({ where: { dealerSlug }, create: { dealerSlug, websiteState }, update: { websiteState } });
+    for (const width of [320, 375, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      for (const url of pages) {
+        await page.goto(url);
+        await expect(notice(label)).toBeInViewport({ ratio: 1 });
+        expect((await notice(label).locator("p").allInnerTexts()).slice(1).join(" ")).toBe(words);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth), `${url} at ${width}`).toBe(width);
+      }
+    }
+  }
+  // Paused, and the application still opens.
+  await button(page, "View credit application").click();
+  await expect(page.getByText("742 Zephyrquarry Ln", { exact: false })).toBeVisible();
+  expect(await prisma.creditAppAccess.findMany()).toMatchObject([{ creditAppId: creditApp.id, part: "DETAILS" }]);
+  expect(errors).toEqual([]);
+
+  // Nobody else hears of it: not at the login or its second step, not the owner, and no shopper.
+  const strangers = await browser.newContext();
+  const other = await strangers.newPage();
+  const expectSilence = async () => expect(await other.content()).not.toMatch(/payment is late|payment due|website is paused|accounts-and-billing/i);
+  await other.goto(`${APP}/login`);
+  await expectSilence();
+  await fillLogin(other, DEALER);
+  await expect(other.getByRole("heading", { name: "Enter your code" })).toBeVisible();
+  await expectSilence();
+  await signIn(other, OWNER);
+  await other.goto(pages[1]);
+  await expect(other.getByRole("heading", { level: 1 })).toBeVisible();
+  await expectSilence();
+  await expectStatus(page, 503);
+  await other.goto(SITE);
+  await expect(plainPage(other)).toBeVisible();
+  await expectSilence();
+  await prisma.dealerAccount.update({ where: { dealerSlug }, data: { websiteState: "PAYMENT_DUE" } });
+  await expectStatus(page, 200);
+  for (const path of ["/", "/contact", "/finance", "/privacy", CAR]) {
+    expect((await other.goto(SITE + path))!.status(), path).toBe(200);
+    await expectSilence();
+  }
+  await strangers.close();
 });
 
 test.describe("without JavaScript, as when the scripts haven't loaded yet", () => {

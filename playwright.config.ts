@@ -30,6 +30,8 @@ const APP_ENV = {
   EMAIL_TRANSPORT: "file",
   PLACEHOLDER_EMAIL: "dealer@example.com",
   PLATFORM_SENDING_DOMAIN: "platform.example.com",
+  // Whom a dealer is to contact when a payment is late. Long, as an address can be.
+  PLATFORM_CONTACT: "accounts-and-billing@dealer-websites.platform.example.com",
   AI_REPLIES: "off",
   // ID scans go to .id-scans-e2e, encrypted with a key that protects nothing.
   PII_ENCRYPTION_KEY,
