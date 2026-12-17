@@ -8,7 +8,7 @@ import { leaks, scans, SPECIMEN_SSN } from "../tests/helpers/credit";
 import { resetDb } from "../tests/helpers/db";
 import { makeApplication, makeLead } from "../tests/helpers/leads";
 import { event, signed } from "../tests/helpers/webhook";
-import { collectErrors, emptyMailbox, readNotice } from "./helpers";
+import { collectErrors, emptyMailbox, ownerHadAnEmail, readNotice } from "./helpers";
 
 // The same folder for ID scans as the app.
 process.env.E2E_BUILD = "1";
@@ -382,6 +382,7 @@ test("a bounced reply shows on the lead and in the list, and the dealer gets an 
 
 test("the health address and the owner's page say when the retry job is dead, and the owner gets one email", async ({ page, request }) => {
   await emptyMailbox();
+  await ownerHadAnEmail();
   const health = async (host = APP) => (await request.get(`${host}/api/health`)).status();
   const job = () => request.get(`${APP}/api/cron/retry-leads`, { headers: { authorization: "Bearer e2e-cron-secret" } });
   await prisma.jobRun.createMany({ data: ["import-inventory", "purge-pii"].map((name) => ({ name, lastSuccessAt: new Date() })) });

@@ -27,6 +27,22 @@ export type ImportState = "ok" | "failed" | "overdue" | "never" | "old-file";
 /** DealerCenter sends its file once a day. At an import, one this old means that a new one didn't come. */
 const OLD_FILE_MS = 26 * HOUR_MS;
 
+type Gaps = Pick<ImportRun, "rows" | "skipped" | "noPrice" | "noMileage" | "noPhoto">;
+
+/**
+ * What the last file lacked, or null if nothing that matters. A few cars without a photo or a price are normal.
+ * `isSerious`: a tenth of its cars are missing, or half of them have no price, mileage or photo, so the file has
+ * probably changed or was never read right.
+ */
+export function importGaps(last: Gaps | null) {
+  if (!last || last.skipped === null) return null;
+  const { rows: cars, skipped, noPrice, noMileage, noPhoto } = last;
+  const most = (count: number | null) => count !== null && count >= 2 && count >= cars / 2;
+  const isSerious = (skipped >= 2 && skipped >= (cars + skipped) / 10) || [noPrice, noMileage, noPhoto].some(most);
+  if (!isSerious && skipped === 0) return null;
+  return { isSerious, cars, skipped, noPrice: noPrice ?? 0, noMileage: noMileage ?? 0, noPhoto: noPhoto ?? 0 };
+}
+
 /** Overdue comes before failed: then the job itself doesn't run any more. */
 export function importState(last: Pick<ImportRun, "startedAt" | "ok" | "fileChangedAt"> | null, now: Date): ImportState {
   if (!last) return "never";
@@ -60,6 +76,30 @@ async function failuresOf(step: StepName, dealerSlug: string, now: Date) {
   return { count: failed.length, since: failed[0]?.[failedAt] ?? null, worksAgain: await worksAgain(step, dealerSlug, null, now) };
 }
 
+/** How many of a dealer's latest replies say whether Claude writes them. */
+const LATEST_REPLIES = 5;
+
+/**
+ * The replies that were sent from the dealer's template, which means that Claude failed or is turned off. The
+ * shoppers got an answer all the same, so nothing else would show it.
+ */
+async function templatesOf(dealerSlug: string, now: Date) {
+  const replies = await prisma.lead.findMany({
+    where: { dealerSlug, ...NOT_HELD, replySentAt: { not: null }, replySource: { not: null } },
+    orderBy: { replySentAt: "desc" },
+    take: 500,
+    select: { replySentAt: true, replySource: true, replyReason: true },
+  });
+  const count = (group: typeof replies) => {
+    const templates = group.filter(({ replySource }) => replySource === "TEMPLATE");
+    return { replies: group.length, templates: templates.length, since: templates.at(-1)?.replySentAt ?? null, reasons: templates.map(({ replyReason }) => replyReason) };
+  };
+  return {
+    latest: count(replies.slice(0, LATEST_REPLIES)),
+    ofDay: count(replies.filter(({ replySentAt }) => replySentAt!.getTime() >= now.getTime() - DAY_MS)),
+  };
+}
+
 /** How one dealer is doing right now. */
 export async function attentionOf({ slug: dealerSlug }: DealerConfig, now: Date) {
   const dayAgo = new Date(now.getTime() - DAY_MS);
@@ -81,15 +121,19 @@ export async function attentionOf({ slug: dealerSlug }: DealerConfig, now: Date)
     adf: await failuresOf("adf", dealerSlug, now),
     alert: await failuresOf("alert", dealerSlug, now),
   };
-  // Failed replies that the owner was told about, or is about to be.
-  const replyTrouble = await prisma.trouble.findUnique({ where: { key: `${dealerSlug}:reply` }, select: { isOn: true, toldOn: true } });
+  // What the owner was told about, or is about to be.
+  const known = await prisma.trouble.findMany({
+    where: { key: { in: [`${dealerSlug}:reply`, `${dealerSlug}:template`] }, OR: [{ isOn: true }, { toldOn: true }] },
+    select: { key: true },
+  });
+  const isKnown = (kind: string) => known.some(({ key }) => key === `${dealerSlug}:${kind}`);
 
   const refusals = await prisma.refusedForms.findMany({ where: { dealerSlug, startsAt: { gt: dayAgo } }, select: { startsAt: true, forms: true } });
   // Counted by ten minutes, so this is the last 50 to 60.
   const recentRefusals = refusals.filter(({ startsAt }) => startsAt.getTime() > now.getTime() - HOUR_MS);
   const sum = (rows: typeof refusals) => rows.reduce((total, { forms }) => total + forms, 0);
 
-  const newestRun = { orderBy: { startedAt: "desc" }, select: { startedAt: true, ok: true, fileChangedAt: true } } as const;
+  const newestRun = { orderBy: { startedAt: "desc" }, select: { startedAt: true, ok: true, fileChangedAt: true, rows: true, skipped: true, noPrice: true, noMileage: true, noPhoto: true } } as const;
   const lastImport = await prisma.importRun.findFirst({ where: { dealerSlug }, ...newestRun });
   const lastGood = lastImport?.ok ? lastImport : await prisma.importRun.findFirst({ where: { dealerSlug, ok: true }, ...newestRun });
   return {
@@ -97,7 +141,8 @@ export async function attentionOf({ slug: dealerSlug }: DealerConfig, now: Date)
     lateLeads: late._count,
     lateSince: late._min.createdAt,
     newFailures,
-    isReplyTroubleKnown: Boolean(replyTrouble?.isOn || replyTrouble?.toldOn),
+    isReplyTroubleKnown: isKnown("reply"),
+    templates: { ...(await templatesOf(dealerSlug, now)), isTroubleKnown: isKnown("template") },
     newFailedSteps: newFailures.reply.count + newFailures.adf.count + newFailures.alert.count,
     refusedForms: sum(refusals),
     manyRefusals: sum(recentRefusals) >= MANY_REFUSALS
@@ -105,6 +150,7 @@ export async function attentionOf({ slug: dealerSlug }: DealerConfig, now: Date)
       : null,
     overdueDeletions: await countOverdueDeletions(dealerSlug, now),
     importState: importState(lastImport, now),
+    importGaps: importGaps(lastGood),
     lastImport: lastImport?.startedAt ?? null,
     lastGoodImport: lastGood?.startedAt ?? null,
     /** When the file of the last good import was written. */

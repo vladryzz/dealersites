@@ -2,6 +2,7 @@ import { inspect } from "node:util";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { ImportStatus } from "@/components/portal/ImportStatus";
+import { ImportTable } from "@/components/portal/ImportTable";
 import { prisma } from "@/db/client";
 import { getDealer } from "@/dealers";
 import { dealerOverview, leadFigures } from "@/portal/figures";
@@ -40,7 +41,7 @@ const lead = (age: number, replyAfter: number | null, extra: Partial<StepLead> =
 
 describe("lead figures", () => {
   test("nothing to count is no data, not 0", () => {
-    expect(leadFigures([], NOW)).toEqual({ leads: 0, heldLeads: 0, medianReplyMs: null, withinPercent: null, failedSteps: 0 });
+    expect(leadFigures([], NOW)).toEqual({ leads: 0, heldLeads: 0, medianReplyMs: null, withinPercent: null, claudePercent: null, failedSteps: 0 });
   });
 
   test("a lead without a reply in time is late, also if it never got one; a fresh one doesn't count yet", () => {
@@ -55,7 +56,7 @@ describe("lead figures", () => {
       lead(20, 8),
     ];
     // 3 of 7
-    expect(leadFigures(leads, NOW)).toEqual({ leads: 8, heldLeads: 0, medianReplyMs: 19_500, withinPercent: 42, failedSteps: 2 });
+    expect(leadFigures(leads, NOW)).toEqual({ leads: 8, heldLeads: 0, medianReplyMs: 19_500, withinPercent: 42, claudePercent: null, failedSteps: 2 });
   });
 
   test("only leads that were never answered: 0 % and no median; only fresh ones: no data", () => {
@@ -72,7 +73,7 @@ describe("lead figures", () => {
   test("held leads are counted, and say nothing about replies or failures", () => {
     const held = { heldReason: "TOO_FAST", replyStatus: "FAILED", adfStatus: "FAILED", dealerAlertStatus: "PENDING" } as const;
     const leads = [lead(3600, 9), lead(3600, null, held), lead(3600, null, held)];
-    expect(leadFigures(leads, NOW)).toEqual({ leads: 3, heldLeads: 2, medianReplyMs: 9_000, withinPercent: 100, failedSteps: 0 });
+    expect(leadFigures(leads, NOW)).toEqual({ leads: 3, heldLeads: 2, medianReplyMs: 9_000, withinPercent: 100, claudePercent: null, failedSteps: 0 });
     expect(leadFigures(leads.slice(1), NOW)).toMatchObject({ leads: 2, heldLeads: 2, medianReplyMs: null, withinPercent: null });
   });
 
@@ -81,10 +82,21 @@ describe("lead figures", () => {
     expect(leadFigures([lead(9000, null, failed), lead(9000, 9, { adfStatus: "FAILED" })], NOW).failedSteps).toBe(4);
   });
 
-  test("an email that came back is a failed step, once; the 30 seconds stay about sending", () => {
+  test("an email that came back is a failed step, once, and answered nobody in 30 seconds", () => {
     const back = lead(3600, 9, { replyProblem: "BOUNCED", alertProblem: "COMPLAINED" });
-    expect(leadFigures([back, lead(3600, null, { replyStatus: "FAILED", replyProblem: "BOUNCED" })], NOW)).toMatchObject({ failedSteps: 3, withinPercent: 50, medianReplyMs: 9_000 });
-    expect(leadFigures([back], NOW).withinPercent).toBe(100);
+    expect(leadFigures([back, lead(3600, null, { replyStatus: "FAILED", replyProblem: "BOUNCED" })], NOW)).toMatchObject({ failedSteps: 3, withinPercent: 0, medianReplyMs: null });
+    expect(leadFigures([back, lead(3600, 5)], NOW)).toMatchObject({ withinPercent: 50, medianReplyMs: 5_000 });
+    // Even a fresh one is decided: nobody will read it any more.
+    expect(leadFigures([lead(10, 2, { replyProblem: "SUPPRESSED" })], NOW).withinPercent).toBe(0);
+    // This one did arrive.
+    expect(leadFigures([lead(3600, 9, { replyProblem: "COMPLAINED" })], NOW).withinPercent).toBe(100);
+  });
+
+  test("the share that Claude wrote, rounded down, of the replies that went out", () => {
+    const by = (replySource: "AI" | "TEMPLATE", extra = {}) => lead(3600, 9, { replySource, ...extra });
+    const unsent = lead(3600, null, { replySource: "TEMPLATE" });
+    expect(leadFigures([by("AI"), by("AI"), by("TEMPLATE"), unsent, by("TEMPLATE", { heldReason: "TOO_FAST" })], NOW).claudePercent).toBe(66);
+    expect(leadFigures([lead(3600, 9), unsent], NOW).claudePercent).toBeNull();
   });
 });
 
@@ -107,11 +119,25 @@ describe("import state", () => {
     expect(importState(withFile(90, 9), NOW)).toBe("overdue");
   });
   test("an old file is shown with its time", () => {
-    const overview = { dealer: getDealer("aamotorpdx"), importState: "old-file" as const, lastImport: NOW, lastGoodImport: NOW, lastFile: ago(30 * 3600) };
+    const overview = { dealer: getDealer("aamotorpdx"), importState: "old-file" as const, importGaps: null, lastImport: NOW, lastGoodImport: NOW, lastFile: ago(30 * 3600) };
     const shown = renderToStaticMarkup(ImportStatus({ overview, now: NOW }));
     expect(shown).toContain("Old file");
     expect(shown).toContain("file: Yesterday, 6:00 AM");
     expect(shown).not.toContain("Last good one");
+  });
+  test("a file with gaps is marked, and the list of imports names the skipped rows", () => {
+    const gaps = { isSerious: false, cars: 20, skipped: 1, noPrice: 2, noMileage: 0, noPhoto: 0 };
+    const overview = { dealer: getDealer("aamotorpdx"), importState: "ok" as const, importGaps: gaps, lastImport: NOW, lastGoodImport: NOW, lastFile: null };
+    const status = renderToStaticMarkup(ImportStatus({ overview, now: NOW }));
+    expect(status).toContain("Check this");
+    expect(status).toContain("20 cars: 1 more was skipped and 2 have no price that we can use");
+    expect(renderToStaticMarkup(ImportStatus({ overview: { ...overview, importGaps: null }, now: NOW }))).toContain("Worked");
+    const run = {
+      id: "r", dealerSlug: "aamotorpdx", startedAt: NOW, finishedAt: NOW, fileChangedAt: null, ok: true, rows: 20, added: 0, updated: 0, sold: 0, error: null,
+      skipped: 1, skippedRows: [{ line: 5, reason: "invalid year", vin: "TESTVIN1" }], noPrice: 2, noMileage: 0, noPhoto: 0,
+    };
+    const table = renderToStaticMarkup(ImportTable({ runs: [run], timeZone: "America/Los_Angeles", now: NOW }));
+    for (const part of ["1 row was skipped", "Line 5: invalid year (TESTVIN1)", "Cars 2 without a price"]) expect(table).toContain(part);
   });
 });
 

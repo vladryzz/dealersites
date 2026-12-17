@@ -64,5 +64,7 @@ export function undeliveredWords(problem: Problem, to: "owner" | "dealer", addre
   };
   const { what, todo } = words[KINDS[problem]];
   const label = isOwner ? "Your alerts don't arrive" : "Emails to them fail";
-  return { label, what, todo: problem === "WAITING" ? todo : `${todo} This warning goes away with the next email that arrives.` };
+  // An alert about a lead proves the dealer's address only after an hour without a report (proof.ts).
+  const ends = `This warning goes away ${isOwner ? "with" : "within about an hour of"} the next email that arrives.`;
+  return { label, what, todo: problem === "WAITING" ? todo : `${todo} ${ends}` };
 }
