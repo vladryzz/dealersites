@@ -350,9 +350,9 @@ model ImportRun {
   updated    Int
   sold       Int
   error      String?
-  /// Rows of the file that could not be used. Null: the run failed, or is from before this was counted.
+  /// Rows of the file that could not be used. Null: there were no rows to read, or the run is from before this was counted.
   skipped     Int?
-  /// The first 50 of them, and of rows whose car came again further down: [{ line, reason, vin }].
+  /// The first 50 of them, and of rows whose car came again further down: [{ line, reason, vin, car }].
   skippedRows Json?
   /// Cars without a price, mileage or photo that we can use.
   noPrice     Int?

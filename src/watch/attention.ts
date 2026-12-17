@@ -2,6 +2,8 @@ import { STRAY_AFTER_MS } from "@/credit/purge";
 import { prisma } from "@/db/client";
 import type { DealerConfig } from "@/dealers";
 import type { ImportRun } from "@/generated/prisma/client";
+import { DUPLICATE } from "@/inventory/feed";
+import type { StoredRow } from "@/inventory/import";
 import { STEP_FIELDS, type StepName } from "@/leads/delivery";
 import { NOT_HELD } from "@/leads/process";
 import { JOB_LIMITS_MS } from "./jobs";
@@ -133,7 +135,7 @@ export async function attentionOf({ slug: dealerSlug }: DealerConfig, now: Date)
   const recentRefusals = refusals.filter(({ startsAt }) => startsAt.getTime() > now.getTime() - HOUR_MS);
   const sum = (rows: typeof refusals) => rows.reduce((total, { forms }) => total + forms, 0);
 
-  const newestRun = { orderBy: { startedAt: "desc" }, select: { startedAt: true, ok: true, fileChangedAt: true, rows: true, skipped: true, noPrice: true, noMileage: true, noPhoto: true } } as const;
+  const newestRun = { orderBy: { startedAt: "desc" }, select: { startedAt: true, ok: true, fileChangedAt: true, rows: true, skipped: true, noPrice: true, noMileage: true, noPhoto: true, skippedRows: true } } as const;
   const lastImport = await prisma.importRun.findFirst({ where: { dealerSlug }, ...newestRun });
   const lastGood = lastImport?.ok ? lastImport : await prisma.importRun.findFirst({ where: { dealerSlug, ok: true }, ...newestRun });
   return {
@@ -151,6 +153,8 @@ export async function attentionOf({ slug: dealerSlug }: DealerConfig, now: Date)
     overdueDeletions: await countOverdueDeletions(dealerSlug, now),
     importState: importState(lastImport, now),
     importGaps: importGaps(lastGood),
+    /** What the last import couldn't use, also if its file was rejected. Not the rows whose car came again. */
+    skippedRows: ((lastImport?.skippedRows ?? []) as StoredRow[]).filter(({ reason }) => reason !== DUPLICATE),
     lastImport: lastImport?.startedAt ?? null,
     lastGoodImport: lastGood?.startedAt ?? null,
     /** When the file of the last good import was written. */

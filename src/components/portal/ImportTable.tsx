@@ -1,16 +1,16 @@
 import type { ImportRun } from "@/generated/prisma/client";
+import type { StoredRow } from "@/inventory/import";
 import { oneLine } from "@/leads/details";
 import { formatTime } from "@/portal/format";
+import { skippedText } from "./skipped-text";
 import { Status } from "./Status";
 import { BODY, CELL, CELL_LABEL, HEAD, HEAD_CELL, TABLE } from "./table";
 
 const COUNTS = [["rows", "Cars in feed"], ["added", "Added"], ["updated", "Updated"], ["sold", "Sold"]] as const;
 
-type Skipped = { line: number; reason: string; vin: string | null };
-
 /** What was missing in the file of a run. The rows are there to be corrected in DealerCenter. */
 function Gaps({ run }: { run: ImportRun }) {
-  const skippedRows = (run.skippedRows ?? []) as Skipped[];
+  const skippedRows = (run.skippedRows ?? []) as StoredRow[];
   const total = Math.max(run.skipped ?? 0, skippedRows.length);
   const without = ([["price", run.noPrice], ["mileage", run.noMileage], ["photo", run.noPhoto]] as const)
     .filter(([, count]) => count)
@@ -22,8 +22,8 @@ function Gaps({ run }: { run: ImportRun }) {
         <details className="mt-1 text-sm text-left">
           <summary className="cursor-pointer text-ink-2">{total === 1 ? "1 row was skipped" : `${total.toLocaleString("en-US")} rows were skipped`}</summary>
           <ul className="mt-1 text-ink-2">
-            {skippedRows.map(({ line, reason, vin }) => (
-              <li key={line} className="wrap-anywhere">Line {line}: {reason}{vin && ` (${oneLine(vin)})`}</li>
+            {skippedRows.map((row) => (
+              <li key={row.line} className="wrap-anywhere">{skippedText(row)}</li>
             ))}
           </ul>
         </details>

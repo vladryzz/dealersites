@@ -27,8 +27,10 @@ export type SkippedRow = {
   reason: string;
   /** Present when the row's VIN was readable, so the car is not mistaken for a sold one. */
   vin?: string;
-  /** The price in the row, if its VIN was readable. 0: none that we can read. */
+  /** The price in the row, if its VIN was readable. 0 or missing: none that we can read or trust. */
   price?: number;
+  /** Only if they may have shifted: what stands in the row, to find out which car it is about. Not stored. */
+  cells?: string[];
 };
 
 /** Not a missing car: the later row has it. */
@@ -44,9 +46,9 @@ export function mapBodyType(raw: string): BodyType {
   if (/pickup|truck/.test(s)) return "TRUCK";
   if (/suv|sport utility|crossover/.test(s)) return "SUV";
   if (/van|cargo/.test(s)) return "VAN";
-  // "Crew Cab", "SuperCrew", "Double Cab", "Long Bed": a pickup by its cab or bed.
-  if (/\bcab\b|supercab|crew|\bbed\b/.test(s)) return "TRUCK";
-  if (/sedan|coupe|hatch|convertible|cabrio|roadster|wagon|fastback|liftback|\bcars?\b/.test(s)) return "CAR";
+  // "Crew Cab", "SuperCrew", "Double Cab", "QuadCab", "Long Bed": a pickup by its cab or bed.
+  if (/cab\b|crew|\bbed\b/.test(s)) return "TRUCK";
+  if (/sedan|coupe|hatch|convertible|cabrio|roadster|wagon|fastback|liftback|sportback|\bcars?\b/.test(s)) return "CAR";
   return "OTHER";
 }
 
@@ -69,6 +71,24 @@ function photoUrls(value: string | undefined, separator: string): string[] {
     });
 }
 
+const isEmpty = (cell: string) => cell === "";
+const LOOKS_LIKE_VIN = /^(?=.*\d)(?=.*[A-Z])[A-Z\d]{17}$/;
+
+/**
+ * How many cells each row has to have: as many as the header, or as most rows have if those differ from the header
+ * only by empty cells at the end. Empty cells at the end of a single row don't count as that: a car without a photo,
+ * whose price has a comma without quotes, looks just the same.
+ */
+function cellsPerRow(header: string[], rows: string[][]): number {
+  const named = header.findLastIndex((name) => !isEmpty(name)) + 1;
+  const counts = new Map<number, number>();
+  for (const row of rows) {
+    if (row.length >= named && row.slice(named).every(isEmpty)) counts.set(row.length, (counts.get(row.length) ?? 0) + 1);
+  }
+  const [usual] = [...counts].find(([, count]) => count >= 2 && count > rows.length / 2) ?? [];
+  return usual ?? header.length;
+}
+
 /**
  * Parses a DealerCenter CSV. Throws when the feed cannot be read at all (no header, or a column
  * the field map needs is missing); otherwise returns usable rows and the rows it had to skip.
@@ -78,30 +98,40 @@ export function parseFeed(csv: string, fieldMap: Record<string, string>, photoSe
     if (!fieldMap[field]) throw new Error(`Field map has no column for required field "${field}"`);
   }
 
-  let header: string[] | undefined;
-  const parsed = parse(csv, {
-    columns: (h: string[]) => (header = h.map((c) => c.trim())),
+  const [first, ...records] = parse(csv, {
     bom: true,
     skip_empty_lines: true,
     relax_column_count: true,
     trim: true,
     info: true,
-  }) as { record: Record<string, string>; info: { lines: number } }[];
-  const records = parsed.map((r) => ({ record: r.record, line: r.info.lines }));
+  }) as unknown as { record: string[]; info: { lines: number } }[];
 
+  const header = first?.record;
   if (!header) throw new Error("Feed has no header row");
-  const missing = REQUIRED_FIELDS.map((f) => fieldMap[f]).filter((col) => !header!.includes(col));
+  const missing = REQUIRED_FIELDS.map((f) => fieldMap[f]).filter((col) => !header.includes(col));
   if (missing.length) throw new Error(`Feed is missing column(s): ${missing.join(", ")}`);
 
-  const col = (record: Record<string, string>, field: string): string | undefined =>
-    fieldMap[field] ? record[fieldMap[field]] : undefined;
+  const places = new Map(header.map((name, place) => [name, place]));
+  const col = (record: string[], field: string): string | undefined => record[places.get(fieldMap[field]) ?? -1];
+  const expected = cellsPerRow(header, records.map(({ record }) => record));
 
   const maxYear = new Date().getFullYear() + 2;
   const byVin = new Map<string, { row: VehicleInput; line: number }>();
   const skipped: SkippedRow[] = [];
 
-  for (const { record, line } of records) {
+  for (const { record, info: { lines: line } } of records) {
     const vin = (col(record, "vin") ?? "").trim().toUpperCase();
+    if (record.length !== expected) {
+      // A cell is missing, or a comma has no quotes around it: the mileage may stand where the price belongs.
+      const cells = record.filter((cell) => !isEmpty(cell)).map((cell) => cell.toUpperCase());
+      skipped.push({
+        line,
+        reason: `${record.length} cells instead of ${expected}, so nothing in this row was used`,
+        vin: [vin, ...cells].find((cell) => LOOKS_LIKE_VIN.test(cell)),
+        cells,
+      });
+      continue;
+    }
     if (!vin) {
       skipped.push({ line, reason: "missing VIN" });
       continue;
