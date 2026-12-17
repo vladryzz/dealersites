@@ -270,6 +270,8 @@ model Trouble {
   /// How many leads or forms it was about when the last email was written, and what the owner knows.
   count    Int?
   toldCount Int?
+  /// Whether the owner's last email about it said that somebody wants it so.
+  toldOnPurpose Boolean @default(false)
   /// The email that is telling the owner. Nothing changes here until that one is sent or given up.
   noticeId String?
 
@@ -358,6 +360,8 @@ model ImportRun {
   noPrice     Int?
   noMileage   Int?
   noPhoto     Int?
+  /// Cars that the file doesn't have and that stay listed for now, as a row that names no car may be theirs.
+  waiting     Int?
 
   @@index([dealerSlug, startedAt])
 }
