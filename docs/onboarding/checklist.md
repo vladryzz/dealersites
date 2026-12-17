@@ -22,7 +22,8 @@ website and email live. A **lead** is one form that a shopper sent.
 ### First: the slow answers
 
 **1. Ask the dealer** (you). Send the message on the dealer's page.
-*It worked when* every line of "What is missing" there has an answer. *Waiting for it:* steps 2, 3, 10 and 14.
+*It worked when* every line of "What is missing" there that the dealer can answer has an answer. *Waiting for it:*
+steps 2, 3, 10 and 14.
 
 **2. Ask DealerCenter** (you, or the dealer if DealerCenter wants to hear it from them). Send the message on the
 dealer's page, once the dealer agrees.
@@ -38,18 +39,21 @@ tell Claude what to change.
 
 ### Meanwhile: accounts and settings
 
-**4. Buy a platform domain** (you), if you have none, from any domain seller. Dealers will sign in at `app.` in front of
-it.
+**4. Buy a platform domain** (you), if you have none, from any domain seller.
 *It worked when* you can open its DNS settings. *Waiting for it:* steps 6, 7 and 10.
 
 **5. Open the accounts** (you) in the table in [Part 4](#part-4-providers). Expect about $60 a month for all of them,
-and a few cents for each lead. Step 8 may add $40 to $50 a month. Use a password manager, and turn on two-step sign-in
-everywhere.
+and a few cents for each lead. Step 8 may add $40 to $50 a month: buy nothing for it before DealerCenter has answered.
+Use a password manager, and turn on two-step sign-in everywhere.
+
+To save money, start Neon and Resend on their free plans and move to the paid ones shortly before step 10. Open Vercel
+only for step 7, which can wait until DealerCenter and the lawyer have answered.
+
 *It worked when* you can sign in to each one. *Waiting for it:* steps 6 to 10.
 
 **6. Set up email** (you, with T4). Add the platform domain at Resend, and copy the lines it shows into the domain's DNS
 settings. T4 has two more small things to set there.
-*It worked when* Resend says "Verified". That mostly takes minutes, at most 3 days. *Waiting for it:* step 12.
+*It worked when* Resend says "Verified". *Waiting for it:* steps 7 and 12.
 
 **7. Fill in the host's settings** (you, with Claude explaining). First let Claude upload the program (T2). Then go
 through the table in T3 line by line. It also says where you create the database (T5) and the storage (T6).
@@ -59,7 +63,6 @@ through the table in T3 line by line. It also says where you create the database
 > the host. Before you go on, save it in your password manager **and** in a second safe place that isn't this computer.
 
 **8. Connect DealerCenter's file** (Claude, with you for any new account). How depends on DealerCenter's answer (T6).
-Don't buy anything for it before you have that answer.
 *It worked when* Claude has read a real file of theirs from the storage. *Waiting for it:* step 10.
 
 **9. Run two checks** (you start them, Claude explains): the database under load (T5), and how well the AI judges
@@ -74,32 +77,44 @@ The dealer's old website stays as it is during all of this.
 *It worked when* you see the dealer's real cars with sharp photos, and ten of them match DealerCenter in price and
 mileage. *Waiting for it:* steps 11 to 14.
 
-**11. Make the logins** (you and each person at the dealer; T9). Everybody types their own password.
+**11. Make the logins** (you and each person at the dealer; T9). Everybody types their own password. Yours was made during step 10.
 *It worked when* you can sign in at `app.` in front of your platform domain, and the dealer sees only their own leads.
 
 **12. Send the test leads** (you and the dealer). Follow [Part 2](#part-2-the-test-sheet).
 *It worked when* every line there is ticked. *Waiting for it:* step 14.
 
-**13. Turn on the alarm** (you, with T10 and T11). UptimeRobot looks at the website every 5 minutes and emails you if it
-is down. Claude also goes through one setting with you that slows down robots.
+**13. Turn on the alarm** (you, with T10). UptimeRobot looks at the website every 5 minutes and emails you if it is
+down.
 *It worked when* it shows "Up" and its test message reached you.
 
 ### Last: the dealer's own domain
 
-Choose a day when the dealer is closed.
+**14. Keep the way back** (you, with Claude; some days before step 15).
 
-**14. Keep the way back** (you). Take a screenshot of the DNS settings of the dealer's domain. Keep the old website
-running and paid for at least a month. Check that the old website opens with `https://` in front and without a warning.
-*It worked when* you have the screenshot, and the old website opened that way. If it didn't, ask Claude before step 15.
+- Take a screenshot of all DNS settings of the dealer's domain, and show it to Claude. Claude tells you which lines to
+  change in step 15, and which must stay.
+- Where the settings have a "TTL", set it to 5 minutes or the shortest choice for those lines. Going back is then quick.
+- Let Claude collect the old website's addresses, so that old links go on working (T12).
+- Check that the old website opens with `https://` in front and without a warning.
+- **Nobody cancels the old website yet.** It stays, paid, for at least a month after step 15, and until DealerCenter has
+  confirmed that the car list and the leads go on without it.
 
-**15. Switch the domain** (whoever has its password, the dealer or you; T12). Change only the lines that the host shows.
+*It worked when* you have the screenshot and Claude's list of lines, and the old website opened without a warning.
+*Waiting for it:* step 15.
+
+**15. Switch the domain** (whoever has its password, the dealer or you; T12). Choose a day when the dealer is
+closed. Change only the lines on Claude's list from step 14.
 **Leave every line called MX or TXT alone**: the dealer's email depends on them.
 *It worked when* the domain shows the new website on your phone with Wi-Fi off, with `www.` and without, and three old
 links from Google lead to a page that fits. Send one last test form, then tell the dealer.
 
 **To undo step 15**, put the old lines from the screenshot back. Mostly within the hour, at times a day, visitors are on
-the old website again. No lead is lost: they are still at `app.`, and the dealer and DealerCenter have their emails.
-Leave the host's settings as they are.
+the old website again. This works only while the old website is still running. Leave the host's settings as they are.
+
+- No lead is lost. All are still at `app.`, and the dealer and DealerCenter have their emails. Only leads marked "Held"
+  were never emailed: the dealer looks at those at `app.`.
+- The browser of somebody who used an old link remembers where we sent them. On the old website they may see "page not
+  found" for a while. Its home page always works.
 
 ### Afterwards
 
@@ -109,23 +124,22 @@ Leave the host's settings as they are.
 - **When an email says that something is wrong,** it also says what to do. If it isn't clear, ask Claude.
 - **Never cancel** the host, the database, the storage or the AI account without asking Claude what stops.
 
-Text messages to shoppers and the monthly report for dealers aren't part of this launch.
-
 ## Part 2: the test sheet
 
 Tell the dealer first that tests are coming. Invent a person, such as "Test Person". **Never type a real Social Security
-number**: use `219-09-9999`, a published sample. Never photograph a real license: any card will do.
+number**: use `219-09-9999`, a published sample. For the photo take a library
+or store card, never a license or a bank card.
 
 Go slowly. Wait a few seconds before you send a form, and send at most five within an hour with your own email address.
 Otherwise the website takes you for a robot: the lead shows as "Held", and nothing is sent.
 
 | | Form | Email to type | It worked when |
 | --- | --- | --- | --- |
-| ☐ | On a car's page: ask something about the car | yours | a reply came within 30 seconds, about this car, with the right price |
+| ☐ | On a car's page: ask something about the car | yours | a reply came within 30 seconds, about this car; if it names a price, it is the right one |
 | ☐ | Sell your car | yours | the reply names your car and offers no amount |
 | ☐ | Contact | yours | a reply came |
-| ☐ | Financing, with a photo of any card | yours | the reply says only that the application came in |
-| ☐ | On an iPhone, in Safari: Financing, with a photo chosen from the photo library | yours | the photo was accepted |
+| ☐ | Financing, with a photo of a library or store card | yours | the reply says only that the application came in |
+| ☐ | On an iPhone, in Safari: Financing, with a photo of such a card chosen from the photo library | yours | the photo was accepted |
 | ☐ | Contact, three times | `bounced+1@resend.dev`, then `+2`, then `+3` | each lead says "Didn't arrive", and both you and the dealer got an email about it |
 
 Then check:
@@ -146,8 +160,13 @@ after 90 days like any other.
 ## Part 3: technical setup
 
 For Claude or a developer. [The README](../../README.md) explains the program; this part has only what a launch adds.
-Run commands in the project's folder. The owner types every secret, in their own Terminal window and not through Claude:
-what Claude runs, Claude sees.
+The owner types every secret, in their own Terminal window and not through Claude: what Claude runs, Claude sees.
+
+**Paste this line first, in every new Terminal window.** Without it the commands below aren't found:
+
+```bash
+cd /Users/vitaliyryzhkov/dealersites && export PATH="$HOME/.local/node/bin:$PATH"
+```
 
 **A key made on the Mac** goes to the clipboard without being shown:
 
@@ -163,10 +182,12 @@ file:
 ```
 
 **T1. PDFs for the lawyer.** Run `pnpm dev`, open `/privacy` and `/texting-terms` at `http://<slug>.localhost:3000`, and
-print both as PDF, together with the page of questions. After approval, set `legalApprovedOn` in `src/dealers/<slug>.ts` to the date, like `"2027-01-31"`.
+print both as PDF, together with the page of questions. After approval, set `legalApprovedOn` in
+`src/dealers/<slug>.ts` to the date, like `"2027-01-31"`.
 Any later change to those texts or to the authorization needs a new approval and a new date.
 
-**T2. Code and host.** Ask the owner before the first push. Create a private GitHub repository and push `main`. In
+**T2. Code and host.** The program is on the branch `dealer-sites-aamotor-launch`, and `main` doesn't have it yet: merge
+the branch into `main` first. Ask the owner before the first push. Create a private GitHub repository and push `main`. In
 Vercel, import it on a Pro team. [Each push to `main` then goes live](https://vercel.com/docs/git), so work on branches.
 Vercel also builds every other branch as a preview; those builds fail without the settings, which is harmless.
 
@@ -194,7 +215,8 @@ first. A change counts only from the next deployment.
 | `SESSION_SECRET` | yes | the command above once more, for a different value |
 | `CRON_SECRET` | yes | the command above with `-hex` instead of `-base64`: only letters and digits |
 | `S3_ENDPOINT` | no | Cloudflare R2: `https://<account ID>.r2.cloudflarestorage.com`, without the bucket's name |
-| `S3_BUCKET` | no | the bucket's name |
+| `S3_BUCKET` | no | the name of the bucket for ID photos |
+| `S3_FEED_BUCKET` | no | the name of the other bucket, for the car files |
 | `S3_ACCESS_KEY`, `S3_SECRET_KEY` | yes | Cloudflare R2, the token from T6. The secret is shown once |
 
 The other names in [.env.example](../../.env.example) stay out of the host: `ALLOW_PLACEHOLDER_CONFIG`,
@@ -215,8 +237,8 @@ Dealers start without a `sendingDomain` of their own: replies come from `sales@`
 the first address in `notifyEmails`. A dealer's own domain needs the same records in its DNS settings. Switch only while
 `/admin` shows 0 under "Not finished".
 
-**T5. Database.** In Neon, create a project in [AWS Oregon](https://neon.com/docs/introduction/regions) on the Launch
-plan.
+**T5. Database.** In Neon, create a project in [AWS Oregon](https://neon.com/docs/introduction/regions). It has to be on
+the Launch plan before step 10. Switch "scale to zero" off then.
 
 1. Keep the [history window](https://neon.com/docs/introduction/restore-window) at 1 day and schedule no snapshots. A
    longer one keeps deleted applications longer than the 90 days that `/privacy` promises, and would have to be named
@@ -234,23 +256,23 @@ plan.
    doesn't do it.
 
 **T6. Storage and DealerCenter's file.** In [Cloudflare R2](https://developers.cloudflare.com/r2/get-started/) create
-one bucket. Leave public access off: buckets are [private at
+two buckets: one for ID photos, one for the car files. Leave public access off for both: buckets are [private at
 first](https://developers.cloudflare.com/r2/buckets/create-buckets/). R2 [keeps no old
 versions](https://developers.cloudflare.com/r2/api/s3/api/); at another provider, switch versions off, or deleted ID
-photos live on. Make a [token](https://developers.cloudflare.com/r2/api/tokens/) with "Object Read & Write" for this
-bucket only.
+photos live on. Make a [token](https://developers.cloudflare.com/r2/api/tokens/) with "Object Read & Write" for
+these two buckets only. It is for the program, and nobody else gets it.
 
-The program reads one CSV file per dealer, at `dealercenter.feedPath` in the bucket, every 3 hours. **Nothing in the
+The program reads one CSV file per dealer, at `dealercenter.feedPath` in the bucket for car files, every 3 hours. **Nothing in the
 program brings the file there.** Which way fits depends on DealerCenter's answer:
 
 | DealerCenter can | Then |
 | --- | --- |
-| write into an S3-type bucket | a second token for it |
+| write into an S3-type bucket | a second token, for the bucket with the car files only |
 | send by SFTP or FTP | a paid service that stores what arrives in R2. [SFTPCloud describes this for R2](https://sftpcloud.io/docs/bring-your-storage/cloudflare-r2), [from €39 a month](https://sftpcloud.io/pricing). [Couchdrop](https://www.couchdrop.io/pricing) starts at $50, but doesn't name R2. Ask before paying |
 | offer a web address, or only email | a small addition to the program |
 
-Whoever can write to the bucket can also delete the encrypted ID photos in it, because both share one bucket. Prefer a
-way that limits DealerCenter to its own folder.
+**Never give DealerCenter, or a service in between, a token for the bucket with the ID photos.** Whoever has one can delete
+them.
 
 With the real sample file: set `companyId`, `leadEmail`, `feedPath` and every name in `fieldMap`. Add the sample,
 without personal details, to `tests/fixtures` and to the feed's tests. Check that it has a header row, one dealer only,
@@ -275,8 +297,9 @@ credit runs out, shoppers get the standard reply.
 1. Complete `src/dealers/<slug>.ts`: nothing left as `TODO_FROM_OWNER`, and the dealer has confirmed everything marked
    "OWNER REVIEW". Opening hours, phone and address also stand in `about` and `faq`. The header shows the dealer's name
    as text; `brand.logoUrl` isn't used yet, so a real logo needs a small change to the program.
-2. Put the real domain first in `domains`, and the test address `<slug>.<platform domain>` second. An address that isn't
-   listed there answers 404, `*.vercel.app` too.
+2. Put the real domain first in `domains`, with `www.` if the old website's address ends up with it, and without if not
+   (T12). Put the test address `<slug>.<platform domain>` second. An address that isn't listed there answers 404,
+   `*.vercel.app` too.
 3. Run `pnpm test`, `pnpm test:e2e`, `pnpm lint`, `pnpm tsc --noEmit`, and `pnpm build` without any switch. The build
    must pass now.
 4. In Vercel, [add](https://vercel.com/docs/domains/working-with-domains/add-a-domain) `app.<platform domain>` and
@@ -284,7 +307,14 @@ credit runs out, shoppers get the standard reply.
 5. Push to `main`. Then look at the [cron jobs' log](https://vercel.com/docs/cron-jobs/manage-cron-jobs): the retry job
    must answer 200 every minute. The cars appear after the first import, at the next full third hour in UTC (0, 3, 6 and
    so on).
-6. `https://app.<platform domain>/api/health` must answer 200, and `/admin` must show no warning.
+6. `https://app.<platform domain>/api/health` must answer 200 within a few minutes.
+7. Now the owner makes their own login (T9) and opens `/admin`. One notice is normal there: "Waiting for the first run",
+   until the daily clean-up has run for the first time, at 9:00 UTC. The headline says "Not everything has started yet"
+   until then. Anything else needs a look.
+8. Leave the website alone for a quarter of an hour, then open a car and send a form. Do it three times. The first
+   connection to the database is the slow one, and the program waits only a few seconds for it. If a page fails or a form
+   asks to be sent again, look for database timeouts in Vercel's log, and solve that before the test leads.
+9. Set up the firewall (T11).
 
 The jobs need the Pro plan: on Hobby they run [once a day at most](https://vercel.com/docs/cron-jobs/usage-and-pricing).
 Vercel calls Cron Jobs [legacy](https://vercel.com/docs/cron-jobs) and points to
@@ -312,15 +342,25 @@ forms and logins work without it ([README](../../README.md#held-leads)).
 
 **T12. The dealer's domain.**
 
-1. Days before: collect the old website's addresses from its `/sitemap.xml`, its menu and a Google search for
-   `site:<domain>`. Enter them in `redirects`, old path to new path, such as `"/inventory.aspx": "/"`. Upper and lower
-   case and a slash at the end don't matter, and what follows a `?` is ignored. Try each one at the test address.
-2. If the DNS settings have a TTL, set it to 5 minutes a day before. An undo is then quick.
-3. Add the domain and `www.` in Vercel, and enter the [records it
+1. In step 14: collect the old website's addresses from its `/sitemap.xml`, its menu and a Google search for
+   `site:<domain>`. Enter them in `redirects`, old path to new path, such as `"/inventory.aspx": "/"`. Copy each old one
+   exactly as the browser's address bar shows it, signs like `%20` included, but from the first `/` after the domain and
+   without what follows a `?`. Write the new one without a slash at the end. Upper and lower case and a slash at the end
+   of the old one don't matter. Try each one at the test address.
+2. In step 14: read the screenshot of the DNS settings, and write the owner a list of the lines to change.
+   - An **MX** line that names the domain itself, or another name whose line changes, would take the dealer's email along.
+     Give the mail server a name of its own first, with whoever runs that email.
+   - **AAAA** lines for the domain or `www` would still lead part of the visitors to the old website. They are on the list
+     too: to be deleted, and put back for an undo.
+3. One address is the main one, and the other leads to it. Keep what the old website does: open it without `www.` and see
+   where you end up. Browsers remember that for long, so the opposite would send returning visitors in a circle. Enter the
+   main one first in `domains`, and let [the other redirect to it](https://vercel.com/docs/domains/working-with-domains/deploying-and-redirecting)
+   in Vercel.
+4. Add the domain and `www.` in Vercel, and enter the [records it
    shows](https://vercel.com/docs/domains/working-with-domains/add-a-domain): an A record, and a CNAME for `www`. Don't
    change the nameservers: that would move the email records too.
-4. The website tells browsers to open the domain only with `https://` for a year. After an undo the old website must
-   therefore still work with `https://`.
+5. The website tells browsers to open the domain only with `https://` for a year. After an undo the old website must
+   therefore still work with `https://`. Browsers remember our redirects too.
 
 **T13. Later changes.** Run `pnpm db:deploy` before the deployment that needs new tables. Before changing senders or
 recipients of emails, wait for 0 under "Not finished".

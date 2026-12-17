@@ -4,7 +4,8 @@ The steps are in [checklist.md](checklist.md). This page has what is special abo
 what we know, and what is missing. As of December 16, 2026 nothing has been sent, no account is open, and the website
 isn't online.
 
-**Start here:** send the message to A&A today, then the one to DealerCenter, then the page for the lawyer.
+**Start here:** send the message to A&A today, and the questions to the lawyer. Write to DealerCenter only after A&A has
+said yes to question 2.
 
 ## Message to A&A
 
@@ -12,7 +13,7 @@ isn't online.
 >
 > your new website is nearly built. To put it online I need a few things from you:
 >
-> 1. Is aamotorpdx.com your domain? Who has the password for it, and who runs the website that is there now?
+> 1. Is aamotorpdx.com your domain, and who has the password for it? It seems to be managed at GoDaddy.
 > 2. May I write to DealerCenter for you, about your car list and your leads? If they want to hear from you, please
 >    forward my message to them. What is your account or company number there?
 > 3. Which email address should get a note about each new lead? Who should be able to sign in and see them?
@@ -21,13 +22,21 @@ isn't online.
 >    closed on Sunday?
 > 6. Two or three sentences about your dealership: how long you have been there, what you are good at. And which
 >    questions do customers ask you most?
-> 7. Do your lenders require certain wording when a customer agrees to a credit check? Please ask them.
-> 8. Credit applications on the website are deleted after 90 days. Do you, your lenders or your accountant need them for
->    longer?
-> 9. Do you have a lawyer who should look at the privacy page and the credit application? They can't go online without
->    your approval and a lawyer's.
+> 7. Your home page says "Driven by Trust, Powered by Value." May that line stay?
+> 8. When the automatic reply can't be written, customers get a standard one. Is this all right? "Hi there, this is A&A
+>    MOTOR PDX, writing back about the 2020 Honda Civic EX. We received what you sent, and someone from our team will read
+>    it and follow up with you personally. If you would rather talk to someone, please call us or stop by." Your hours,
+>    phone and address follow.
+> 9. Is your current website part of your DealerCenter contract? What else would end if the website ended, such as the car
+>    list or the leads? Until when is it paid for?
+> 10. Do your lenders require certain wording when a customer agrees to a credit check? Please ask them.
+> 11. Credit applications on the website are deleted after 90 days. Do you, your lenders or your accountant need them for
+>     longer?
+> 12. Do you have a lawyer who should look at the privacy page and the credit application? They can't go online without
+>     your approval and a lawyer's.
 >
-> Please don't send me any passwords. Your current website stays as it is until you say yes to the new one.
+> Please don't send me any passwords, and don't cancel anything yet, neither the website nor anything at DealerCenter. Your
+> current website stays as it is until you say yes to the new one.
 >
 > Thank you!
 
@@ -41,6 +50,9 @@ if you have it.
 > I am building a new website for your customer A&A MOTOR PDX, 5713 SE 82nd Ave, Portland, OR 97266, with their
 > agreement. Please tell me what you need from them to confirm it. The website should show their inventory and send
 > leads back to DealerCenter.
+>
+> Do the inventory export and the intake of leads work the same way when a dealer uses a website from another company?
+> Does the dealer need a certain plan for that?
 >
 > Inventory:
 >
@@ -75,6 +87,16 @@ if you have it.
 | Address | 5713 SE 82nd Ave, Portland, OR 97266 | public; A&A confirms with question 5 |
 | Phone | (503) 386-2867 | the same |
 | Hours | Monday to Friday 10 to 6, Saturday 10 to 3, closed on Sunday | the same |
+| Current website | `www.aamotorpdx.com` leads to `dealers.dealercenterwebsite.net`, so it appears to come from DealerCenter | public; A&A confirms with question 9 |
+| Main address | today `aamotorpdx.com` leads on to `www.aamotorpdx.com`. It stays that way: `www.` comes first in the settings (T12) | public |
+| DNS settings | at GoDaddy | public; A&A confirms with question 1 |
+| Email at the domain | handled by Google. Its MX lines don't depend on the website's lines, and there are no AAAA lines | public; check again in step 14 |
+
+Found in the public DNS on December 16, 2026. For the way back, the website's two lines were then: `www`, CNAME,
+`alpha.dcdws.net`, and the domain itself, A, `45.154.183.183`. The screenshot of step 14 counts, not this note.
+
+**Don't let anybody cancel the old website** until A&A and DealerCenter have answered what else ends with it. If the car
+list or the leads depend on it, the new website has no cars, and there is no way back either.
 
 ## What is missing
 
@@ -91,8 +113,10 @@ is open.
 | ☐ | Whether leads without a car arrive, and ADF as plain text | DealerCenter, then the test leads | step 12 |
 | ☐ | Email for new leads (**stops it**) | A&A | step 10 |
 | ☐ | Who gets a login | A&A | step 11 |
-| ☐ | The domain: `aamotorpdx.com` is a guess. Who has its password | A&A | steps 10 and 14 |
-| ☐ | The old website: who runs it, until when it is paid, its addresses for redirects | A&A, then Claude | steps 14 and 15 |
+| ☐ | Whether `aamotorpdx.com` is theirs, and who has its password | A&A | steps 10 and 14 |
+| ☐ | Whether the old website is part of the DealerCenter contract, what else ends with it, and until when it is paid | A&A | step 15 |
+| ☐ | Whether the car list and the leads work with a website from another company | DealerCenter | steps 8 and 15 |
+| ☐ | The old website's addresses for redirects | Claude | step 15 |
 | ☐ | Logo. Today the name stands there as text; a logo needs a small change by Claude | A&A | nothing, it can come later |
 | ☐ | Brand color. The orange (`#e8590c`) is a placeholder | A&A | step 10 |
 | ☐ | The line "Driven by Trust, Powered by Value." on the home page | A&A says yes or no | step 10 |

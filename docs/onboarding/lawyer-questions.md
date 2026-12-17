@@ -11,8 +11,11 @@ in DealerCenter, its dealership software.
 **What the credit application asks for.** Name, email, phone (optional), date of birth, address, rent or own and since
 when, work status, time at the job, employer (optional), monthly income before taxes, down payment, and Social Security
 number. Optional: driver's license number, state and expiry, a photo or PDF of the ID, and a car to trade in. The
-website doesn't decide anything and sends nothing to a lender. The dealership opens the application in a protected area,
-and each opening is recorded.
+website doesn't decide anything and sends nothing to a lender.
+
+**Who can open it.** The dealership's people with a login, and I, as the owner of the website. I can open every credit
+application, with the Social Security number and the photo of the ID. Each opening is recorded with who and when, mine
+too.
 
 **What happens to it.** It is stored encrypted and deleted after 90 days. Name, email, phone and the fact that somebody
 applied are kept like any other request, without a set limit. Database backups can hold a deleted application for about
@@ -54,6 +57,7 @@ The form asks every applicant for "Monthly income, before taxes", without any ex
 - Who is responsible to the shopper and to the authorities: the dealership, I, or both?
 - Which agreement do the dealership and I need about the data? What must it say about security, a data breach and the
   end of the rental?
+- May I be able to open applications at all, or should only the dealership?
 - Which security duties for financial data apply to the dealership, and which to me as its service provider?
 - Do I need agreements with the companies I use for hosting, database, file storage, email and AI?
 - Who has to tell whom, and how fast, if data gets into the wrong hands?
