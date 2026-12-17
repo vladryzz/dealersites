@@ -15,5 +15,8 @@ export default defineConfig({
     globalSetup: ["tests/helpers/global-setup.ts"],
     // Database tests share one database and truncate it, so files run one at a time.
     fileParallelism: false,
+    // Some tests play through a month of alerts and take 5 s, the usual limit, on a quiet computer.
+    // A test that is cut off goes on in the background and fails the next one too.
+    testTimeout: 30_000,
   },
 });
