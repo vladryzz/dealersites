@@ -10,7 +10,7 @@ import { PAGE_TITLE, SECTION_TITLE, Shell } from "@/components/portal/Shell";
 import { Warning } from "@/components/portal/Warning";
 import { WebsiteSwitch } from "@/components/portal/WebsiteSwitch";
 import { allDealers } from "@/dealers";
-import { readAccount } from "@/dealers/website-state";
+import { tryReadAccount } from "@/dealers/website-state";
 import { recentImports } from "@/portal/figures";
 import { listLeads } from "@/portal/leads";
 import { setWebsiteState } from "@/portal/owner-actions";
@@ -33,7 +33,7 @@ export default async function AdminDealerPage({ params, searchParams }: Props) {
   const { before } = await searchParams;
   const list = await listLeads(user, { before, dealerSlug: slug });
   if (!list) notFound();
-  const { state, since } = await readAccount(slug);
+  const { state, since } = (await tryReadAccount(slug)) ?? { state: null, since: null };
   const imports = await recentImports(slug);
   const now = new Date();
   const people = await listPeople({ dealerSlug: slug }, now);

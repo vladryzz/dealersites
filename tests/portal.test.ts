@@ -13,6 +13,10 @@ const { bucket, decrypted } = vi.hoisted(() => ({
 }));
 vi.mock("next/headers", () => nextHeaders());
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
+vi.mock("@/db/lock", async (original) => {
+  const { takeLock } = await original<typeof import("@/db/lock")>();
+  return { takeLock: vi.fn(takeLock) };
+});
 vi.mock("@/storage/bucket", () => ({
   putObjectText: async (key: string, text: string) => void bucket.objects.set(key, text),
   getObjectText: async (key: string) => {
@@ -34,6 +38,7 @@ vi.mock("@/credit/crypto", async (original) => {
 });
 
 const { revalidatePath } = await import("next/cache");
+const { takeLock } = await import("@/db/lock");
 const { logout } = await import("@/auth/session");
 const { signInFully } = await import("./helpers/login");
 const { saveUser } = await import("@/auth/users");
@@ -65,6 +70,16 @@ async function withoutAccessLog(run: () => Promise<void>) {
     await run();
   } finally {
     await prisma.$executeRawUnsafe(`ALTER TABLE "CreditAppAccess" DROP CONSTRAINT refuse_all`);
+  }
+}
+
+/** As before the migration that brings the table. */
+async function withoutAccounts(run: () => Promise<void>) {
+  await prisma.$executeRawUnsafe(`ALTER TABLE "DealerAccount" RENAME TO "DealerAccountAway"`);
+  try {
+    await run();
+  } finally {
+    await prisma.$executeRawUnsafe(`ALTER TABLE "DealerAccountAway" RENAME TO "DealerAccount"`);
   }
 }
 
@@ -533,13 +548,23 @@ describe("the switch of a dealer's website", () => {
     expect([await accounts(), await actions()]).toEqual(before);
   });
 
+  test("while another owner's change goes on for too long, nothing is changed and the owner is told", async () => {
+    await signInAs("owner");
+    vi.mocked(takeLock).mockResolvedValueOnce(false);
+    expect(await setWebsiteState(SLUG, "PAUSED")).toEqual({ problem: "That didn't work. Please try again in a minute." });
+    expect(vi.mocked(takeLock)).toHaveBeenLastCalledWith(expect.anything(), `website-state:${SLUG}`, expect.any(Number));
+    expect([await accounts(), await actions()]).toEqual([[], []]);
+    expect(revalidatePath).not.toHaveBeenCalled();
+  });
+
+  const offers = async () => {
+    const page = await pageText();
+    const part = page.slice(page.indexOf(">Website</h2>"), page.indexOf(">Leads</h2>"));
+    return { part, buttons: [...part.matchAll(/<button[^>]*>([^<]*)/g)].map(([, words]) => words) };
+  };
+
   test("the dealer's page says the state and since when, and offers the other two", async () => {
     await signInAs("owner");
-    const offers = async () => {
-      const page = await pageText();
-      const part = page.slice(page.indexOf(">Website</h2>"), page.indexOf(">Leads</h2>"));
-      return { part, buttons: [...part.matchAll(/<button[^>]*>([^<]*)/g)].map(([, words]) => words) };
-    };
     const active = await offers();
     expect(active.buttons).toEqual(["Set to payment due", "Pause website"]);
     expect(active.part).toContain("Active");
@@ -557,9 +582,10 @@ describe("the switch of a dealer's website", () => {
     expect(due.part).toMatch(/Payment due.*Since today/);
   });
 
+  const row = async () => renderToStaticMarkup(await AdminPage()).match(/<th scope="row".*?<\/th>/)![0].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+
   test("the owner's list says it beside the dealer's name, unless the website is active", async () => {
     await signInAs("owner");
-    const row = async () => renderToStaticMarkup(await AdminPage()).match(/<th scope="row".*?<\/th>/)![0].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
     expect(await row()).toBe("A&amp;A MOTOR PDX");
     for (const [state, words] of [["PAYMENT_DUE", "Payment due"], ["PAUSED", "Paused"]] as const) {
       await setWebsiteState(SLUG, state);
@@ -567,6 +593,22 @@ describe("the switch of a dealer's website", () => {
     }
     await setWebsiteState(SLUG, "ACTIVE");
     expect(await row()).toBe("A&amp;A MOTOR PDX");
+  });
+
+  test("if only the state can't be read, the owner's pages open, say so, and offer every button", async () => {
+    await signInAs("owner");
+    await setWebsiteState(SLUG, "PAUSED");
+    await withoutAccounts(async () => {
+      const output = await consoleOf(async () => {
+        const { part, buttons } = await offers();
+        expect(part).toContain("Not known");
+        expect(part).not.toMatch(/Active|Paused|Since/);
+        expect(buttons).toEqual(["Set to active", "Set to payment due", "Pause website"]);
+        expect(await row()).toBe("A&amp;A MOTOR PDX Not known");
+      });
+      expect(output.match(/code: '\w+'/g)).toEqual(["code: 'P2021'", "code: 'P2021'"]);
+    });
+    expect((await offers()).part).toContain("Paused");
   });
 });
 

@@ -20,12 +20,17 @@ export function Confirm({ action, label, title, children, yes, busy, no }: {
   const [isAsking, setIsAsking] = useState(false);
   const [state, run] = useActionState(action, {});
   const heading = useRef<HTMLHeadingElement>(null);
+  const opener = useRef<HTMLButtonElement>(null);
+  const wasAsking = useRef(false);
   useEffect(() => {
     if (isAsking) heading.current?.focus();
+    // After "no", the button that was pressed is gone, and the keyboard would start at the top of the page again.
+    else if (wasAsking.current) opener.current?.focus();
+    wasAsking.current = isAsking;
   }, [isAsking]);
   if (!isAsking) {
     return (
-      <button type="button" onClick={() => setIsAsking(true)} className={`${buttonClass("quiet")} cursor-pointer max-sm:w-full`}>
+      <button ref={opener} type="button" onClick={() => setIsAsking(true)} className={`${buttonClass("quiet")} cursor-pointer max-sm:w-full`}>
         {label}
       </button>
     );

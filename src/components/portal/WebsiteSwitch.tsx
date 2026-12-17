@@ -24,7 +24,8 @@ function SetState({ action, label }: { action: Action; label: string }) {
 export function WebsiteSwitch({ actions, state, since, isNew }: {
   /** What sets each state. Bound on the server: with a bind() in here, a form sent before the scripts run never gets an answer. */
   actions: Record<WebsiteState, Action>;
-  state: WebsiteState;
+  /** Null if it can't be read now. Then every button is there. */
+  state: WebsiteState | null;
   /** In words, for example "today, 9:41 AM". None if it never changed. */
   since?: string;
   /** Changed so lately that the website may not know it yet. */

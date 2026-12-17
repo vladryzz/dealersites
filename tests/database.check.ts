@@ -11,6 +11,8 @@ import { FakeProvider, stepOf } from "./helpers/email";
 // counts exactly what came of it. Invented people only, and emails go to a stand-in.
 
 vi.mock("next/server", async (original) => ({ ...(await original<object>()), after: () => {} }));
+vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
+vi.mock("@/auth/session", async (original) => ({ ...(await original<object>()), currentUser: async () => OWNER }));
 vi.mock("@/dealers/aamotorpdx", async (original) => {
   const { aamotorpdx } = await original<typeof import("@/dealers/aamotorpdx")>();
   const dealercenter = { ...aamotorpdx.dealercenter, leadEmail: "adf@dealercenter.example.com" };
@@ -19,6 +21,7 @@ vi.mock("@/dealers/aamotorpdx", async (original) => {
 
 const url = process.env.DATABASE_URL!;
 const SLUG = "aamotorpdx";
+const OWNER = { id: "owner", email: "sam@owner.example.com", role: "OWNER" as const, dealerSlug: null };
 const provider = new FakeProvider();
 
 /** The app as one more server runs it: modules, waiting lines and connections of its own. */
@@ -39,6 +42,7 @@ async function startServer(connections: number) {
     ...(await import("@/watch/owner-alert")),
     ...(await import("@/auth/limit")),
     ...(await import("@/inventory/import")),
+    ...(await import("@/portal/owner-actions")),
   };
 }
 type Server = Awaited<ReturnType<typeof startServer>>;
@@ -162,6 +166,13 @@ test("of 12 jobs started at once, one tells the owner about a trouble", async ()
   expect(await prisma.trouble.count({ where: { OR: [{ toldOn: false }, { noticeId: { not: null } }] } })).toBe(0);
 });
 
+test("two owners who pause a website at the same moment make one change, and one line about it", async () => {
+  await prisma.user.create({ data: { ...OWNER, passwordHash: "none" } });
+  expect(await atOnce(2, (server) => server.setWebsiteState(SLUG, "PAUSED"))).toEqual([{}, {}]);
+  const { since } = await prisma.dealerAccount.findUniqueOrThrow({ where: { dealerSlug: SLUG } });
+  expect(await prisma.ownerAction.findMany()).toMatchObject([{ kind: "SET_WEBSITE_STATE", byUserId: OWNER.id, websiteState: "PAUSED", at: since }]);
+});
+
 // Not on a server that runs one transaction at a time: there everything would wait for the one that holds the locks.
 test.skipIf(!inject("runsTogether"))("nobody waits without limit for a lock that another server holds", async () => {
   await there(1, SPAM);
@@ -170,19 +181,20 @@ test.skipIf(!inject("runsTogether"))("nobody waits without limit for a lock that
   await holder.query("BEGIN");
   // Every lock there is.
   await holder.query("SELECT pg_advisory_xact_lock(hashtext(name)) FROM unnest($1::text[]) AS name", [
-    [`submit-lead:${SLUG}`, `held-notice:${SLUG}`, `import-inventory:${SLUG}`, "owner-alert"],
+    [`submit-lead:${SLUG}`, `held-notice:${SLUG}`, `import-inventory:${SLUG}`, `website-state:${SLUG}`, "owner-alert"],
   ]);
   await holder.query('LOCK TABLE "LoginAttempt"');
   const [server] = servers;
   const start = performance.now();
   const took = async (work: Promise<unknown>) => (await work.catch(() => {}), performance.now() - start);
   const form: SentForm = { dealer: server.dealer, sentAt: new Date(), formKey: randomUUID(), contentHash: "h", ...EMAIL, suspicion: null, visitorKey: null };
-  const [lead, login, notice, check, importing] = await Promise.all([
+  const [lead, login, notice, check, importing, state] = await Promise.all([
     took(server.saveOnce(form, async () => person)),
     took(server.startAttempt({ email: "pat@dealer.example", address: "203.0.113.10" })),
     took(server.queueHeldNotices()),
     took(server.checkForTrouble()),
     took(server.importInventory(SLUG, [])),
+    took(server.setWebsiteState(SLUG, "PAUSED")),
   ]);
   await holder.query("ROLLBACK");
   await holder.end();
@@ -191,8 +203,10 @@ test.skipIf(!inject("runsTogether"))("nobody waits without limit for a lock that
   expect(notice).toBeLessThan(10_000);
   expect(check).toBeLessThan(15_000);
   expect(importing).toBeLessThan(30_000);
+  expect(state).toBeLessThan(10_000);
   expect(await prisma.lead.count()).toBe(1);
   expect(await prisma.notice.count()).toBe(0);
+  expect(await prisma.dealerAccount.count()).toBe(0);
 });
 
 test("8 imports of one dealer at once all succeed, and each car is there once", async () => {

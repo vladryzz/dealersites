@@ -150,6 +150,7 @@ test("the owner pauses a website and turns it back on", async ({ page }) => {
     await expectFits();
     await button(page, "Keep it on").click();
     await expect(page.getByRole("heading", { name: "Pause this website?" })).toHaveCount(0);
+    await expect(button(page, "Pause website")).toBeFocused();
     expect(await changes()).toHaveLength(i * 3);
 
     await button(page, "Pause website").click();
@@ -175,6 +176,33 @@ test("the owner pauses a website and turns it back on", async ({ page }) => {
   }
   expect(await changes()).toEqual(looks.flatMap(() => ["PAUSED", "ACTIVE", "PAYMENT_DUE"]));
   expect(errors).toEqual([]);
+});
+
+test("when the session has ended, each button says so, and the keyboard keeps its place", async ({ page }) => {
+  await makeLogins();
+  await signIn(page, OWNER);
+  await page.goto(DEALER_PAGE);
+  // As when they sign out on another device.
+  await prisma.user.update({ where: { email: OWNER }, data: { sessionVersion: { increment: 1 } } });
+  const problem = switchOf(page).getByRole("alert").filter({ hasText: "You aren't signed in any more. Load the page again." });
+
+  await button(page, "Set to payment due").focus();
+  await page.keyboard.press("Enter");
+  await expect(problem).toHaveCount(1);
+  await expect(problem).toBeVisible();
+  await expect(button(page, "Set to payment due")).toBeFocused();
+
+  await button(page, "Pause website").focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: "Pause this website?" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(button(page, "Pause website")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(problem).toHaveCount(2);
+  await expect(button(page, "Pause website")).toBeFocused();
+
+  await expect(stateNow(page)).toContainText("Active");
+  expect([await prisma.dealerAccount.count(), await prisma.ownerAction.count()]).toEqual([0, 0]);
 });
 
 test("two owners at once each see what is true afterwards, and a dealer can't use the switch", async ({ page, context, browser, playwright }) => {

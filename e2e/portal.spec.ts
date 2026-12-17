@@ -368,7 +368,9 @@ test("a bounced reply shows on the lead and in the list, and the dealer gets an 
   const notice = await readNotice("REPLY_PROBLEM");
   expect(notice).toContain("To: dealer@example.com\nSubject: Our reply didn't reach a shopper");
   expect(notice).toContain(`https://app.platform.example.com/portal/leads/${lead.id}`);
-  expect(notice).not.toMatch(/Marisol|Trentham|testy|0147/i);
+  // The lead's random id may hold these digits by chance. It stands only in the address, checked above.
+  expect(notice.split(lead.id)).toHaveLength(2);
+  expect(notice.replace(lead.id, "<id>")).not.toMatch(/Marisol|Trentham|testy|0147/i);
   expect(await reportBounce(request, "d-1")).toBe(200);
   expect(await readNotice("ADF_PROBLEM")).toContain(`/portal/leads/${financing.id}`);
 

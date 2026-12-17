@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { prisma } from "@/db/client";
 import type { WebsiteState } from "@/generated/prisma/client";
-import { isPaused, readAccount } from "@/dealers/website-state";
+import { isPaused, readAccount, tryReadAccount } from "@/dealers/website-state";
 import { resetDb } from "./helpers/db";
 
 // What a dealer's website state is, and how the middleware reads it without ever holding a page up.
@@ -28,6 +28,36 @@ describe("readAccount", () => {
     const slug = slugs();
     const row = await set(slug, "PAYMENT_DUE");
     expect(await readAccount(slug)).toEqual({ state: "PAYMENT_DUE", since: row.since });
+  });
+});
+
+describe("tryReadAccount", () => {
+  test("says what readAccount says", async () => {
+    const slug = slugs();
+    const row = await set(slug, "PAUSED");
+    expect(await tryReadAccount(slug)).toEqual({ state: "PAUSED", since: row.since });
+    expect(logged).not.toHaveBeenCalled();
+  });
+
+  test("is null when the database refuses, with only a short code in the log", async () => {
+    vi.spyOn(prisma.dealerAccount, "findUnique").mockRejectedValueOnce(Object.assign(new Error("secret words"), { code: "P2021" }));
+    expect(await tryReadAccount(slugs())).toBeNull();
+    expect(logged.mock.calls).toEqual([["Website state not read", { code: "P2021" }]]);
+  });
+
+  test("waits a second at most, and what comes later does no harm", async () => {
+    const unhandled = vi.fn();
+    process.on("unhandledRejection", unhandled);
+    let fail!: (error: Error) => void;
+    vi.spyOn(prisma.dealerAccount, "findUnique").mockReturnValueOnce(new Promise((_, reject) => (fail = reject)) as never);
+    const start = performance.now();
+    expect(await tryReadAccount(slugs())).toBeNull();
+    expect(performance.now() - start).toBeGreaterThan(900);
+    expect(logged.mock.calls).toEqual([["Website state not read", { code: "timeout" }]]);
+    fail(new Error("late"));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    process.off("unhandledRejection", unhandled);
+    expect(unhandled).not.toHaveBeenCalled();
   });
 });
 

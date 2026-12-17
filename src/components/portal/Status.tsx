@@ -28,5 +28,5 @@ const WEBSITE: Record<WebsiteState, { tone: StepTone; label: string }> = {
   PAUSED: { tone: "held", label: "Paused" },
 };
 
-/** For the owner only: the state of a dealer's website. */
-export const WebsiteStatus = ({ state }: { state: WebsiteState }) => <Status {...WEBSITE[state]} />;
+/** For the owner only: the state of a dealer's website, or that we can't tell. */
+export const WebsiteStatus = ({ state }: { state: WebsiteState | null }) => <Status {...(state ? WEBSITE[state] : { tone: "none", label: "Not known" })} />;
