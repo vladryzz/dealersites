@@ -2,8 +2,8 @@
 
 import { type ReactNode, useEffect, useState } from "react";
 
-/** The header turns white before the words of the page reach it. */
-const CLEAR_UNTIL = 60;
+/** The veil under the clear header gets lighter further down: white text on a white picture has 4.5:1 up to here. */
+const CLEAR_UNTIL = 40;
 
 /** Says in its attributes whether the page is scrolled. The look is in globals.css. */
 export function HeaderBar({ children }: { children: ReactNode }) {

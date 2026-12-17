@@ -1,5 +1,8 @@
 @import "tailwindcss";
 
+/* A phone held sideways, or a low window. */
+@custom-variant short (@media (height < 37.5rem));
+
 /* Black, white and neutral greys, so the cars' own photos are the only color. A dealer may have an accent in the
    config: it arrives as --dealer-accent* from src/app/layout.tsx and fills the main button, one per screen.
    A dealer's site is always light (data-site). The portal and admin follow the visitor's system setting. */

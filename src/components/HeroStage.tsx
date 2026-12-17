@@ -57,10 +57,15 @@ export function HeroStage({ still, video, children }: Pick<HeroMedia, "still" | 
       isPageLoaded = true;
       update();
     });
-    const observer = new IntersectionObserver((entries) => {
-      isInView = entries.at(-1)!.isIntersecting;
-      update();
-    });
+    // What is under the header, or only touches it as after a tap on "Cars", is out of sight.
+    const header = document.querySelector<HTMLElement>(".site-header")?.offsetHeight ?? 0;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        isInView = entries.at(-1)!.isIntersecting;
+        update();
+      },
+      { rootMargin: `-${header + 8}px 0px 0px` },
+    );
     observer.observe(stage.current!);
     return () => {
       stopWaiting();
@@ -93,7 +98,7 @@ export function HeroStage({ still, video, children }: Pick<HeroMedia, "still" | 
       ref={stage}
       data-hero
       className={`relative isolate flex flex-col justify-end overflow-hidden bg-black text-white [--ring:#fff] ${
-        hasPicture ? "min-h-[max(35rem,88svh)] sm:min-h-[max(37.5rem,min(51.25rem,88svh))]" : "min-h-[28rem] sm:min-h-[32rem]"
+        hasPicture ? "min-h-[max(35rem,88svh)] sm:min-h-[max(37.5rem,min(51.25rem,88svh))] short:min-h-[88svh]" : "min-h-[28rem] sm:min-h-[32rem] short:min-h-0"
       }`}
     >
       {still && !isStillBroken && (
@@ -122,18 +127,20 @@ export function HeroStage({ still, video, children }: Pick<HeroMedia, "still" | 
           onPlaying={() => setIsSeen(true)}
           onPlay={() => setIsPlaying(true)}
           onPause={() => setIsPlaying(false)}
-          onError={() => setIsBroken(true)}
+          // React also calls this for a <source> that can't play. The browser then tries the next, so only the last one ends it.
+          onError={({ target, currentTarget }) => {
+            if (target === currentTarget || target === currentTarget.lastElementChild) setIsBroken(true);
+          }}
           className={`hero-picture video-in ${isSeen ? "" : "opacity-0"}`}
         >
-          {video.map(({ src, type }, i) => (
-            // The browser tries them in this order, and tells each one that it can't play.
-            <source key={src} src={src} type={type} onError={i === video.length - 1 ? () => setIsBroken(true) : undefined} />
+          {video.map(({ src, type }) => (
+            <source key={src} src={src} type={type} />
           ))}
         </video>
       )}
       {hasPicture && <div className="hero-veil" />}
-      <div className={`relative z-0 pt-[calc(var(--header)+2rem)] ${hasPicture ? "hero-words" : ""}`}>
-        <div className="mx-auto grid w-full max-w-7xl grid-cols-[1fr_auto] px-5 pb-7 sm:px-8 sm:pb-12">
+      <div className={`relative z-0 pt-[calc(var(--header)+2rem)] short:pt-[calc(var(--header)+1rem)] ${hasPicture ? "hero-words" : ""}`}>
+        <div className="mx-auto grid w-full max-w-7xl grid-cols-[1fr_auto] px-5 pb-7 sm:px-8 sm:pb-12 short:pb-5">
           {children}
           {isReady && !isBroken && (
             <button

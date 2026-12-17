@@ -103,6 +103,11 @@ describe("the dealer's accent and video", () => {
     expect(withBrand({ accent: "#1f3a5f" }).brand.accent).toBe("#1f3a5f");
     expect(getDealer("aamotorpdx").brand.accent).toBeUndefined();
   });
+  test("an accent that a button would vanish in is refused, with the reason", () => {
+    for (const accent of ["#ffffff", "#f2f2f2", "#ffe600", "#9fd3ff", "#ff9900"])
+      expect(() => withBrand({ accent }), accent).toThrow(/accent is too light.*darker/);
+    for (const accent of ["#e8590c", "#1c4fd0", "#b3261e", "#767676", "#000000"]) expect(() => withBrand({ accent }), accent).not.toThrow();
+  });
   test("a video is optional; it needs an mp4 and a still, and may have a webm and a credit line", () => {
     expect(getDealer("aamotorpdx").heroVideo).toBeUndefined();
     expect(withVideo(undefined)).not.toThrow();
@@ -148,11 +153,19 @@ describe("what the home page opens with", () => {
     expect(chooseHero({}, [car])).toEqual({ ...sample, still: carPhoto });
     vi.stubEnv("SAMPLE_HERO_STILL", "https://media.example.com/sample.jpg");
     expect(chooseHero({}, [car])).toEqual({ ...sample, still: { src: "https://media.example.com/sample.jpg", alt: "" } });
+    vi.stubEnv("SAMPLE_HERO_CREDIT", "Sample video: Jane Roe, CC BY 3.0");
+    expect(chooseHero({}, [car]).credit).toBe("Sample video: Jane Roe, CC BY 3.0");
     expect(chooseHero({ heroVideo }, [car]).credit).toBe("Video: Jane Roe");
+    vi.stubEnv("SAMPLE_HERO_VIDEO", `${SAMPLE} https://media.example.com/sample.mp4`);
+    expect(chooseHero({}, [car]).video).toEqual([
+      { src: SAMPLE, type: "video/webm" },
+      { src: "https://media.example.com/sample.mp4", type: "video/mp4" },
+    ]);
   });
   test("production refuses the sample, whatever the host sets", () => {
     vi.stubEnv("SAMPLE_HERO_VIDEO", SAMPLE);
     vi.stubEnv("SAMPLE_HERO_STILL", "https://media.example.com/sample.jpg");
+    vi.stubEnv("SAMPLE_HERO_CREDIT", "Sample video: Jane Roe, CC BY 3.0");
     vi.stubEnv("NODE_ENV", "production");
     expect(chooseHero({}, [car])).toEqual({ still: carPhoto });
     vi.stubEnv("E2E_BUILD", "1"); // the e2e run is a production build too

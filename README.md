@@ -42,7 +42,8 @@ pnpm dev                 # then open http://aamotorpdx.localhost:3000
 The dealer comes from the host name, so plain `localhost:3000` is a 404.
 
 To see the home page with a video before the dealer has sent one, put the address of any sample in
-`SAMPLE_HERO_VIDEO` in `.env` (and its still in `SAMPLE_HERO_STILL`). Production never uses it.
+`SAMPLE_HERO_VIDEO` in `.env` (and its still in `SAMPLE_HERO_STILL`, its author and
+license in `SAMPLE_HERO_CREDIT`). Production never uses them.
 
 ### Dealer portal and owner admin
 

@@ -36,15 +36,21 @@ const makeClip = (page: Page) =>
 
 let clip: Buffer;
 
-/** Answers for the sample's still and video. Returns the video requests so far. */
-async function serveVideo(page: Page, answer: "plays" | "fails" = "plays") {
+type Answer = "plays" | "is missing" | "is damaged";
+
+/** Answers for the sample's still and its two formats. Returns the formats asked for so far. */
+async function serveVideo(page: Page, answers: { webm?: Answer; mp4?: Answer } = {}) {
   const asked: string[] = [];
   await servePhotos(page);
   await page.route("https://video.example.com/still.svg", (route) => route.fulfill(picture("#777")));
-  await page.route("https://video.example.com/sample.webm", (route) => {
-    asked.push(route.request().url());
-    return answer === "plays" ? route.fulfill({ contentType: "video/webm", body: clip }) : route.abort();
-  });
+  for (const format of ["webm", "mp4"] as const) {
+    await page.route(`https://video.example.com/sample.${format}`, (route) => {
+      asked.push(format);
+      const { [format]: answer = "plays" } = answers;
+      if (answer === "is missing") return route.fulfill({ status: 404 });
+      return route.fulfill({ contentType: `video/${format}`, body: answer === "plays" ? clip : "not a video" });
+    });
+  }
   return asked;
 }
 
@@ -54,7 +60,8 @@ const isMoving = (page: Page) => video(page).evaluate((v: HTMLVideoElement) => !
 const cards = (page: Page) => page.locator("#cars article");
 
 test.beforeAll(async ({ browser }) => {
-  const page = await browser.newPage();
+  // After a failure this runs again for what is left, which may be the tests without JavaScript.
+  const page = await browser.newPage({ javaScriptEnabled: true });
   clip = Buffer.from(await makeClip(page));
   await page.close();
 });
@@ -149,13 +156,63 @@ for (const [why, connection] of Object.entries({
   });
 }
 
-test("a video that fails leaves the still, without a word or a dead button", async ({ page }) => {
-  await serveVideo(page, "fails");
+for (const answer of ["is missing", "is damaged"] as const) {
+  test(`a first format that ${answer} leaves the video to the second`, async ({ page }) => {
+    const asked = await serveVideo(page, { webm: answer });
+    await page.goto(WITH_VIDEO);
+    await expect(page.getByRole("button", { name: "Pause video" })).toBeVisible();
+    await expect.poll(() => isMoving(page)).toBe(true);
+    await expect(video(page)).toHaveCSS("opacity", "1");
+    expect(new Set(asked)).toEqual(new Set(["webm", "mp4"]));
+  });
+}
+
+test("a video that fails in every format leaves the still, without a word or a dead button", async ({ page }) => {
+  const asked = await serveVideo(page, { webm: "is missing", mp4: "is damaged" });
   await page.goto(WITH_VIDEO);
+  await expect.poll(() => asked).toContain("mp4");
   await expect(video(page)).toHaveCount(0);
   await expect(page.getByRole("button", { name: /video/ })).toHaveCount(0);
   await expect(heroStill(page)).toBeVisible();
 });
+
+test("a video that is scrolled out of sight from the start isn't loaded", async ({ page }) => {
+  for (const [width, height] of [[375, 812], [1440, 900]]) {
+    await page.setViewportSize({ width, height });
+    const asked = await serveVideo(page);
+    await page.goto(`${WITH_VIDEO}?q=honda#cars`, { waitUntil: "load" });
+    await expect(page.locator("#cars-heading")).toBeInViewport();
+    await page.waitForTimeout(500);
+    expect(asked, `${width} px`).toEqual([]);
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await expect.poll(() => isMoving(page)).toBe(true);
+  }
+});
+
+test("a tap on Cars stops the video, which is then under the header", async ({ page }) => {
+  await serveVideo(page);
+  await page.goto(WITH_VIDEO);
+  await expect.poll(() => isMoving(page)).toBe(true);
+  await page.getByRole("banner").getByRole("link", { name: "Cars", exact: true }).click();
+  await expect(page.locator("#cars-heading")).toBeInViewport();
+  await expect.poll(() => isMoving(page)).toBe(false);
+});
+
+for (const [width, height] of [[812, 375], [568, 320], [667, 375]]) {
+  test(`a phone held sideways, ${width} x ${height}, shows headline, search and the whole menu`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await serveVideo(page);
+    await page.goto(WITH_VIDEO);
+    for (const part of [page.getByRole("heading", { level: 1 }), page.getByRole("search"), page.getByRole("button", { name: /video/ })])
+      await expect(part).toBeInViewport({ ratio: 1 });
+    const header = (await page.getByRole("banner").boundingBox())!;
+    expect((await page.getByRole("heading", { level: 1 }).boundingBox())!.y).toBeGreaterThanOrEqual(header.height);
+    await page.locator("summary").click();
+    const last = page.getByRole("banner").getByRole("link", { name: "FAQ" });
+    await last.scrollIntoViewIfNeeded();
+    await expect(last).toBeInViewport({ ratio: 1 });
+  });
+}
 
 test("only the home page has a video", async ({ page }) => {
   const asked = await serveVideo(page);
@@ -184,7 +241,9 @@ test("the header is clear on the picture, and white once the page scrolls or the
   await page.keyboard.press("Escape");
   await expect(header).toHaveCSS("background-color", CLEAR);
 
-  await page.evaluate(() => window.scrollTo(0, 400));
+  await page.evaluate(() => window.scrollTo(0, 40));
+  await expect(header).toHaveCSS("background-color", CLEAR);
+  await page.evaluate(() => window.scrollTo(0, 41));
   await expect(header).toHaveCSS("background-color", WHITE);
   await expect(header).toBeInViewport();
   await page.goto("/about");
@@ -239,6 +298,15 @@ test("several words, a year, and clearing the search", async ({ page }) => {
   await page.getByRole("link", { name: "Clear search" }).click();
   await expect(page).toHaveURL("/?sort=price#cars");
   await expect(cards(page)).toHaveCount(12);
+});
+
+test("people search the way they talk", async ({ page }) => {
+  await page.goto("/?q=used+hondas+for+sale");
+  await expect(cards(page).getByRole("heading")).toHaveText(["2021 Honda Odyssey EX-L", "2020 Honda Civic EX"]);
+  await page.goto("/?q=used+cars");
+  await expect(cards(page)).toHaveCount(12);
+  await page.goto("/?q=dodge+ram");
+  await expect(cards(page).getByRole("heading")).toHaveText(["2014 Ram 1500 Tradesman"]);
 });
 
 test("a single car needs no types and no sorting, unless one was sold", async ({ page }) => {
@@ -300,8 +368,10 @@ test("a shared link has a picture: the car's photo, or the dealer's name", async
   expect((await answer.body()).length).toBeGreaterThan(5_000);
 });
 
+type Box = { x: number; y: number; width: number; height: number };
+
 /** WCAG contrast of white with the brightest pixel in each box, as the page is drawn right now. */
-async function contrastWithWhite(page: Page, boxes: { x: number; y: number; width: number; height: number }[]) {
+async function contrastWithWhite(page: Page, boxes: Box[]) {
   const shot = (await page.screenshot()).toString("base64");
   return page.evaluate(
     async ([png, areas]) => {
@@ -323,17 +393,21 @@ async function contrastWithWhite(page: Page, boxes: { x: number; y: number; widt
   );
 }
 
-for (const [width, height] of [[320, 568], [375, 812], [768, 1024], [1440, 900], [1920, 1080]]) {
+for (const [width, height] of [[320, 568], [812, 375], [375, 812], [768, 1024], [1440, 900], [1920, 1080]]) {
   test(`white text on a pure white picture has at least 4.5:1 at ${width} px`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     await servePhotos(page, "#ffffff");
     await page.goto("/");
     await expect(heroStill(page)).toBeVisible();
     const words = page.locator("[data-hero] h1, [data-hero] p, header a:visible, header summary:visible");
-    const boxes = (await Promise.all((await words.all()).map((word) => word.boundingBox()))).filter((box) => box !== null);
-    expect(boxes.length).toBeGreaterThan(3);
+    const boxes = async () => (await Promise.all((await words.all()).map((word) => word.boundingBox()))).filter((box) => box !== null && box.y >= 0);
+    expect((await boxes()).length).toBeGreaterThan(3);
     // Only the ground, without the words and edges themselves.
     await page.addStyleTag({ content: "header *, [data-hero] h1, [data-hero] p { color: transparent !important; border-color: transparent !important; transition: none !important }" });
-    for (const ratio of await contrastWithWhite(page, boxes)) expect(ratio).toBeGreaterThanOrEqual(4.5);
+    for (const scrolled of [0, 40]) {
+      await page.evaluate((y) => window.scrollTo(0, y), scrolled);
+      await expect(page.getByRole("banner")).toHaveCSS("background-color", CLEAR);
+      for (const ratio of await contrastWithWhite(page, (await boxes()) as Box[])) expect(ratio, `scrolled ${scrolled}`).toBeGreaterThanOrEqual(4.5);
+    }
   });
 }

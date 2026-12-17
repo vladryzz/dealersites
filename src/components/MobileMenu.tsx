@@ -38,7 +38,7 @@ export function MobileMenu() {
       </summary>
       <nav
         aria-label="Main"
-        className="absolute inset-x-3 top-full z-20 mt-2 rounded-xl border border-line bg-surface p-2 shadow-float"
+        className="absolute inset-x-3 top-full z-20 mt-2 max-h-[calc(100dvh-var(--header)-1rem)] overflow-y-auto rounded-xl border border-line bg-surface p-2 shadow-float"
       >
         <ul>
           {NAV_LINKS.map((link) => (

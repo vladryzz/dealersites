@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isVisibleAccent } from "./format";
 import { circleIn, listedTwice } from "./redirect";
 
 /** Marker for values only the dealership owner can supply. */
@@ -80,7 +81,11 @@ export const DealerConfigSchema = z
     brand: z.object({
       logoUrl: nonEmpty,
       /** The color of the main buttons. Without it they are black. */
-      accent: z.string().regex(/^#[0-9a-fA-F]{6}$/, "accent must be a #rrggbb hex color").optional(),
+      accent: z
+        .string()
+        .regex(/^#[0-9a-fA-F]{6}$/, "accent must be a #rrggbb hex color")
+        .refine(isVisibleAccent, "accent is too light: buttons would be hard to see on white and light grey. Choose a darker color (at least 3:1 on #f2f2f2)")
+        .optional(),
     }),
     /** Plays at the top of the home page, without sound and in black and white. Without it the newest car's photo is there. */
     heroVideo: z

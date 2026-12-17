@@ -67,7 +67,7 @@ export default defineConfig({
     {
       // Playwright starts it once the first one answers, so the build is there.
       command: `pnpm exec next start -p ${VIDEO_PORT}`,
-      env: { ...APP_ENV, SAMPLE_HERO_VIDEO: "https://video.example.com/sample.webm", SAMPLE_HERO_STILL: "https://video.example.com/still.svg" },
+      env: { ...APP_ENV, SAMPLE_HERO_VIDEO: "https://video.example.com/sample.webm https://video.example.com/sample.mp4", SAMPLE_HERO_STILL: "https://video.example.com/still.svg" },
       port: VIDEO_PORT,
       reuseExistingServer: false,
     },

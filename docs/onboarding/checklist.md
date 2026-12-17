@@ -316,7 +316,7 @@ the program ask once in a while. More than one standard reply in ten needs a loo
 1. Complete `src/dealers/<slug>.ts`: nothing left as `TODO_FROM_OWNER`, and the dealer has confirmed everything marked
    "OWNER REVIEW". In `about` and `faq`, write `{hours}`, `{phone}`, `{address}` and `{dealerName}`, and the website
    puts in the dealer's own. The header shows the dealer's name as text; `brand.logoUrl` isn't used yet, so a real logo needs a small change to the program. Both of these are
-   optional: `brand.accent` (a color for the main buttons, which are black without it) and the video below.
+   optional: `brand.accent` (a color for the main buttons, which are black without it; the build refuses one that is too light to see) and the video below.
 
    **A video for the home page** (`heroVideo`). Ask the dealer for 10 to 20 seconds of their lot or a car, filmed
    sideways and held still, without people who can be recognized. The site shows it in black and white, without sound,

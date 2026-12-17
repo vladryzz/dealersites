@@ -83,6 +83,9 @@ export function contrast(a: string, b: string): number {
   return (light + 0.05) / (dark + 0.05);
 }
 
+/** Whether a button of this color can be told from the page and from a grey card (--well in globals.css): 3:1, as WCAG asks. */
+export const isVisibleAccent = (color: string) => ["#ffffff", "#f2f2f2"].every((ground) => contrast(color, ground) >= 3);
+
 /** A color mixed with black (0) or white (255), from 0 to 1. */
 function mix(color: string, toward: 0 | 255, amount: number): string {
   const mixed = channels(color).map((c) => Math.round(c + (toward - c) * amount));
