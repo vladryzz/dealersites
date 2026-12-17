@@ -67,6 +67,7 @@ export function buildAdf(lead: Lead, vehicle: Vehicle | null, dealer: DealerConf
   // The message comes last, so that nothing in it can pass for one of our own lines.
   const comments = [
     REQUEST[lead.type],
+    !tradeDetails(lead) && vehicle?.status === "SOLD" && "This car is marked as sold.",
     `Agreed to texts: ${lead.smsConsent ? "yes" : "no"}`,
     message && `The shopper wrote:\n${message}`,
   ];

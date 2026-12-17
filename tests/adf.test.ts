@@ -96,6 +96,14 @@ describe("buildAdf", () => {
     expect(text(root, "customer phone")).toBeNull();
   });
 
+  test("the comments say that the car is marked as sold, as the alert does", () => {
+    const comments = (type: "VEHICLE" | "FINANCE", status: "SOLD" | "LISTED") => text(adf(lead(type), car({ status })), "customer comments");
+    for (const type of ["VEHICLE", "FINANCE"] as const) {
+      expect(comments(type, "SOLD")).toContain("This car is marked as sold.");
+      expect(comments(type, "LISTED")).not.toContain("sold");
+    }
+  });
+
   test("the comments say whether the shopper agreed to texts", () => {
     expect(text(adf(lead("CONTACT", { smsConsent: true })), "customer comments")).toContain("Agreed to texts: yes");
     expect(text(adf(lead("CONTACT")), "customer comments")).toContain("Agreed to texts: no");

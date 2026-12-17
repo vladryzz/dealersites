@@ -15,7 +15,7 @@ import { listPeople } from "@/portal/people";
 import { jobStates, type JobState } from "@/watch/jobs";
 import { lastTimes } from "@/watch/last-time";
 import { ownerAddresses } from "@/watch/owner-address";
-import { isOwnerAddressProven } from "@/watch/owner-alert";
+import { ownerAddressCheck } from "@/watch/owner-alert";
 import { siteTroubles } from "@/watch/site";
 import { dealerOf, JOB_WORDS } from "@/watch/troubles";
 import { undelivered, undeliveredWords } from "@/watch/undelivered";
@@ -53,14 +53,8 @@ async function warningsFor(now: Date, jobs: JobState[], timeZone: string): Promi
   }
   const problem = owners.length > 0 ? await undelivered("owner", now) : null;
   if (problem) urgent.push({ note: `Since ${time(problem.since)}`, ...undeliveredWords(problem.problem, "owner", owners.length) });
-  if (owners.length > 0 && !problem && !(await isOwnerAddressProven(now))) {
-    quiet.push({
-      label: "Checking your address",
-      tone: "waiting",
-      what: "We are sending an email to the address in OWNER_ALERT_EMAIL, to see whether alerts arrive there.",
-      todo: "Look for it, also in your spam folder. This goes away about an hour after it was sent if it didn't come back.",
-    });
-  }
+  const check = owners.length > 0 && !problem ? await ownerAddressCheck(now) : null;
+  if (check) quiet.push(checkCard(check, time));
   if (isLive && !webhookKey()) {
     urgent.push({
       label: "Reports are off",
@@ -93,6 +87,36 @@ async function warningsFor(now: Date, jobs: JobState[], timeZone: string): Promi
     });
   }
   return { urgent, quiet };
+}
+
+/** What is happening with the owner's address while we don't know that alerts arrive there. */
+function checkCard(check: NonNullable<Awaited<ReturnType<typeof ownerAddressCheck>>>, time: (date: Date) => string): Card {
+  const label = "Checking your address";
+  switch (check.state) {
+    case "failed":
+      return {
+        label: "Your alerts may not arrive",
+        tone: "failed",
+        what: `Our last email to the address in OWNER_ALERT_EMAIL didn't arrive (${time(check.at)}). We send a test there once a day until one arrives.`,
+        todo: "Check that the address is right and that its mailbox isn't full. In your Resend account, look for it under Suppressions and remove it there.",
+      };
+    case "sent":
+      return {
+        label,
+        tone: "waiting",
+        what: `We sent an email to the address in OWNER_ALERT_EMAIL (${time(check.at)}), to see whether alerts arrive there.`,
+        todo: "Look for it, also in your spam folder. This goes away about an hour after it was sent if it didn't come back.",
+      };
+    case "on-its-way":
+      return { label, tone: "waiting", what: "An email to the address in OWNER_ALERT_EMAIL is on its way, to see whether alerts arrive there.", todo: "Look for it in a few minutes, also in your spam folder." };
+    case "unwritten":
+      return {
+        label,
+        tone: "waiting",
+        what: "No email has gone to the address in OWNER_ALERT_EMAIL yet. The next scheduled job sends one, mostly within a minute.",
+        todo: "If this stays, ask whoever looks after the website to check the scheduled jobs in Vercel.",
+      };
+  }
 }
 
 const REFUSED = "In the last 24 hours we refused reports about emails because their signature was wrong.";
@@ -189,6 +213,7 @@ export default async function AdminPage() {
                 <span className={`${CELL_LABEL} block`}>Typical reply</span>
                 {row.medianReplyMs === null ? NO_DATA : formatDuration(row.medianReplyMs)}
                 {row.claudePercent !== null && <span className="block text-ink-2">{row.claudePercent}% by Claude</span>}
+                {row.templateNote && <span className="block text-ink-2 text-pretty">{row.templateNote}</span>}
               </td>
               <td className={number}>
                 <span className={`${CELL_LABEL} block`}>Answered in 30 s</span>

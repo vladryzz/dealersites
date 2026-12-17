@@ -290,6 +290,10 @@ it is old. **Nothing in the program brings the file there.** Which way fits depe
 **Never give DealerCenter, or a service in between, a token for the bucket with the ID photos.** Whoever has one can delete
 them.
 
+First look at the sample file as plain text, not in a spreadsheet. Every price and mileage with a comma must have quotes
+around it, like `"$18,500"`, and no row may have more cells than the header. Otherwise ask DealerCenter to change the
+export: the program skips such rows, and rejects the file if too few are left.
+
 With the real sample file: set `companyId`, `leadEmail`, `feedPath` and every name in `fieldMap`. Add the sample,
 without personal details, to `tests/fixtures` and to the feed's tests. Check that it has a header row, one dealer only,
 and what separates the photo addresses: that goes into `photoSeparator`, such as `"|"` or `","`. After the first
@@ -297,7 +301,7 @@ import, open the dealer at `/admin`: the list of imports says how many rows were
 have no price, mileage or photo. Photos are shown as they come and aren't made smaller: below about 1,200 pixels wide
 they look soft, and at several megabytes each they are slow on a phone.
 
-**T7. The AI's judgment.** `pnpm check:replies` without `--yes` only prints the number of calls: 250. With the real key
+**T7. The AI's judgment.** `pnpm check:replies` without `--yes` only prints the number of calls: 253. With the real key
 they cost an estimated $2 to $5 at [$4 per million tokens in and $20
 out](https://platform.claude.com/docs/en/about-claude/pricing):
 

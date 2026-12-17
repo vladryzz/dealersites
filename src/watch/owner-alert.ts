@@ -12,6 +12,7 @@ import { jobStates, type JobName, type JobState } from "./jobs";
 import { ownerAddresses, ownerAddressMark } from "./owner-address";
 import { siteTroubles } from "./site";
 import { dealerOf, dealerTroubles, endingOf, isForImportJob, jobTroubles, type Ending, type Trouble } from "./troubles";
+import { TEST_SUBJECT } from "./undelivered";
 
 // Tells the owner when something breaks, while it stays broken, and when it is over. A row per trouble holds
 // what is so and what the owner's last email said. They differ only until the next email.
@@ -20,6 +21,7 @@ const HOUR_MS = 60 * 60 * 1000;
 /** After an email about a trouble, the next one about the same trouble waits this long, so one that comes and goes stays bearable. */
 const PAUSE_MS = HOUR_MS;
 const REMIND_EVERY_MS = 24 * HOUR_MS;
+const TEST_EVERY_MS = 24 * HOUR_MS;
 /** More leads or forms than the last email said are news from this many on, if they are this many times as many. */
 const MUCH_WORSE_FROM = 3;
 const MUCH_WORSE_TIMES = 3;
@@ -87,21 +89,25 @@ export async function checkForTrouble({ ranNow }: { ranNow?: JobName } = {}): Pr
       const news: News[] = [];
       for (const row of rows.values()) {
         const trouble = troubles.find(({ key }) => key === row.key);
-        const kind = kindOfNews(row, trouble?.count ?? null, now);
+        const kind = kindOfNews(row, trouble, now);
         if (!kind) continue;
-        if (trouble && kind !== "ended") news.push({ key: row.key, since: row.since, kind, ...trouble.words });
+        if (trouble && kind !== "ended") news.push({ key: row.key, since: row.since, kind, isOnPurpose: trouble.isOnPurpose, ...trouble.words });
         else {
           const { how, ...words } = endingOf(row.key, situation.dealers.get(dealerOf(row.key)?.slug ?? "") ?? null, await givenUpSince(tx, row));
           news.push({ key: row.key, since: row.since, kind: how, ...words });
         }
       }
       // The first email to an address proves that it works, so it doesn't wait for something to break.
-      const before = await tx.notice.findFirst({ where: { kind: "OWNER" }, orderBy: { createdAt: "desc" }, select: { sentTo: true } });
+      const before = await tx.notice.findFirst({ where: { kind: "OWNER" }, orderBy: { createdAt: "desc" }, select: { sentTo: true, failedAt: true } });
       const isNewAddress = before?.sentTo !== ownerAddressMark();
-      if (news.length === 0 && !isNewAddress) return;
-      const notice = await tx.notice.create({ data: { kind: "OWNER", ...newNotice(now, buildNotice(news, isNewAddress)) } });
+      // After one that failed, so that the warning on /admin can end although nothing else breaks.
+      const isTestDue = before?.failedAt != null && now.getTime() - before.failedAt.getTime() >= TEST_EVERY_MS;
+      if (news.length === 0 && !isNewAddress && !isTestDue) return;
+      const text = news.length > 0 || isNewAddress ? buildNotice(news, isNewAddress) : testNotice();
+      const notice = await tx.notice.create({ data: { kind: "OWNER", ...newNotice(now, text) } });
       for (const { key } of news) {
-        await tx.trouble.update({ where: { key }, data: { noticeId: notice.id, count: troubles.find((trouble) => trouble.key === key)?.count ?? null } });
+        const trouble = troubles.find((other) => other.key === key);
+        await tx.trouble.update({ where: { key }, data: { noticeId: notice.id, count: trouble?.count ?? null, toldOnPurpose: trouble?.isOnPurpose ?? false } });
       }
     });
     return situation.dealers.size === allDealers().length;
@@ -111,10 +117,21 @@ export async function checkForTrouble({ ranNow }: { ranNow?: JobName } = {}): Pr
   }
 }
 
-/** Whether an email to the owner's present address went out and nothing bad was heard of it for an hour. */
-export async function isOwnerAddressProven(now: Date): Promise<boolean> {
-  const arrived = { kind: "OWNER", sentTo: ownerAddressMark(), problem: null, sentAt: { lte: new Date(now.getTime() - HOUR_MS) } } as const;
-  return (await prisma.notice.count({ where: arrived })) > 0;
+/**
+ * What we know about the owner's present address, or null if an email arrived there and none has failed since:
+ * nothing bad was heard of it for an hour. `at`: when the last one was sent, or when it failed.
+ */
+export async function ownerAddressCheck(now: Date): Promise<{ state: "unwritten" | "on-its-way" } | { state: "sent" | "failed"; at: Date } | null> {
+  const toOwner = { kind: "OWNER", sentTo: ownerAddressMark() } as const;
+  const newest = { orderBy: { createdAt: "desc" } } as const;
+  const failed = await prisma.notice.findFirst({ where: { ...toOwner, failedAt: { not: null } }, ...newest });
+  const good = { ...toOwner, failedAt: null, problem: null, ...(failed && { createdAt: { gt: failed.createdAt } }) };
+  if (await prisma.notice.findFirst({ where: { ...good, sentAt: { lte: new Date(now.getTime() - HOUR_MS) } }, select: { id: true } })) return null;
+  const sent = await prisma.notice.findFirst({ where: { ...good, sentAt: { not: null } }, ...newest });
+  if (sent?.sentAt) return { state: "sent", at: sent.sentAt };
+  if (failed?.failedAt) return { state: "failed", at: failed.failedAt };
+  const isOnItsWay = (await prisma.notice.count({ where: { kind: "OWNER", nextAttemptAt: { not: null } } })) > 0;
+  return { state: isOnItsWay ? "on-its-way" : "unwritten" };
 }
 
 /** How many of a dealer's emails were given up since they were stuck. */
@@ -128,16 +145,19 @@ async function givenUpSince(tx: Prisma.TransactionClient, { key, since }: Troubl
   return count;
 }
 
-type News = { key: string; since: Date; kind: "new" | "worse" | "still" | Ending["how"]; short: string; what: string; todo?: string };
+type News = { key: string; since: Date; kind: "new" | "worse" | "still" | Ending["how"]; short: string; what: string; todo?: string; isOnPurpose?: boolean };
 
-/** It started, ended or got much worse since the owner's last email about it, or has gone on for a day since. */
-function kindOfNews({ isOn, toldOn, toldAt, toldCount }: TroubleRow, count: number | null, now: Date): "new" | "worse" | "still" | "ended" | null {
+/** It started, ended, is no longer wanted or got much worse since the owner's last email about it, or has gone on for a day since. */
+function kindOfNews({ isOn, toldOn, toldAt, toldCount, toldOnPurpose }: TroubleRow, trouble: Trouble | undefined, now: Date): "new" | "worse" | "still" | "ended" | null {
   const sinceTold = toldAt ? now.getTime() - toldAt.getTime() : Infinity;
   if (sinceTold < PAUSE_MS) return null;
   if (isOn !== toldOn) return isOn ? "new" : "ended";
   if (!isOn) return null;
+  // Claude was turned on again, say, but with a wrong key.
+  if (toldOnPurpose && !trouble?.isOnPurpose) return "new";
+  const count = trouble?.count ?? null;
   if (count !== null && toldCount !== null && count >= Math.max(MUCH_WORSE_FROM, MUCH_WORSE_TIMES * toldCount)) return "worse";
-  return sinceTold >= REMIND_EVERY_MS ? "still" : null;
+  return sinceTold >= REMIND_EVERY_MS && !trouble?.isOnPurpose ? "still" : null;
 }
 
 /** For the two jobs that don't run every minute, before their own work: without them nobody would notice that the retry job is dead. */
@@ -160,6 +180,19 @@ const PREFIXES: Partial<Record<News["kind"], string>> = { worse: "Worse: ", stil
 
 const NEW_ADDRESS = "Alerts now go to this address. We write here when something about the dealer websites breaks.";
 
+function allDealersLine(): string {
+  const host = platformHost();
+  return `See all dealers: ${host ? `https://${host}/admin` : "open the owner's page."}`;
+}
+
+function testNotice(): { subject: string; text: string } {
+  const text =
+    ownerAddresses().length > 1
+      ? "One of your addresses doesn't get our emails. See the owner's page."
+      : "Our last email to you didn't arrive. This is a test, and we send one a day until it arrives. If you can read this, it did. There is nothing to do.";
+  return { subject: TEST_SUBJECT, text: [text, allDealersLine()].join("\n\n") };
+}
+
 function buildNotice(news: News[], isNewAddress: boolean): { subject: string; text: string } {
   const nameOf = (key: string) => (/^(?:jobs|all):/.test(key) ? "All dealers" : (dealerOf(key)?.name ?? key.split(":")[0]));
   const itemOf = ({ key, kind, since, what, todo }: News) =>
@@ -172,15 +205,15 @@ function buildNotice(news: News[], isNewAddress: boolean): { subject: string; te
     const items = news.filter((item) => item.kind === kind).map(itemOf);
     return items.length > 0 ? [title, ...items] : [];
   });
-  const goesOn = news.some(({ kind }) => GOES_ON.has(kind));
-  const host = platformHost();
+  const goesOn = news.filter(({ kind }) => GOES_ON.has(kind));
+  const hasReminder = goesOn.some(({ isOnPurpose }) => !isOnPurpose);
   return {
     subject: news.length > 0 ? subjectOf(news, nameOf) : "Alerts now go to this address",
     text: [
       ...sections,
       ...(isNewAddress ? [news.length > 0 ? NEW_ADDRESS : `${NEW_ADDRESS} There is nothing to do.`] : []),
-      `See all dealers: ${host ? `https://${host}/admin` : "open the owner's page."}`,
-      ...(goesOn ? ["We write again when something changes, and once a day until then."] : []),
+      allDealersLine(),
+      ...(goesOn.length > 0 ? [`We write again when something changes${hasReminder ? ", and once a day until then" : ""}.`] : []),
     ].join("\n\n"),
   };
 }
