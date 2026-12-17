@@ -31,6 +31,8 @@ export const aamotorpdx: DealerConfig = {
       description: "Description",
       photos: "PhotoURLs",
     },
+    // UNCONFIRMED, like the names above.
+    photoSeparator: "|",
   },
   notifyEmails: [PLACEHOLDER],
   phone: "(503) 386-2867",
@@ -48,26 +50,21 @@ export const aamotorpdx: DealerConfig = {
   // OWNER REVIEW: placeholder logo and accent color.
   brand: { logoUrl: "/dealers/aamotorpdx/logo.svg", accent: "#e8590c" },
   tagline: "Driven by Trust, Powered by Value.",
-  // OWNER REVIEW: neutral text built only from the known address, hours and phone.
-  about:
-    "A&A MOTOR PDX is a car dealership at 5713 SE 82nd Ave in Portland, Oregon. " +
-    "Visit us Monday through Friday from 10 AM to 6 PM or Saturday from 10 AM to 3 PM, " +
-    "or call (503) 386-2867.",
-  // OWNER REVIEW: neutral answers built only from the known address, hours and phone.
+  // OWNER REVIEW: neutral text built only from the known address, hours and phone. What is in {braces} comes from above.
+  about: "{dealerName} is a car dealership at {address}. Our hours are {hours}. Stop by, or call us at {phone}.",
+  // OWNER REVIEW: neutral answers, likewise.
   faq: [
-    { q: "Where are you located?", a: "5713 SE 82nd Ave, Portland, OR 97266." },
-    {
-      q: "What are your hours?",
-      a: "Monday through Friday 10 AM to 6 PM, Saturday 10 AM to 3 PM. We are closed on Sunday.",
-    },
-    { q: "How can I reach you?", a: "Call us at (503) 386-2867." },
+    { q: "Where are you located?", a: "{address}." },
+    { q: "What are your hours?", a: "{hours}." },
+    { q: "How can I reach you?", a: "Call us at {phone}." },
   ],
   redirects: {},
   // Set only after a lawyer and A&A have approved the texts: docs/onboarding/lawyer-questions.md.
   legalApprovedOn: PLACEHOLDER,
   // OWNER REVIEW. No price, financing terms or availability promise belongs here.
   // {vehicle} is a whole phrase: "the 2020 Honda Civic EX", "your 2015 Ford", "your message"
-  // or "your credit application". A line about a sold car is added after the paragraph that has it.
+  // or "your credit application". After the paragraph that has it, the program adds whether the car is listed, and at
+  // what price, or sold.
   replyTemplate: {
     subject: "About {vehicle}",
     body:

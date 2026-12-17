@@ -1,13 +1,14 @@
 import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 import { aamotorpdx } from "./aamotorpdx";
+import { withFacts } from "./format";
 import { hostName } from "./host";
 import { DealerConfigSchema, type DealerConfig } from "./schema";
 
 export type { DealerConfig } from "./schema";
 
 /** Parsing at load fails fast on a bad config (and on placeholders in production). */
-const dealers: DealerConfig[] = [aamotorpdx].map((d) => DealerConfigSchema.parse(d));
+const dealers: DealerConfig[] = [aamotorpdx].map((d) => withFacts(DealerConfigSchema.parse(d)));
 
 export function allDealers(): DealerConfig[] {
   return dealers;

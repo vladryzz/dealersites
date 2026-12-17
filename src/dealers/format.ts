@@ -1,4 +1,4 @@
-import type { DealerConfig } from "./schema";
+import type { DealerConfig, PAGE_PLACEHOLDERS } from "./schema";
 
 /** --ink of the light theme in globals.css, and a shade lighter than every dark theme ground. */
 const INK = "#1d1b17";
@@ -14,6 +14,11 @@ export function telHref(phone: string): string {
 /** Absolute URL on the dealer's own domain. */
 export function siteUrl(dealer: DealerConfig, path = "/"): string {
   return new URL(path, `https://${dealer.domains[0]}`).toString();
+}
+
+/** For the browser tab's icon: "A&A MOTOR PDX" -> "AA", "Test Motors" -> "TM". */
+export function initials(name: string): string {
+  return (name.match(/(?<!\p{L})\p{L}/gu) ?? []).slice(0, 2).join("").toUpperCase();
 }
 
 export function fullAddress({ address }: DealerConfig): string {
@@ -48,6 +53,18 @@ export function hoursText(hours: DealerConfig["hours"]): string {
   return groupHours(hours)
     .map((g) => `${g.days} ${g.hours === "Closed" ? "closed" : g.hours}`)
     .join(", ");
+}
+
+/** The dealer with its own facts in the texts of /about and /faq, in place of {hours} and so on. */
+export function withFacts(dealer: DealerConfig): DealerConfig {
+  const facts: Record<(typeof PAGE_PLACEHOLDERS)[number], string> = {
+    dealerName: dealer.name,
+    phone: dealer.phone,
+    address: fullAddress(dealer),
+    hours: hoursText(dealer.hours),
+  };
+  const fill = (text: string) => text.replace(/\{(\w+)\}/g, (_all, name: keyof typeof facts) => facts[name]);
+  return { ...dealer, about: fill(dealer.about), faq: dealer.faq.map(({ q, a }) => ({ q, a: fill(a) })) };
 }
 
 const channels = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
