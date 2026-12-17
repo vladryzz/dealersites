@@ -239,9 +239,15 @@ its key, so two keys can be in use at the same time.
 The same way back leads out of a wrong key: put the right one into `PII_ENCRYPTION_KEY` and the wrong one into
 `PII_ENCRYPTION_KEY_OLD`, then go on with step 3.
 
-**When the key is lost**, with every copy of it, make a new one, save two copies, set it as `PII_ENCRYPTION_KEY` on the
+**When the key is lost**, first sign in to the portal and open a credit application. If the portal still opens
+applications, the host still has the key. Don't replace it yet. Ask whoever set up the host whether the key can be read
+there and save two copies of it; then nothing is lost. The host doesn't show a value that was saved as sensitive. In that
+case let the dealers open the applications they need and save what they need from them first.
+
+If the portal opens none any more and every copy is gone, or the dealers have saved what they need, make a new key, save two copies, set it as `PII_ENCRYPTION_KEY` on the
 host and deploy. The site then takes applications again, but the owner's page keeps saying that the key is a wrong one,
-and nobody can finish signing in. To accept the new key, run this here with the direct address again:
+and nobody can finish signing in. To accept the new key, run this here with the direct address again. `PII_ENCRYPTION_KEY` is the new key,
+exactly as it is on the host now, and not `SESSION_SECRET`, which looks just like it:
 
 ```bash
 ( for name in DATABASE_URL PII_ENCRYPTION_KEY; do read -rs "value?$name: "; echo; export "$name=$value"; done; pnpm accept-lost-key )

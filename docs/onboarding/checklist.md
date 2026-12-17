@@ -62,8 +62,15 @@ through the table in T3 line by line. It also says where you create the database
 > **One key must never get lost: `PII_ENCRYPTION_KEY`.** Without it nobody can ever read the credit applications, not even
 > the host, and nobody can finish signing in. Before you go on, save it in your password manager **and** in a second safe
 > place that isn't this computer, and look once a year whether both are still there. It can be changed, but only
-> [step by step](../../README.md#credit-applications). If both copies are ever gone, the same page says what to do under
-> "When the key is lost": the stored applications are lost then, and everybody sets up their login again.
+> [step by step](../../README.md#credit-applications).
+>
+> **If both copies are ever gone:**
+> 1. If the portal still opens applications, the host still has the key. Don't replace it yet. Get it back from the host if
+>    the host still shows it, and save two copies: then nothing is lost. If it doesn't show it, let the dealers open the
+>    applications they need and save what they need first.
+> 2. Only then follow "When the key is lost" [on the same page](../../README.md#credit-applications). The stored
+>    applications are lost then, and everybody sets up their login again. `pnpm accept-lost-key` asks for the new
+>    `PII_ENCRYPTION_KEY`, the one that is on the host now, and not for `SESSION_SECRET`, which looks just like it.
 
 **8. Connect DealerCenter's file** (Claude, with you for any new account). How depends on DealerCenter's answer (T6).
 *It worked when* Claude has read a real file of theirs from the storage. *Waiting for it:* step 10.
