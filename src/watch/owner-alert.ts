@@ -105,7 +105,8 @@ export async function checkForTrouble({ ranNow }: { ranNow?: JobName } = {}): Pr
       const text = news.length > 0 || isNewAddress ? buildNotice(news, isNewAddress) : testNotice();
       const notice = await tx.notice.create({ data: { kind: "OWNER", ...newNotice(now, text) } });
       for (const { key } of news) {
-        await tx.trouble.update({ where: { key }, data: { noticeId: notice.id, count: troubles.find((trouble) => trouble.key === key)?.count ?? null } });
+        const trouble = troubles.find((other) => other.key === key);
+        await tx.trouble.update({ where: { key }, data: { noticeId: notice.id, count: trouble?.count ?? null, toldOnPurpose: trouble?.isOnPurpose ?? false } });
       }
     });
     return situation.dealers.size === allDealers().length;
@@ -145,12 +146,14 @@ async function givenUpSince(tx: Prisma.TransactionClient, { key, since }: Troubl
 
 type News = { key: string; since: Date; kind: "new" | "worse" | "still" | Ending["how"]; short: string; what: string; todo?: string; isOnPurpose?: boolean };
 
-/** It started, ended or got much worse since the owner's last email about it, or has gone on for a day since. */
-function kindOfNews({ isOn, toldOn, toldAt, toldCount }: TroubleRow, trouble: Trouble | undefined, now: Date): "new" | "worse" | "still" | "ended" | null {
+/** It started, ended, is no longer wanted or got much worse since the owner's last email about it, or has gone on for a day since. */
+function kindOfNews({ isOn, toldOn, toldAt, toldCount, toldOnPurpose }: TroubleRow, trouble: Trouble | undefined, now: Date): "new" | "worse" | "still" | "ended" | null {
   const sinceTold = toldAt ? now.getTime() - toldAt.getTime() : Infinity;
   if (sinceTold < PAUSE_MS) return null;
   if (isOn !== toldOn) return isOn ? "new" : "ended";
   if (!isOn) return null;
+  // Claude was turned on again, say, but with a wrong key.
+  if (toldOnPurpose && !trouble?.isOnPurpose) return "new";
   const count = trouble?.count ?? null;
   if (count !== null && toldCount !== null && count >= Math.max(MUCH_WORSE_FROM, MUCH_WORSE_TIMES * toldCount)) return "worse";
   return sinceTold >= REMIND_EVERY_MS && !trouble?.isOnPurpose ? "still" : null;
@@ -176,11 +179,17 @@ const PREFIXES: Partial<Record<News["kind"], string>> = { worse: "Worse: ", stil
 
 const NEW_ADDRESS = "Alerts now go to this address. We write here when something about the dealer websites breaks.";
 
+function allDealersLine(): string {
+  const host = platformHost();
+  return `See all dealers: ${host ? `https://${host}/admin` : "open the owner's page."}`;
+}
+
 function testNotice(): { subject: string; text: string } {
   const text =
-    "Our last email to you didn't arrive, at least not at every address. This is a test, and we send one a day until it arrives. " +
-    "If you can read this, it did. There is nothing to do.";
-  return { subject: TEST_SUBJECT, text };
+    ownerAddresses().length > 1
+      ? "One of your addresses doesn't get our emails. See the owner's page."
+      : "Our last email to you didn't arrive. This is a test, and we send one a day until it arrives. If you can read this, it did. There is nothing to do.";
+  return { subject: TEST_SUBJECT, text: [text, allDealersLine()].join("\n\n") };
 }
 
 function buildNotice(news: News[], isNewAddress: boolean): { subject: string; text: string } {
@@ -197,13 +206,12 @@ function buildNotice(news: News[], isNewAddress: boolean): { subject: string; te
   });
   const goesOn = news.filter(({ kind }) => GOES_ON.has(kind));
   const hasReminder = goesOn.some(({ isOnPurpose }) => !isOnPurpose);
-  const host = platformHost();
   return {
     subject: news.length > 0 ? subjectOf(news, nameOf) : "Alerts now go to this address",
     text: [
       ...sections,
       ...(isNewAddress ? [news.length > 0 ? NEW_ADDRESS : `${NEW_ADDRESS} There is nothing to do.`] : []),
-      `See all dealers: ${host ? `https://${host}/admin` : "open the owner's page."}`,
+      allDealersLine(),
       ...(goesOn.length > 0 ? [`We write again when something changes${hasReminder ? ", and once a day until then" : ""}.`] : []),
     ].join("\n\n"),
   };

@@ -21,7 +21,7 @@ async function isHealthy(): Promise<boolean> {
       async () => {
         const now = new Date();
         const job = await prisma.jobRun.findUnique({ where: { name: "retry-leads" } });
-        return job !== null && !isOverdue("retry-leads", job, now) && (await undelivered("owner", now, 1)) === null;
+        return job !== null && !isOverdue("retry-leads", job, now) && (await undelivered("owner", now, { forHealth: true })) === null;
       },
     );
   } catch (error) {

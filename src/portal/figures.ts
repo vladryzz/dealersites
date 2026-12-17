@@ -3,7 +3,7 @@ import { allDealers, type DealerConfig } from "@/dealers";
 import { failedSteps } from "@/leads/delivery";
 import { attentionOf } from "@/watch/attention";
 import { jobStates, type JobState } from "@/watch/jobs";
-import { dealerTroubles, whyNoClaude } from "@/watch/troubles";
+import { dealerTroubles, templateNote } from "@/watch/troubles";
 import { undelivered } from "@/watch/undelivered";
 import type { StepLead } from "./status";
 
@@ -57,7 +57,7 @@ async function overviewOf(dealer: DealerConfig, importJob: JobState["state"], no
     ...leadFigures(leads, now),
     ...attention,
     noticeProblem,
-    whyNoClaude: whyNoClaude(attention),
+    templateNote: templateNote(attention),
     /** The owner gets an email about the troubles. Held leads are the dealer's to look at, and emails about our emails could go on forever. */
     needsAttention: attention.newHeldLeads > 0 || noticeProblem !== null || dealerTroubles(dealer, attention, importJob, now).length > 0,
   };

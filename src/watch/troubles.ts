@@ -78,17 +78,31 @@ const TEMPLATE_REASONS: { codes: RegExp; why: string; todo: string }[] = [
 const TURNED_OFF = TEMPLATE_REASONS[0];
 const OTHER_REASON = { why: "Claude's answers couldn't be used", todo: `Please ${WEBSITE} to look into it.` };
 
-/** The most common one. */
+/** The most common one, and of two the newer: the codes of the newest replies come first. */
 function reasonOf(codes: (string | null)[]) {
   const reasons = codes.map((code) => TEMPLATE_REASONS.find(({ codes }) => codes.test(code ?? "")) ?? OTHER_REASON);
   const times = (reason: (typeof reasons)[number]) => reasons.filter((other) => other === reason).length;
   return reasons.reduce((most, reason) => (times(reason) > times(most) ? reason : most));
 }
 
-/** Why Claude doesn't write the replies now, or null if it does. For /admin. */
-export function whyNoClaude(attention: Attention): string | null {
-  const template = templateTrouble(attention);
-  return template && reasonOf(template.reasons).why;
+/** From the latest five, as the cause may have changed. If Claude wrote all of them, from the day's. */
+const presentReason = ({ latest, ofDay }: Attention["templates"]) => reasonOf(latest.templates > 0 ? latest.reasons : ofDay.reasons);
+
+/**
+ * Whether the templates are wanted: Claude was turned off within a day or the latest five replies, and since then
+ * hasn't failed in most of those for another reason.
+ */
+function isTurnedOff({ latest, ofDay }: Attention["templates"]): boolean {
+  const isOff = (code: string | null) => TURNED_OFF.codes.test(code ?? "");
+  return [...latest.reasons, ...ofDay.reasons].some(isOff) && latest.reasons.filter((code) => !isOff(code)).length < 3;
+}
+
+/** What /admin says about a dealer whose replies Claude doesn't write, or null. */
+export function templateNote(attention: Attention): string | null {
+  if (!templateTrouble(attention)) return null;
+  const { latest } = attention.templates;
+  if (latest.templates === 0) return "Claude wrote the latest five replies, but many in the last 24 hours were the standard text";
+  return `${latest.templates === latest.replies ? "Now" : "Often"} the standard text, because ${presentReason(attention.templates).why}`;
 }
 
 /** "1 lead", "3 leads". */
@@ -153,13 +167,15 @@ export function dealerTroubles(dealer: DealerConfig, attention: Attention, impor
   }
   const template = templateTrouble(attention);
   if (template) {
-    const reason = reasonOf(template.reasons);
-    const { why, todo } = reason;
+    const { why, todo } = presentReason(attention.templates);
+    // The reason is that of the latest five, so the number is too, if it says enough.
+    const { latest } = attention.templates;
+    const { templates, replies } = latest.templates >= 3 ? latest : template;
     add("template", template.since, null, {
       short: "Claude doesn't write the replies",
-      what: `${template.templates} of the last ${template.replies} replies were the dealer's standard text, because ${why}. The shoppers did get an answer, only not to what they asked.`,
+      what: `${templates} of the last ${replies} replies were the dealer's standard text, because ${why}. The shoppers did get an answer, only not to what they asked.`,
       todo: `${todo} This ends after three replies written by Claude, once they are at least three quarters of a day's replies.`,
-    }, reason === TURNED_OFF);
+    }, isTurnedOff(attention.templates));
   }
   if (isFailing("adf", attention)) {
     add("adf", adf.since, adf.count, {

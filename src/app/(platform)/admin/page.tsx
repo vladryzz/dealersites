@@ -194,7 +194,7 @@ export default async function AdminPage() {
                 <span className={`${CELL_LABEL} block`}>Typical reply</span>
                 {row.medianReplyMs === null ? NO_DATA : formatDuration(row.medianReplyMs)}
                 {row.claudePercent !== null && <span className="block text-ink-2">{row.claudePercent}% by Claude</span>}
-                {row.whyNoClaude && <span className="block text-ink-2 text-pretty">Now the standard text, because {row.whyNoClaude}</span>}
+                {row.templateNote && <span className="block text-ink-2 text-pretty">{row.templateNote}</span>}
               </td>
               <td className={number}>
                 <span className={`${CELL_LABEL} block`}>Answered in 30 s</span>

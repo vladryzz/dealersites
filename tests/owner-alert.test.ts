@@ -348,7 +348,7 @@ describe("what counts", () => {
     );
     test("once told, it goes on with more than a quarter of the day's, and the email says how it ends", async () => {
       await many(6, "TEMPLATE", "timeout");
-      await starts(/6 of the last 6/);
+      await starts(/5 of the last 5/);
       expect(last().text).toContain("This ends after three replies written by Claude, once they are at least three quarters of a day's replies.");
       await many(14, "AI");
       later(2 * HOUR);
@@ -392,12 +392,61 @@ describe("what counts", () => {
       await watch();
       expect(last().text).toContain("once a day until then");
       expect(last().text).not.toContain("turned off");
-      // Turned on again, but the key is wrong: that is no longer on purpose.
-      later(DAY);
-      await many(6, "TEMPLATE", "api_401");
-      await watch();
-      expect(last().text).toMatch(/key for Claude is missing or refused/);
     });
+    const offAllDay = async () => {
+      await many(20, "TEMPLATE", "off");
+      await starts(/Claude is turned off/);
+      later(2 * HOUR);
+    };
+    test("turned on again with a wrong key is told at the third reply, and the owner's page says it", async () => {
+      await offAllDay();
+      await many(2, "TEMPLATE", "api_401");
+      await watch();
+      expect(provider.delivered).toHaveLength(1);
+      await many(1, "TEMPLATE", "api_401");
+      await watch();
+      expect(provider.delivered).toHaveLength(2);
+      expect(last().subject).toBe("A&A MOTOR PDX: Claude doesn't write the replies");
+      expect(last().text).toMatch(/NEW[^]*5 of the last 5[^]*key for Claude is missing or refused[^]*once a day until then/);
+      expect(await page()).toContain("Now the standard text, because the key for Claude is missing or refused");
+      expect(await page()).not.toContain("turned off");
+      later(2 * HOUR);
+      await many(3, "TEMPLATE", "api_401");
+      await watch();
+      expect(provider.delivered).toHaveLength(2);
+      later(DAY);
+      await many(1, "TEMPLATE", "api_401");
+      await watch();
+      expect(last().text).toContain("STILL");
+    });
+    test("turned on again and fine: no email until it is over, and the owner's page doesn't go on about it", async () => {
+      await offAllDay();
+      await many(1, "AI");
+      await watch();
+      expect(await page()).toContain("Often the standard text, because Claude is turned off");
+      await many(4, "AI");
+      await watch();
+      expect(await page()).not.toContain("turned off");
+      expect(await page()).toContain("Claude wrote the latest five replies, but many in the last 24 hours were the standard text");
+      await many(1, "TEMPLATE", "timeout");
+      await watch();
+      expect(await page()).toContain("Often the standard text, because Claude was away or too slow");
+      later(23 * HOUR);
+      await watch();
+      expect(subjects()).toEqual(["A&A MOTOR PDX: Claude doesn't write the replies", "Over: Claude writes the replies again (A&A MOTOR PDX)"]);
+    });
+    test("with changing reasons there is still about one email a day", async () => {
+      let seed = 7;
+      const random = () => (seed = (seed * 48_271) % 2_147_483_647) / 2_147_483_647;
+      const DAYS = 6;
+      for (let i = 0; i < DAYS * 24; i++) {
+        const isTemplate = random() < 0.7;
+        await replied(isTemplate ? "TEMPLATE" : "AI", isTemplate ? ["off", "off", "api_401", "timeout", "guard_number"][Math.floor(random() * 5)] : null);
+        later(HOUR);
+        await watch();
+      }
+      expect(provider.delivered.length).toBeLessThanOrEqual(DAYS + 3);
+    }, 60_000);
     test("half of them aren't, nor a few old ones", async () => {
       await many(3, "TEMPLATE", "timeout");
       await many(3, "AI");
@@ -948,7 +997,10 @@ describe("when the owner's own alerts don't arrive", () => {
         later((day === 1 ? 1.1 : 24.1) * HOUR);
         expect(await watch()).toBe(1);
         expect(await watch()).toBe(0);
-        expect(last()).toMatchObject({ subject: TEST, text: expect.stringContaining("There is nothing to do.") });
+        expect(last().subject).toBe(TEST);
+        expect(last().text).toContain("One of your addresses doesn't get our emails. See the owner's page.");
+        expect(last().text).toContain("https://app.platform.example.com/admin");
+        expect(last().text).not.toContain("nothing to do");
         expect(provider.delivered).toHaveLength(1 + day);
         await comesBack();
         // Since the first one: a test that fails too is no news.
@@ -964,6 +1016,39 @@ describe("when the owner's own alerts don't arrive", () => {
       later(3 * DAY);
       await watch();
       expect(provider.delivered).toHaveLength(5);
+    });
+    test("to a single address it says that all is well if it arrives", async () => {
+      vi.stubEnv("OWNER_ALERT_EMAIL", "sam@owner.example.com");
+      await watch();
+      await comesBack();
+      later(24.1 * HOUR);
+      await watch();
+      expect(last()).toMatchObject({ to: ["sam@owner.example.com"], subject: TEST, text: expect.stringContaining("There is nothing to do.") });
+    });
+    test("the health address leaves it out, also while it is being retried, but not the first email to an address", async () => {
+      const health = () => undelivered("owner", new Date(), { forHealth: true });
+      await failLead();
+      await watch();
+      await comesBack();
+      expect(await health()).toMatchObject({ problem: "BOUNCED" });
+      await prisma.lead.deleteMany();
+      await prisma.trouble.deleteMany();
+      later(24.1 * HOUR);
+      provider.before = () => {
+        throw new EmailFailure("resend_422");
+      };
+      await consoleOf(async () => {
+        for (let i = 0; i < 24; i++) {
+          await watch();
+          expect(await health()).toBeNull();
+          later(5 * MINUTE);
+        }
+      });
+      expect(provider.requests.filter(({ subject }) => subject === TEST)).toHaveLength(6);
+      vi.stubEnv("OWNER_ALERT_EMAIL", "sam@new.example.com");
+      await consoleOf(() => watch());
+      later(16 * MINUTE);
+      expect(await health()).toMatchObject({ problem: "WAITING" });
     });
     test("not while something else is due, and not before an email has failed", async () => {
       await failLead();
@@ -994,7 +1079,7 @@ describe("when the owner's own alerts don't arrive", () => {
       expect(shown).toContain("Your alerts may not arrive");
       expect(shown).toContain("We send a test there once a day until one arrives");
       expect(shown).not.toContain("is on its way");
-      expect((await undelivered("owner", new Date(), 1))).toBeNull(); // the health address
+      expect((await undelivered("owner", new Date(), { forHealth: true }))).toBeNull(); // the health address
     });
     test("to a new address there is none: that one is told that alerts go there now", async () => {
       await failLead();

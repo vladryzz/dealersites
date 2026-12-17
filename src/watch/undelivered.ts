@@ -19,13 +19,16 @@ export type Undelivered = { problem: Problem; since: Date };
 
 /**
  * What is wrong with our emails to the owner or to one dealer, going by the latest that isn't on its way any
- * more. A problem counts for `days` after it became known, and one that may be only for now for a day. It is
+ * more. A problem counts for SHOWN_DAYS after it became known, and one that may be only for now for a day. It is
  * over sooner once the owner's address has changed, or an alert about a lead has reached the dealer. A daily test
- * to the owner that failed too doesn't make it count longer, or /api/health could hide other problems for good.
+ * to the owner that failed too doesn't make it count longer.
+ * `forHealth`: for a day only, and without the daily tests, also while one is being sent. Otherwise /api/health would
+ * fail every day for one broken address, and hide other problems.
  */
-export async function undelivered(to: "owner" | { dealerSlug: string }, now: Date, days = SHOWN_DAYS): Promise<Undelivered | null> {
+export async function undelivered(to: "owner" | { dealerSlug: string }, now: Date, { forHealth = false } = {}): Promise<Undelivered | null> {
+  const days = forHealth ? 1 : SHOWN_DAYS;
   const rows = await prisma.notice.findMany({
-    where: to === "owner" ? { kind: "OWNER", NOT: { subject: TEST_SUBJECT, failedAt: { not: null } } } : to,
+    where: to === "owner" ? { kind: "OWNER", NOT: { subject: TEST_SUBJECT, ...(!forHealth && { failedAt: { not: null } }) } } : to,
     orderBy: { createdAt: "desc" },
     take: 20,
     select: { createdAt: true, failedAt: true, problem: true, nextAttemptAt: true, sentTo: true },
