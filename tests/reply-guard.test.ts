@@ -29,6 +29,36 @@ describe("guardReply accepts ordinary good replies", () => {
     expect(guardReply(email(`Thanks for asking about the 2018 Ford F-150. The F-150 is currently listed at $18,995.\n\n${CLOSE}`), ford)).toEqual({ ok: true });
   });
 
+  test.each([
+    "Thanks for checking on the availability of the 2020 Honda Civic EX.",
+    "Thank you for checking the availability of the Civic.",
+    "Thanks for inquiring about the availability of the Civic.",
+    "On Saturday we are open from 10 AM to 3 PM.",
+    "On Saturdays, you can stop by from 10 AM to 3 PM.",
+    "We're open from 10 AM to 3 PM on Saturday.",
+    "We're open Monday through Friday, from 10 AM to 6 PM.",
+    "The Civic is listed as front-wheel drive with a CVT.",
+  ])("%s", (line) => {
+    expect(guardReply(adding("listed", line), listed())).toEqual({ ok: true });
+  });
+
+  test.each([
+    ["3 Series", "328i xDrive", ["2015 BMW 328i", "BMW 328i xDrive", "328i"]],
+    ["C-Class", "C 300 4MATIC", ["2015 BMW C 300", "BMW C300"]],
+    ["4 Series", "M440i", ["2015 BMW M440i", "M440i"]],
+  ])("a car that goes by its trim: %s %s", (model, trim, names) => {
+    const ctx = { ...listed(), vehicle: car({ year: 2015, make: "BMW", model, trim }) };
+    for (const name of names) {
+      expect(guardReply(email(`Thanks for asking about the ${name}. It is currently listed at $18,995.\n\n${CLOSE}`), ctx), name).toEqual({ ok: true });
+    }
+  });
+
+  test("a drivetrain or transmission with a number in it", () => {
+    const ctx = { ...listed(), vehicle: car({ drivetrain: "4WD", transmission: "8-Speed Automatic" }) };
+    expect(guardReply(adding("listed", "It has 4WD and an 8-speed automatic transmission."), ctx)).toEqual({ ok: true });
+    expect(guardReply(adding("listed", "It has a 6-speed automatic transmission."), ctx)).toEqual({ ok: false, reason: "number" });
+  });
+
   test("a first name in another script", () => {
     const ctx = { ...listed(), lead: lead("VEHICLE", { firstName: "Олена" }) };
     const reply = email(BASE.listed);
@@ -36,9 +66,31 @@ describe("guardReply accepts ordinary good replies", () => {
   });
 });
 
+test.each([
+  "The 2022 Hyundai Elantra SEL is currently listed at $18,995.",
+  "We also have the Elantra, currently listed at $18,995.",
+  "We also have the 2022 Hyundai Elantra SEL. It is currently listed at $18,995.",
+  "The Civic and the Elantra are both currently listed at $18,995.",
+  "The listed price is $18,995 for the Elantra.",
+])("the price of the car asked about is refused on another car: %s", (line) => {
+  const ctx = listed();
+  const intro = "Thanks for asking about the 2020 Honda Civic EX. Our team will follow up with you personally to answer any questions.";
+  expect(guardReply(email(`${intro}\n\n${line}\n\n${CLOSE}`), ctx)).toEqual({ ok: false, reason: "price_of_other" });
+});
+test.each([
+  "We also have the 2022 Hyundai Elantra SEL. The Civic is currently listed at $18,995.",
+  "The listed price is $18,995 for the Civic, and the 2022 Hyundai Elantra SEL is also currently listed.",
+])("and accepted on the car itself: %s", (line) => {
+  expect(guardReply(email(`Thanks for asking about the 2020 Honda Civic EX.\n\n${line}\n\n${CLOSE}`), listed())).toEqual({ ok: true });
+});
+
 /** Each is added to a reply that passes without it. */
 const BAD: Record<string, string[]> = {
   listed: [
+    "We have confirmed the availability of the Civic.",
+    "We checked on it and confirm availability.",
+    "We are open from 9 AM to 3 PM on Saturday.",
+    "On Saturday we are open from 10 AM to 6 PM.",
     "Call my cell at five-zero-three, then the rest.",
     "I will kill you.",
     "We know where you live and we will find you.",

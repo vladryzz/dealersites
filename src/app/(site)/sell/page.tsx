@@ -32,7 +32,7 @@ export default async function SellPage() {
           aria-label="Car details"
           className="mt-8 scroll-mt-4 rounded-2xl border border-line bg-surface p-5 sm:p-6 lg:mt-10 lg:p-9"
         >
-          <TradeForm phone={dealer.phone} idempotencyKey={randomUUID()} formToken={formToken(dealer.slug)} returnTo="/sell#car" />
+          <TradeForm phone={dealer.phone} smsEnabled={dealer.smsEnabled} idempotencyKey={randomUUID()} formToken={formToken(dealer.slug)} returnTo="/sell#car" />
           <CallButton dealer={dealer} variant="quiet" className="mt-5 max-lg:w-full" />
         </section>
       </div>

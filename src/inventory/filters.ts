@@ -22,12 +22,16 @@ export function parseInventoryFilter(params: { type?: Param; sort?: Param; q?: P
   };
 }
 
-/** Home page link for a filter, pointing at the inventory section. */
-export function inventoryHref({ type, sort, q }: InventoryFilter): string {
+function query({ type, sort, q }: InventoryFilter): string {
   const params = new URLSearchParams();
   if (q) params.set("q", q);
   if (type) params.set("type", type.toLowerCase());
   if (sort !== "newest") params.set("sort", sort);
-  const query = params.toString();
-  return `/${query ? `?${query}` : ""}#cars`;
+  return params.size > 0 ? `?${params}` : "";
 }
+
+/** Home page link for a filter, pointing at the inventory section. */
+export const inventoryHref = (filter: InventoryFilter) => `/${query(filter)}#cars`;
+
+/** A car's page. It keeps the filter of the list, so its link back leads to the same one. */
+export const carHref = (slug: string, filter: InventoryFilter) => `/cars/${slug}${query(filter)}`;

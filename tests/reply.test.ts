@@ -49,7 +49,7 @@ afterEach(() => {
 
 /** The template went out, and the log holds one short reason and nothing else. */
 async function expectTemplate(client: ClaudeLike | undefined, reason: string, ctx = listed()) {
-  expect(await writeReply(ctx, { client })).toEqual({ ...templateReply(ctx), source: "TEMPLATE" });
+  expect(await writeReply(ctx, { client })).toEqual({ ...templateReply(ctx), source: "TEMPLATE", reason });
   expect(warn.mock.calls).toEqual([["AI reply not used:", reason]]);
 }
 
@@ -237,7 +237,10 @@ describe("the request", () => {
       },
       leadType: "VEHICLE",
       shopper: { firstName: "Testy", message: "Does it have heated seats?" },
-      vehicle: { year: 2020, make: "Honda", model: "Civic", trim: "EX", mileage: 42100, status: "LISTED", listedPrice: 18995 },
+      vehicle: {
+        year: 2020, make: "Honda", model: "Civic", trim: "EX", mileage: 42100,
+        drivetrain: "FWD", transmission: "CVT", fuel: "Gasoline", exteriorColor: "Silver", status: "LISTED", listedPrice: 18995,
+      },
       similarVehicles: [
         { year: 2022, make: "Hyundai", model: "Elantra", trim: "SEL", mileage: 18900 },
         { year: 2015, make: "Nissan", model: "Altima", trim: "S", mileage: 121500 },
@@ -485,6 +488,12 @@ describe("templateReply", () => {
     expect(alone.text).toContain("The 2020 Honda Civic EX has sold.");
     expect(guardReply(alone, { ...sold(), similar: [] })).toEqual({ ok: true });
     expect(templateReply(listed()).text).not.toContain("sold");
+  });
+
+  test("says that a listed car is listed, and at what price if it has one", () => {
+    expect(templateReply(listed()).text).toContain("\n\nThe 2020 Honda Civic EX is currently listed at $18,995.\n\n");
+    expect(templateReply(unpriced()).text).toContain("\n\nThe 2020 Honda Civic EX is currently listed.\n\n");
+    for (const ctx of [sold(), trade(), contact(), finance()]) expect(templateReply(ctx).text).not.toMatch(/is currently listed|\$/);
   });
 
   test("gives the mileage of similar cars that share a name with each other", () => {

@@ -6,6 +6,8 @@ import { CreditApp } from "@/components/forms/CreditApp/CreditApp";
 import { isPiiKeyReady } from "@/credit/crypto";
 import { currentDealer } from "@/dealers";
 import { telHref } from "@/dealers/format";
+import { vehicleTitle } from "@/inventory/format";
+import { getVehicle } from "@/inventory/query";
 import { formToken } from "@/leads/bot-check";
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -17,27 +19,34 @@ export async function generateMetadata(): Promise<Metadata> {
   };
 }
 
-// Each of these is a promise that the code in src/credit keeps. Change them together.
-const PROMISES = [
+type Props = { searchParams: Promise<{ car?: string | string[] }> };
+
+// Each of these is a promise that the code in src/credit keeps. Change them together. `kept` is what the lead
+// holds and the emails say.
+const promises = (kept: string) => [
   {
     icon: Lock,
     title: "Stored encrypted",
-    text: "Everything except your name, email address and phone number is encrypted before we save it, including the photo of your ID.",
+    text: `Everything except ${kept} is encrypted before we save it, including the photo of your ID.`,
   },
   {
     icon: MailX,
     title: "Kept out of email",
-    text: "Nothing from your application goes into our emails except your name, email address and phone number.",
+    text: `Nothing from your application goes into our emails except ${kept}.`,
   },
   {
     icon: CalendarX2,
     title: "Deleted after 90 days",
-    text: "After that we keep only your name, email address and phone number, and the fact that you applied.",
+    text: `After that we keep only ${kept}, and the fact that you applied.`,
   },
 ];
 
-export default async function FinancePage() {
+export default async function FinancePage({ searchParams }: Props) {
   const dealer = await currentDealer();
+  const { car: slug } = await searchParams;
+  const vehicle = typeof slug === "string" ? await getVehicle(dealer.slug, slug) : null;
+  const car = vehicle?.status === "LISTED" ? { id: vehicle.id, title: vehicleTitle(vehicle) } : undefined;
+  const kept = car ? "your name, email address, phone number and the car you chose" : "your name, email address and phone number";
   // The form says in `data-credit-stage` how far it is. On phones it comes first after the first step.
   return (
     <div className="group/page mx-auto grid max-w-7xl gap-x-16 gap-y-8 px-5 pt-8 pb-16 sm:px-8 lg:grid-cols-[5fr_7fr] lg:pt-12 lg:pb-24">
@@ -51,7 +60,7 @@ export default async function FinancePage() {
         <div className="max-lg:group-has-data-[credit-stage=later]/page:hidden max-lg:group-has-data-[credit-stage=sent]/page:hidden">
           <h2 className="mt-8 text-lg font-semibold tracking-tight max-lg:mt-6">What happens to your details</h2>
           <ul className="mt-4 max-w-md space-y-4 max-lg:space-y-3">
-            {PROMISES.map(({ icon: Icon, title, text }) => (
+            {promises(kept).map(({ icon: Icon, title, text }) => (
               <li key={title} className="flex gap-3">
                 <Icon aria-hidden className="mt-0.5 size-5 shrink-0 text-ink-2" strokeWidth={1.5} />
                 <p className="text-pretty text-ink-2">
@@ -70,6 +79,7 @@ export default async function FinancePage() {
               dealerName={dealer.name}
               phone={dealer.phone}
               timeZone={dealer.timeZone}
+              car={car}
               formToken={formToken(dealer.slug)}
               fallback={
                 <>

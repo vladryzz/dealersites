@@ -265,6 +265,15 @@ test("a field with an error is in view with its label, below the header", async 
   expect(label.y).toBeGreaterThanOrEqual(header.y + header.height);
 });
 
+test("the way back from a car keeps the search", async ({ page }) => {
+  await page.goto("/?q=civic");
+  await cards(page).getByRole("link", { name: /Honda Civic/ }).first().click();
+  await expect(page).toHaveURL(/\/cars\/.+\?q=civic$/);
+  await page.getByRole("link", { name: "All vehicles" }).click();
+  await expect(page).toHaveURL("/?q=civic#cars");
+  await expect(page.getByRole("searchbox")).toHaveValue("civic");
+});
+
 test("the menu marks the page that is open", async ({ page }) => {
   const current = page.getByRole("banner").locator("nav:visible [aria-current]");
   await page.goto("/finance");

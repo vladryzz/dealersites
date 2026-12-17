@@ -1,6 +1,6 @@
 import { prisma } from "@/db/client";
 import { takeLock } from "@/db/lock";
-import type { VehicleInput } from "./feed";
+import { DUPLICATE, type SkippedRow, type VehicleInput } from "./feed";
 
 export type ImportResult = { ok: boolean; added: number; updated: number; sold: number; error?: string };
 
@@ -21,6 +21,20 @@ function changed(existing: VehicleInput & { status: string }, next: VehicleInput
     COMPARED.some((k) => existing[k] !== next[k]) ||
     existing.photos.join("|") !== next.photos.join("|")
   );
+}
+
+/** So many skipped rows are kept, for the owner's page. */
+const MAX_SKIPPED_ROWS = 50;
+
+/** What the cars of a file lack, for its ImportRun. */
+function gapsOf(rows: VehicleInput[], skipped: SkippedRow[]) {
+  return {
+    skipped: skipped.filter(({ reason }) => reason !== DUPLICATE).length,
+    skippedRows: skipped.slice(0, MAX_SKIPPED_ROWS).map(({ line, reason, vin = null }) => ({ line, reason, vin })),
+    noPrice: rows.filter(({ price }) => price === 0).length,
+    noMileage: rows.filter(({ mileage }) => mileage === 0).length,
+    noPhoto: rows.filter(({ photos }) => photos.length === 0).length,
+  };
 }
 
 class Rejected extends Error {}
@@ -51,14 +65,15 @@ export async function recordFailedImport(dealerSlug: string, error: string, star
 /**
  * Applies a feed to one dealer's inventory in a single transaction and records an ImportRun.
  * A feed with no rows, or fewer than half the currently listed count, is rejected and nothing changes.
- * Listed cars missing from the feed become SOLD, except `preserveVins` (cars whose row was
- * skipped but whose VIN was readable, so they are probably still on the lot).
+ * Listed cars missing from the feed become SOLD, except those whose row was `skipped` but whose VIN was
+ * readable: they are probably still on the lot. They keep everything but their price, which is the row's if it
+ * can be read and "Call for price" if not: we must not go on asking an old one.
  * `fileChangedAt`: when the feed's file was last written, to notice one that has stopped coming.
  */
 export async function importInventory(
   dealerSlug: string,
   rows: VehicleInput[],
-  preserveVins: string[] = [],
+  skipped: SkippedRow[] = [],
   fileChangedAt: Date | null = null,
 ): Promise<ImportResult> {
   const startedAt = new Date();
@@ -82,7 +97,7 @@ export async function importInventory(
         const now = new Date();
         const byVin = new Map(existing.map((v) => [v.vin, v]));
         const feedVins = new Set(rows.map((r) => r.vin));
-        const keep = new Set(preserveVins);
+        const keep = new Map(skipped.flatMap(({ vin, price = 0 }) => (vin && !feedVins.has(vin) ? [[vin, price]] : [])));
         let added = 0;
         let updated = 0;
 
@@ -103,6 +118,13 @@ export async function importInventory(
           });
         }
 
+        for (const { id, vin, status, price } of existing) {
+          const readable = keep.get(vin);
+          if (status !== "LISTED" || readable === undefined || readable === price) continue;
+          await tx.vehicle.update({ where: { id }, data: { price: readable } });
+          updated++;
+        }
+
         const toSell = existing.filter((v) => v.status === "LISTED" && !feedVins.has(v.vin) && !keep.has(v.vin));
         if (toSell.length) {
           await tx.vehicle.updateMany({
@@ -113,7 +135,7 @@ export async function importInventory(
 
         const ok = { ok: true, added, updated, sold: toSell.length };
         await tx.importRun.create({
-          data: { dealerSlug, startedAt, fileChangedAt, finishedAt: new Date(), ok: true, rows: rows.length, added, updated, sold: toSell.length },
+          data: { dealerSlug, startedAt, fileChangedAt, finishedAt: new Date(), ok: true, rows: rows.length, added, updated, sold: toSell.length, ...gapsOf(rows, skipped) },
         });
         return ok;
       },

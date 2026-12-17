@@ -92,6 +92,16 @@ describe("listVehicles", () => {
     expect(vinsOf(await listVehicles(SLUG, {}))).toEqual(["NEW", "MID", "OLD"]);
   });
 
+  test("cars of one import come by model year, then by mileage, with an unknown one last", async () => {
+    const firstSeenAt = daysAgo(2);
+    await add("A", { firstSeenAt, year: 2015, mileage: 10 });
+    await add("B", { firstSeenAt, year: 2021, mileage: 0 });
+    await add("C", { firstSeenAt, year: 2021, mileage: 50_000 });
+    await add("D", { firstSeenAt, year: 2021, mileage: 20_000 });
+    await add("E", { firstSeenAt: daysAgo(1), year: 2001, mileage: 200_000 });
+    expect(vinsOf(await listVehicles(SLUG, {}))).toEqual(["E", "D", "C", "B", "A"]);
+  });
+
   test("equal prices fall back to newest first", async () => {
     await add("OLD", { firstSeenAt: daysAgo(9) });
     await add("NEW", { firstSeenAt: daysAgo(1) });

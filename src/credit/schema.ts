@@ -36,6 +36,8 @@ export type CreditAppInput = {
   downPayment: string;
   ssn: string;
   trade?: { year: string; make: string; model: string; mileage: string };
+  /** The car whose page led here. It is stored with the lead, not with the encrypted details. */
+  vehicleId?: string;
   /** The wording that was on the page when the visitor ticked its box. Missing if it isn't ticked. */
   authorization?: string;
 };

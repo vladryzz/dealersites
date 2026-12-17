@@ -23,12 +23,10 @@ export async function GET(request: NextRequest) {
   for (const dealer of allDealers()) {
     const startedAt = new Date();
     try {
-      const { feedPath, fieldMap } = dealer.dealercenter;
+      const { feedPath, fieldMap, photoSeparator } = dealer.dealercenter;
       const { text, changedAt } = await getFeedFile(feedPath);
-      const { rows, skipped } = parseFeed(text, fieldMap);
-      // A row we could not use but whose VIN we could read is still on the lot: don't mark it sold.
-      const preserve = skipped.flatMap((s) => (s.vin ? [s.vin] : []));
-      const result = await importInventory(dealer.slug, rows, preserve, changedAt);
+      const { rows, skipped } = parseFeed(text, fieldMap, photoSeparator);
+      const result = await importInventory(dealer.slug, rows, skipped, changedAt);
       dealers.push({ dealer: dealer.slug, ...result, skipped: skipped.length });
     } catch (e) {
       // Missing file, unreadable CSV, missing column. Other dealers carry on.

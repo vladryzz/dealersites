@@ -141,6 +141,8 @@ model Lead {
   createdAt         DateTime         @default(now())
   replyStatus       StepStatus       @default(PENDING)
   replySource       ReplySource?
+  /// Why the dealer's template was used and not Claude's reply: a short code like "guard_number" or "off".
+  replyReason       String?
   replySentAt       DateTime?
   adfStatus         StepStatus       @default(PENDING)
   dealerAlertStatus StepStatus       @default(PENDING)
@@ -348,6 +350,14 @@ model ImportRun {
   updated    Int
   sold       Int
   error      String?
+  /// Rows of the file that could not be used. Null: the run failed, or is from before this was counted.
+  skipped     Int?
+  /// The first 50 of them, and of rows whose car came again further down: [{ line, reason, vin }].
+  skippedRows Json?
+  /// Cars without a price, mileage or photo that we can use.
+  noPrice     Int?
+  noMileage   Int?
+  noPhoto     Int?
 
   @@index([dealerSlug, startedAt])
 }

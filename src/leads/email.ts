@@ -26,11 +26,14 @@ export class EmailFailure extends Error {
   readonly retryNow: boolean;
   /** The provider may have accepted the email all the same. */
   readonly mayHaveGone: boolean;
+  /** Too many requests at once, so the other try should come a moment later. */
+  readonly isBusy: boolean;
 
-  constructor(readonly reason: string, { retryNow = false, mayHaveGone = false } = {}) {
+  constructor(readonly reason: string, { retryNow = false, mayHaveGone = false, isBusy = false } = {}) {
     super(reason);
     this.retryNow = retryNow;
     this.mayHaveGone = mayHaveGone;
+    this.isBusy = isBusy;
   }
 }
 
@@ -68,7 +71,7 @@ const throughResend =
     const { status } = response;
     // Only the status: the body can quote an address.
     if (status >= 500) throw new EmailFailure(`resend_${status}`, { retryNow: true, mayHaveGone: true });
-    if (status === 429) throw new EmailFailure("resend_429", { retryNow: true });
+    if (status === 429) throw new EmailFailure("resend_429", { retryNow: true, isBusy: true });
     // 409: an email with this key is being sent, or was sent with another text.
     if (!response.ok) throw new EmailFailure(`resend_${status}`, { mayHaveGone: status === 409 });
 
@@ -172,7 +175,7 @@ export async function sendEmail(message: EmailMessage): Promise<{ id: string }> 
   try {
     return await withTimeout(
       EMAIL_TIMEOUT_MS,
-      () => new EmailFailure("timeout", { mayHaveGone: true }),
+      () => new EmailFailure("timeout", { retryNow: true, mayHaveGone: true }),
       (signal) => transport({ ...message, to, replyTo }, signal),
     );
   } catch (error) {

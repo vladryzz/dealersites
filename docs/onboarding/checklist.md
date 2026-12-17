@@ -103,7 +103,8 @@ down.
 *Waiting for it:* step 15.
 
 **15. Switch the domain** (whoever has its password, the dealer or you; T12). Choose a day when the dealer is
-closed. Change only the lines on Claude's list from step 14.
+closed, and only after every kind of form showed up in DealerCenter in step 12, also those without a car. Change only
+the lines on Claude's list from step 14.
 **Leave every line called MX or TXT alone**: the dealer's email depends on them.
 *It worked when* the domain shows the new website on your phone with Wi-Fi off, with `www.` and without, and three old
 links from Google lead to a page that fits. Send one last test form, then tell the dealer.
@@ -145,10 +146,12 @@ Otherwise the website takes you for a robot: the lead shows as "Held", and nothi
 Then check:
 
 - ☐ The first reply uses the first name you typed. If it starts with "Hi there", the AI didn't write it: ask Claude why.
-- ☐ On your page at `app.`, "Answered in 30 s" is 100%.
+- ☐ On your page at `app.`, "Answered in 30 s" is 100%, before you send the three to `bounced+`: those count as not
+  answered. "Typical reply" says how many Claude wrote.
 - ☐ The dealer got an email for each lead, and not in the spam folder. None shows the Social Security number.
 - ☐ The dealer sees each lead in DealerCenter with name, email, phone and message. Look closely at "Contact" and
-  "Financing": they have no car, and DealerCenter may treat them differently.
+  "Financing": they have no car, and the rules for such emails (ADF) ask for one, so DealerCenter may drop them
+  without a word. **If one is missing there, don't do step 15** before DealerCenter has said what to send instead.
 - ☐ The dealer can open the credit application at `app.`, with its photo.
 - ☐ On the iPhone the menu, the photos of a car and the phone number all work.
 
@@ -277,10 +280,12 @@ them.
 
 With the real sample file: set `companyId`, `leadEmail`, `feedPath` and every name in `fieldMap`. Add the sample,
 without personal details, to `tests/fixtures` and to the feed's tests. Check that it has a header row, one dealer only,
-and photo addresses separated by `|`. Photos are shown as they come and aren't made smaller: below about 1,200 pixels
-wide they look soft, and at several megabytes each they are slow on a phone.
+and what separates the photo addresses: that goes into `photoSeparator`, such as `"|"` or `","`. After the first
+import, open the dealer at `/admin`: the list of imports says how many rows were skipped and why, and how many cars
+have no price, mileage or photo. Photos are shown as they come and aren't made smaller: below about 1,200 pixels wide
+they look soft, and at several megabytes each they are slow on a phone.
 
-**T7. The AI's judgment.** `pnpm check:replies` without `--yes` only prints the number of calls: 249. With the real key
+**T7. The AI's judgment.** `pnpm check:replies` without `--yes` only prints the number of calls: 250. With the real key
 they cost an estimated $2 to $5 at [$4 per million tokens in and $20
 out](https://platform.claude.com/docs/en/about-claude/pricing):
 
@@ -293,11 +298,24 @@ shoppers get the standard reply. In the Claude Console, set a [monthly
 limit](https://platform.claude.com/docs/en/api/rate-limits) well above what you expect. When it is reached, or the
 credit runs out, shoppers get the standard reply.
 
+Then see how long whole replies take. The same command with `--whole` in front of `--yes` writes 46 replies the way a
+lead would, for an estimated $1 to $2:
+
+```bash
+( read -rs "ANTHROPIC_API_KEY?Paste the key: "; export ANTHROPIC_API_KEY; pnpm check:replies --whole --yes )
+```
+
+It gives the time of each call, the share of standard replies, and why they were sent. Claude stops writing after 10
+seconds and reviewing after 6. The first call of each kind is listed apart, because Claude may have to prepare the
+shape of the answer then, and again after some time without one. If the first calls are much slower than the others, or
+close to those limits, the first shopper after a quiet night gets the standard reply: tell Claude, which can then have
+the program ask once in a while. More than one standard reply in ten needs a look before the launch.
+
 **T8. First deployment.**
 
 1. Complete `src/dealers/<slug>.ts`: nothing left as `TODO_FROM_OWNER`, and the dealer has confirmed everything marked
-   "OWNER REVIEW". Opening hours, phone and address also stand in `about` and `faq`. The header shows the dealer's name
-   as text; `brand.logoUrl` isn't used yet, so a real logo needs a small change to the program. Both of these are
+   "OWNER REVIEW". In `about` and `faq`, write `{hours}`, `{phone}`, `{address}` and `{dealerName}`, and the website
+   puts in the dealer's own. The header shows the dealer's name as text; `brand.logoUrl` isn't used yet, so a real logo needs a small change to the program. Both of these are
    optional: `brand.accent` (a color for the main buttons, which are black without it) and the video below.
 
    **A video for the home page** (`heroVideo`). Ask the dealer for 10 to 20 seconds of their lot or a car, filmed
@@ -318,10 +336,14 @@ credit runs out, shoppers get the standard reply.
 6. `https://app.<platform domain>/api/health` must answer 200 within a few minutes.
 7. Now the owner makes their own login (T9) and opens `/admin`. One notice is normal there: "Waiting for the first run",
    until the daily clean-up has run for the first time, at 9:00 UTC. The headline says "Not everything has started yet"
-   until then. Anything else needs a look.
-8. Leave the website alone for a quarter of an hour, then open a car and send a form. Do it three times. The first
+   until then. "Checking your address" is normal too: within minutes the owner gets the email "Alerts now go to this
+   address", and about an hour later the notice is gone. If the email doesn't come, look in the spam folder first.
+   Anything else needs a look.
+8. Tell the dealer that three tests are coming: each one sends them an email and goes to DealerCenter. Leave the website
+   alone for a quarter of an hour, then open a car and send a form. Do it three times. The first
    connection to the database is the slow one, and the program waits only a few seconds for it. If a page fails or a form
-   asks to be sent again, look for database timeouts in Vercel's log, and solve that before the test leads.
+   asks to be sent again, look for database timeouts in Vercel's log, and solve that before the test leads. Then wait an
+   hour before step 12, or use another email address there: more than five forms an hour with one address are "Held".
 9. Set up the firewall (T11).
 
 The jobs need the Pro plan: on Hobby they run [once a day at most](https://vercel.com/docs/cron-jobs/usage-and-pricing).
@@ -351,10 +373,11 @@ forms and logins work without it ([README](../../README.md#held-leads)).
 **T12. The dealer's domain.**
 
 1. In step 14: collect the old website's addresses from its `/sitemap.xml`, its menu and a Google search for
-   `site:<domain>`. Enter them in `redirects`, old path to new path, such as `"/inventory.aspx": "/"`. Copy each old one
-   exactly as the browser's address bar shows it, signs like `%20` included, but from the first `/` after the domain and
-   without what follows a `?`. Upper and lower case and a slash at the end don't matter. The build refuses full
-   addresses and old addresses that lead to each other in a circle. Try each one at the test address.
+   `site:<domain>`. Enter them in `redirects`, old path to new path, such as `"/inventory.aspx": "/"`. Copy each old
+   one exactly as the browser's address bar shows it, signs like `%20` included, but from the first `/` after the
+   domain and without what follows a `?`. Upper and lower case and a slash at the end don't matter. The build refuses
+   full addresses, the same old address twice, and old addresses that lead to each other in a circle. Try each one at
+   the test address.
 2. In step 14: read the screenshot of the DNS settings, and write the owner a list of the lines to change.
    - An **MX** line that names the domain itself, or another name whose line changes, would take the dealer's email along.
      Give the mail server a name of its own first, with whoever runs that email.

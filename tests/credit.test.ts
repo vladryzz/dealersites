@@ -357,6 +357,45 @@ describe("what is stored", () => {
   });
 });
 
+describe("the car whose page led to the application", () => {
+  const addCar = (vin = "TESTVIN0000000001", dealerSlug = "aamotorpdx") =>
+    prisma.vehicle.create({
+      data: { dealerSlug, vin, stockNumber: "S1", year: 2020, make: "Honda", model: "Civic", price: 18995, mileage: 42100, bodyType: "CAR" },
+    });
+
+  test("is stored with the lead, and named in the ADF and the alert but not in the reply", async () => {
+    vi.stubEnv("AI_REPLIES", "off");
+    vi.stubEnv("PLATFORM_SENDING_DOMAIN", "platform.example.com");
+    vi.stubEnv("EMAIL_TRANSPORT", "file"); // only for PLACEHOLDER_EMAIL
+    vi.stubEnv("PLACEHOLDER_EMAIL", "dealer@example.com");
+    const provider = new FakeProvider();
+    setEmailTransport(provider.send);
+    const { id } = await addCar();
+    const lead = await submitted(application({ vehicleId: id }));
+    expect(lead.vehicleId).toBe(id);
+    await processLead(lead.id);
+    expect(provider.step("adf").text).toContain("<vin>TESTVIN0000000001</vin>");
+    expect(provider.step("alert").text).toContain("2020 Honda Civic");
+    expect(provider.step("reply").text).not.toContain("Civic");
+    setEmailTransport(null);
+  });
+
+  test("one that doesn't exist, isn't this dealer's or isn't an id never stops an application", async () => {
+    const other = await addCar("TESTVIN0000000002", "other");
+    for (const vehicleId of [other.id, "gone", "", "../x", "x".repeat(65), 5, { contains: "" }]) {
+      expect((await submitted(application({ vehicleId: vehicleId as string }))).vehicleId, String(vehicleId)).toBeNull();
+    }
+  });
+
+  test("the same application for another car is another one", async () => {
+    const [one, two] = [await addCar(), await addCar("TESTVIN0000000002")];
+    const input = application({ vehicleId: one.id });
+    expect((await submitted(input)).id).toBe((await submitted(input)).id);
+    expect((await submitted({ ...input, vehicleId: two.id })).vehicleId).toBe(two.id);
+    expect(await prisma.lead.count()).toBe(2);
+  });
+});
+
 describe("sending it more than once", () => {
   test("an exact resend returns the same lead, also with a scan, and keeps no second upload", async () => {
     const input = application({ idScan: scans.jpeg() });

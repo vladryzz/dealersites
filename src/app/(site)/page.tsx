@@ -11,9 +11,11 @@ import { countsByType, listVehicles } from "@/inventory/query";
 type Props = { searchParams: Promise<{ type?: string | string[]; sort?: string | string[]; q?: string | string[] }> };
 
 export async function generateMetadata(): Promise<Metadata> {
-  const { city, state } = (await currentDealer()).address;
+  const { name, phone, tagline, address } = await currentDealer();
+  const title = `Used cars, trucks and SUVs in ${address.city}, ${address.state}`;
   return {
-    title: `Used cars, trucks and SUVs in ${city}, ${state}`,
+    title,
+    description: `${title}, at ${name}. ${tagline} Call ${phone}.`,
     alternates: { canonical: "/" }, // filtered and sorted views are the same page to search engines
   };
 }
