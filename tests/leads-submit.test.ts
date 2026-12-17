@@ -132,6 +132,20 @@ describe("submitLead stores a lead", () => {
     });
   });
 
+  test.each([
+    ["ssn 21909 9999", "ssn [number removed]"],
+    ["My SSN is 219-09-9999, DOB 7/23/1984", "My SSN is [number removed], [date removed]"],
+    ["ssn ２１９ ０９ ９９９９", "ssn [number removed]"],
+  ])("what someone shouldn't have typed is gone before it is saved: %j", async (message, kept) => {
+    const input = lead({ message });
+    const saved = await store(input);
+    expect(saved.message).toBe(kept);
+    expect(JSON.stringify(await prisma.lead.findMany())).not.toMatch(/9999|1984|９/);
+    // The same form again is still the same lead, and a corrected one isn't.
+    expect((await store(input)).id).toBe(saved.id);
+    expect((await store({ ...input, message: `${message}!` })).id).not.toBe(saved.id);
+  });
+
   test("car details on a contact lead are ignored", async () => {
     expect((await store(lead({ trade }))).tradeInfo).toBeNull();
   });

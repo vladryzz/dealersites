@@ -1,8 +1,10 @@
 import { afterAll, afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { prisma } from "@/db/client";
 import type { User } from "@/generated/prisma/client";
+import { TEST_KEY } from "./helpers/credit";
 import { resetDb } from "./helpers/db";
 import { consoleOf, fakeRequest, nextHeaders, outcome } from "./helpers/request";
+import type { SetupState } from "@/auth/sign-in";
 
 const compared = vi.hoisted(() => vi.fn());
 vi.mock("next/headers", () => nextHeaders());
@@ -22,9 +24,14 @@ const { canSeeDealer, currentUser, dealerScope, login, logout, requireUser } = a
 const { passwordProblem } = await import("@/auth/password");
 const { safeReturnPath } = await import("@/auth/return-path");
 const { saveUser } = await import("@/auth/users");
-const { signIn } = await import("@/auth/sign-in");
-const { ATTEMPT_LIMITS, startAttempt, WINDOW_MS } = await import("@/auth/limit");
+const { enterPortal, setUpApp, signIn, signInWithCode } = await import("@/auth/sign-in");
+const { confirmSetup, enterCode, finishSetup, loginStage } = await import("@/auth/second-step");
+const { signInFully } = await import("./helpers/login");
+const { currentCode, giveApp } = await import("./helpers/authenticator");
+const { ATTEMPT_LIMITS, CODE_LIMITS, startAttempt, WINDOW_MS } = await import("@/auth/limit");
 const { default: LoginPage } = await import("@/app/(platform)/login/page");
+const { default: CodePage } = await import("@/app/(platform)/login/code/page");
+const { default: SetupPage } = await import("@/app/(platform)/login/setup/page");
 const { POST: logoutRoute } = await import("@/app/(platform)/logout/route");
 
 const DEALER = { email: "pat@dealer.example", password: "quiet-harbor-52", role: "DEALER" as const, dealerSlug: "aamotorpdx" };
@@ -72,6 +79,8 @@ describe("login", () => {
   test("the right password signs in, whatever the case and spaces of the email", async () => {
     expect(await currentUser()).toBeNull();
     expect(await tryTo("  PAT@Dealer.Example ", DEALER.password)).toBe("in");
+    expect(await currentUser()).toBeNull(); // the second step is still to come
+    expect(await signInFully("  PAT@Dealer.Example ", DEALER.password)).toBe(true);
     expect(await currentUser()).toEqual({ id: expect.any(String), email: DEALER.email, role: "DEALER", dealerSlug: "aamotorpdx" });
   });
 
@@ -106,8 +115,13 @@ describe("login", () => {
     for (const [mode, secure] of [["development", false], ["production", true]] as const) {
       vi.stubEnv("NODE_ENV", mode);
       fakeRequest.cookies.clear();
+      vi.stubEnv("PII_ENCRYPTION_KEY", TEST_KEY);
       expect(await tryTo(DEALER.email, DEALER.password)).toBe("in");
+      expect([...fakeRequest.cookies.keys()]).toEqual([secure ? "__Host-login" : "login"]);
+      const half = [...fakeRequest.cookies];
+      expect(await signInFully(DEALER.email, DEALER.password)).toBe(true);
       expect(fakeRequest.cookies.size).toBe(2);
+      for (const [name, cookie] of half) fakeRequest.cookies.set(name, cookie);
       for (const [name, { value, options }] of fakeRequest.cookies) {
         expect(options).toMatchObject({ httpOnly: true, secure, sameSite: "lax", path: "/" });
         expect(options).not.toHaveProperty("domain");
@@ -119,7 +133,7 @@ describe("login", () => {
   });
 
   test("a session ends after 8 hours even if the browser keeps the cookie", async () => {
-    await login(DEALER.email, DEALER.password);
+    await signInFully(DEALER.email, DEALER.password);
     const start = Date.now();
     vi.useFakeTimers({ toFake: ["Date"], now: start + 7.9 * 60 * 60 * 1000 });
     expect(await currentUser()).not.toBeNull();
@@ -128,7 +142,7 @@ describe("login", () => {
   });
 
   test("the cookie that marks a known browser is no session", async () => {
-    await login(DEALER.email, DEALER.password);
+    await signInFully(DEALER.email, DEALER.password);
     const browser = fakeRequest.cookies.get("browser")!;
     fakeRequest.cookies.set("session", browser);
     expect(await currentUser()).toBeNull();
@@ -176,7 +190,7 @@ describe("login limits", () => {
   });
 
   test("many addresses together are limited too, but a browser the dealer used before still gets in", async () => {
-    expect(await tryTo(DEALER.email, DEALER.password)).toBe("in");
+    expect(await signInFully(DEALER.email, DEALER.password)).toBe(true);
     await logout();
     const ownBrowser = new Map(fakeRequest.cookies);
     expect([...ownBrowser.keys()]).toEqual(["browser"]);
@@ -195,7 +209,7 @@ describe("login limits", () => {
 
   test("a known browser is limited as well, and is known for its own account only", async () => {
     await saveUser(OWNER);
-    await login(OWNER.email, OWNER.password);
+    await signInFully(OWNER.email, OWNER.password);
     await failTimes(ATTEMPT_LIMITS.accountAndAddress); // the owner's browser, guessing at the dealer's account
     expect(await tryTo(DEALER.email, DEALER.password)).toBe("blocked");
     await failTimes(ATTEMPT_LIMITS.knownBrowser, OWNER.email);
@@ -285,7 +299,7 @@ describe("login limits", () => {
 
 describe("sessions", () => {
   const update = (data: object) => prisma.user.update({ where: { email: DEALER.email }, data });
-  beforeEach(() => login(DEALER.email, DEALER.password));
+  beforeEach(() => signInFully(DEALER.email, DEALER.password));
 
   test("a removed user is out at once", async () => {
     await prisma.user.delete({ where: { email: DEALER.email } });
@@ -324,11 +338,11 @@ describe("logout", () => {
   const session = "session";
   test("ends the session on the server: a copied cookie is dead, on every device, and nobody else is signed out", async () => {
     await saveUser(OWNER);
-    await login(OWNER.email, OWNER.password);
+    await signInFully(OWNER.email, OWNER.password);
     const owner = fakeRequest.cookies.get(session)!;
-    await login(DEALER.email, DEALER.password);
+    await signInFully(DEALER.email, DEALER.password);
     const copy = fakeRequest.cookies.get(session)!;
-    await login(DEALER.email, DEALER.password); // another device
+    await signInFully(DEALER.email, DEALER.password); // another device
     await logout();
     expect(fakeRequest.cookies.has(session)).toBe(false);
     fakeRequest.cookies.set(session, copy);
@@ -336,15 +350,15 @@ describe("logout", () => {
     fakeRequest.cookies.set(session, owner);
     expect(await currentUser()).toMatchObject({ role: "OWNER" });
     fakeRequest.cookies.delete(session);
-    expect(await tryTo(DEALER.email, DEALER.password)).toBe("in");
+    expect(await signInFully(DEALER.email, DEALER.password)).toBe(true);
     expect(await currentUser()).toMatchObject({ role: "DEALER" });
   });
 
   test("a dead cookie can't sign anybody out", async () => {
-    await login(DEALER.email, DEALER.password);
+    await signInFully(DEALER.email, DEALER.password);
     const copy = fakeRequest.cookies.get(session)!;
     await logout();
-    await login(DEALER.email, DEALER.password);
+    await signInFully(DEALER.email, DEALER.password);
     const fresh = fakeRequest.cookies.get(session)!;
     fakeRequest.cookies.set(session, copy);
     await logout();
@@ -353,7 +367,7 @@ describe("logout", () => {
   });
 
   test("when the database is down the cookie goes all the same, and only a code is logged", async () => {
-    await login(DEALER.email, DEALER.password);
+    await signInFully(DEALER.email, DEALER.password);
     vi.spyOn(prisma.user, "updateMany").mockRejectedValueOnce(Object.assign(new Error(`secret ${DEALER.email}`), { code: "P1001" }));
     const output = await consoleOf(() => logout());
     vi.restoreAllMocks();
@@ -370,13 +384,13 @@ describe("access", () => {
   });
 
   test("a DEALER gets a 404 where an OWNER is needed", async () => {
-    await login(DEALER.email, DEALER.password);
+    await signInFully(DEALER.email, DEALER.password);
     expect(await outcome(() => requireUser("OWNER"))).toBe(404);
     expect(await outcome(() => requireUser())).toBeNull();
   });
 
   test("away from the platform host there is no user and no login", async () => {
-    await login(DEALER.email, DEALER.password);
+    await signInFully(DEALER.email, DEALER.password);
     fakeRequest.headers = new Headers({ "x-dealer-slug": "aamotorpdx" });
     expect(await currentUser()).toBeNull();
     expect(await outcome(() => requireUser())).toBe(404);
@@ -396,22 +410,32 @@ describe("access", () => {
 });
 
 describe("after login", () => {
-  const signedInTo = (fields: Record<string, string>) => outcome(() => signIn({}, form(fields)));
+  /** Where both steps lead. */
+  async function signedInTo(fields: { email: string; password: string; next: string }) {
+    await giveApp(await prisma.user.findUniqueOrThrow({ where: { email: fields.email } }));
+    const codePage = new URL(String(await outcome(() => signIn({}, form(fields)))), "https://app.platform.example.com");
+    expect(codePage.pathname).toBe("/login/code");
+    return outcome(() => signInWithCode({}, form({ code: currentCode(), next: codePage.searchParams.get("next")! })));
+  }
 
   test("back to the lead that was asked for, or the start page of the role", async () => {
     await saveUser(OWNER);
-    expect(await signedInTo({ ...DEALER, next: PORTAL_LEAD })).toBe(PORTAL_LEAD);
-    expect(await signedInTo({ ...DEALER, next: "/admin" })).toBe("/portal");
-    expect(await signedInTo({ ...DEALER, next: "" })).toBe("/portal");
-    expect(await signedInTo({ ...OWNER, next: "" })).toBe("/admin");
-    expect(await signedInTo({ ...OWNER, next: "/admin/dealers/aamotorpdx?before=abc" })).toBe("/admin/dealers/aamotorpdx?before=abc");
+    const { email, password } = DEALER;
+    expect(await signedInTo({ email, password, next: PORTAL_LEAD })).toBe(PORTAL_LEAD);
+    expect(await signedInTo({ email, password, next: "/admin" })).toBe("/portal");
+    expect(await signedInTo({ email, password, next: "" })).toBe("/portal");
+    const owner = { email: OWNER.email, password: OWNER.password };
+    expect(await signedInTo({ ...owner, next: "" })).toBe("/admin");
+    expect(await signedInTo({ ...owner, next: "/admin/dealers/aamotorpdx?before=abc" })).toBe("/admin/dealers/aamotorpdx?before=abc");
   });
 
-  test("somebody who is signed in already goes there too", async () => {
-    await login(DEALER.email, DEALER.password);
-    const opened = (next?: string | string[]) => outcome(() => LoginPage({ searchParams: Promise.resolve({ next }) }));
-    expect(await opened(PORTAL_LEAD)).toBe(PORTAL_LEAD);
-    for (const next of ["/admin", "https://evil.example", [PORTAL_LEAD, "//evil.example"], undefined]) expect(await opened(next)).toBe("/portal");
+  test("somebody who is signed in already goes there too, from each page of the login", async () => {
+    await signInFully(DEALER.email, DEALER.password);
+    for (const Page of [LoginPage, CodePage, SetupPage]) {
+      const opened = (next?: string | string[]) => outcome(() => Page({ searchParams: Promise.resolve({ next }) }));
+      expect(await opened(PORTAL_LEAD)).toBe(PORTAL_LEAD);
+      for (const next of ["/admin", "https://evil.example", [PORTAL_LEAD, "//evil.example"], undefined]) expect(await opened(next)).toBe("/portal");
+    }
   });
 
   test.each([
@@ -419,6 +443,185 @@ describe("after login", () => {
     "javascript:alert(1)", "/portal\n//evil.example", "/portal@evil.example", "/portalevil", "/login", "/logout", "/%2f%2fevil.example", " /portal/x",
     "/portal/%2e%2e", undefined, 7,
   ])("never to %j", (next) => expect(safeReturnPath(next, "DEALER")).toBe("/portal"));
+});
+
+describe("second step", () => {
+  const pages = (next = PORTAL_LEAD) =>
+    Promise.all([CodePage, SetupPage].map((Page) => outcome(() => Page({ searchParams: Promise.resolve({ next }) }))));
+  const start = () => login(DEALER.email, DEALER.password);
+  const dealer = () => prisma.user.findUniqueOrThrow({ where: { email: DEALER.email } });
+  const events = async () => (await prisma.loginEvent.findMany({ orderBy: { at: "asc" } })).map(({ step, ok }) => `${step} ${ok}`);
+
+  test("at the next login everybody sets up an app first, before anything in the portal opens", async () => {
+    expect(await start()).toEqual({ ok: true, role: "DEALER", secondStep: "setup" });
+    expect(await currentUser()).toBeNull();
+    expect(await outcome(() => requireUser())).toBe("/login?next=%2Fportal");
+    expect(await pages()).toEqual([`/login/setup?next=${encodeURIComponent(PORTAL_LEAD)}`, null]);
+    const stage = await loginStage();
+    if (stage?.name !== "setup") throw new Error("no setup");
+    expect(JSON.stringify([...fakeRequest.cookies])).not.toContain(stage.secret);
+
+    expect(await confirmSetup(currentCode(stage.secret, 5))).toEqual({ ok: false, why: "wrong" });
+    expect((await dealer()).totpSetUpAt).toBeNull();
+    const answer = await setUpApp({}, form({ code: currentCode(stage.secret) }));
+    expect(new Set(answer.recoveryCodes).size).toBe(10);
+    // Still not in: first the codes are saved.
+    expect(await currentUser()).toBeNull();
+    expect(await outcome(() => enterPortal(form({ next: PORTAL_LEAD })))).toBe(PORTAL_LEAD);
+    expect(await currentUser()).toMatchObject({ email: DEALER.email });
+    expect(await events()).toEqual(["PASSWORD true", "SETUP false", "SETUP true"]);
+
+    const user = await dealer();
+    const stored = JSON.stringify([user, await prisma.recoveryCode.findMany()]);
+    for (const secret of [stage.secret, ...answer.recoveryCodes!]) expect(stored).not.toContain(secret);
+    await logout();
+    expect(await start()).toEqual({ ok: true, role: "DEALER", secondStep: "code" });
+    expect((await pages())[0]).toBeNull();
+  });
+
+  test("the recovery codes are shown once; a page that was loaded again can only make new ones", async () => {
+    await start();
+    const stage = await loginStage();
+    const { recoveryCodes: first } = (await setUpApp({}, form({ code: currentCode(stage!.name === "setup" ? stage!.secret : "") }))) as Required<SetupState>;
+    expect((await loginStage())!.name).toBe("recovery");
+    const { recoveryCodes: second } = (await setUpApp({}, form({ what: "codes" }))) as Required<SetupState>;
+    expect(second.some((code) => first.includes(code))).toBe(false);
+    await finishSetup();
+    // Later nobody can make any without both steps done just now.
+    expect((await setUpApp({}, form({ what: "codes" }))).recoveryCodes).toBeUndefined();
+    await start();
+    expect((await setUpApp({}, form({ what: "codes" }))).recoveryCodes).toBeUndefined();
+    expect(await enterCode(first[0], true)).toMatchObject({ ok: false, why: "wrong" });
+    expect(await enterCode(second[0], true)).toMatchObject({ ok: true });
+  });
+
+  test("of two who set up an app with the same password only the first gets in", async () => {
+    await start();
+    const late = new Map(fakeRequest.cookies);
+    await start();
+    const stage = await loginStage();
+    expect((await confirmSetup(currentCode(stage!.name === "setup" ? stage!.secret : ""))).ok).toBe(true);
+    for (const [name, cookie] of late) fakeRequest.cookies.set(name, cookie);
+    expect(await confirmSetup(currentCode())).toEqual({ ok: false, why: "expired" });
+    expect(await loginStage()).toBeNull();
+  });
+
+  test("a session without the second step doesn't count, nor does the cookie between the steps", async () => {
+    await giveApp(await dealer());
+    const { secretFor } = await import("@/auth/secret");
+    const { stampOf } = await import("@/auth/session");
+    const { sealData } = await import("iron-session");
+    const data = { userId: (await dealer()).id, stamp: stampOf(await dealer()) };
+    const seal = async (what: object) => ({ value: await sealData(what, { password: secretFor("session") }), options: {} });
+    fakeRequest.cookies.set("session", await seal(data));
+    expect(await currentUser()).toBeNull();
+    fakeRequest.cookies.set("session", await seal({ ...data, hasSecondStep: true }));
+    expect(await currentUser()).not.toBeNull();
+    fakeRequest.cookies.clear();
+    await start();
+    fakeRequest.cookies.set("session", fakeRequest.cookies.get("login")!);
+    expect(await currentUser()).toBeNull();
+  });
+
+  test("a code works once, also when it is sent twice at the same time, and no earlier one after it", async () => {
+    await giveApp(await dealer());
+    await start();
+    const half = fakeRequest.cookies.get("login")!;
+    const both = await Promise.all([enterCode(currentCode(), false), enterCode(currentCode(), false)]);
+    expect(both.filter(({ ok }) => ok)).toHaveLength(1);
+    fakeRequest.cookies.set("login", half);
+    expect(await enterCode(currentCode(), false)).toEqual({ ok: false, why: "wrong" });
+    expect(await enterCode(currentCode(undefined, -1), false)).toEqual({ ok: false, why: "wrong" });
+    expect((await enterCode(currentCode(undefined, 1), false)).ok).toBe(true);
+  });
+
+  test("a recovery code works once, whatever its case and dashes, and not for somebody else", async () => {
+    const { recoveryCodeHash } = await import("@/auth/totp");
+    const { id } = await giveApp(await dealer());
+    await prisma.recoveryCode.create({ data: { userId: id, codeHash: recoveryCodeHash(id, "abcd-efgh-2345-6722") } });
+    await start();
+    const answer = () => outcome(() => signInWithCode({}, form({ recovery: " ABCD efgh 2345 6722", next: "" })));
+    expect(await answer()).toBe("/portal");
+    await start();
+    expect((await signInWithCode({}, form({ recovery: "abcd-efgh-2345-6722" }))).error).toMatch(/used before/);
+    await saveUser(OWNER);
+    await giveApp(await prisma.user.findUniqueOrThrow({ where: { email: OWNER.email } }));
+    await prisma.recoveryCode.updateMany({ data: { usedAt: null } });
+    await login(OWNER.email, OWNER.password);
+    expect((await enterCode("abcd-efgh-2345-6722", true)).ok).toBe(false);
+  });
+
+  test("guessing codes is limited per account, however many addresses, and the right code doesn't help then", async () => {
+    await giveApp(await dealer());
+    for (let i = 0; i < CODE_LIMITS.account; i++) {
+      from(`198.51.100.${i}`);
+      await start();
+      expect(await enterCode("000000", false)).toMatchObject({ why: "wrong" });
+    }
+    from("198.51.100.200");
+    await start();
+    expect(await enterCode(currentCode(), false)).toMatchObject({ why: "blocked" });
+    expect(await enterCode("abcd-efgh-2345-6722", true)).toMatchObject({ why: "blocked" });
+    expect((await signInWithCode({}, form({ code: currentCode() }))).error).toMatch(/15 minutes/);
+  });
+
+  test("the password alone makes no browser a known one, and doesn't clear the count of wrong codes", async () => {
+    await giveApp(await dealer());
+    for (let i = 0; i < CODE_LIMITS.accountAndAddress; i++) {
+      await start();
+      expect([...fakeRequest.cookies.keys()]).toEqual(["login"]);
+      await enterCode("000000", false);
+    }
+    await start();
+    expect(await enterCode(currentCode(), false)).toMatchObject({ why: "blocked" });
+  });
+
+  test("between the steps there are 15 minutes (and one for clocks that differ), and a new password or a logout ends them", async () => {
+    await giveApp(await dealer());
+    const begin = Date.now();
+    await start();
+    vi.useFakeTimers({ toFake: ["Date"], now: begin + 14 * 60_000 });
+    expect((await loginStage())?.name).toBe("code");
+    vi.setSystemTime(begin + 17 * 60_000);
+    expect(await loginStage()).toBeNull();
+    expect(await pages("/portal")).toEqual(["/login?again&next=%2Fportal", "/login?again&next=%2Fportal"]);
+    await start();
+    await prisma.user.updateMany({ data: { sessionVersion: { increment: 1 } } });
+    expect(await enterCode(currentCode(), false)).toEqual({ ok: false, why: "expired" });
+  });
+
+  test("away from the platform host there is no second step either", async () => {
+    await giveApp(await dealer());
+    await start();
+    fakeRequest.headers = new Headers({ "x-dealer-slug": "aamotorpdx" });
+    expect(await loginStage()).toBeNull();
+    expect(await outcome(() => signInWithCode({}, form({ code: currentCode() })))).toBe(404);
+  });
+
+  test("every try is written down without what was typed, also for an unknown email", async () => {
+    await giveApp(await dealer());
+    await login("nobody@dealer.example", "wrong-password-1");
+    await login(DEALER.email, "wrong-password-1");
+    await start();
+    await enterCode("000000", false);
+    await enterCode(currentCode(), false);
+    expect(await events()).toEqual(["PASSWORD false", "PASSWORD false", "PASSWORD true", "CODE false", "CODE true"]);
+    const rows = await prisma.loginEvent.findMany({ orderBy: { at: "asc" } });
+    const { id } = await dealer();
+    expect(rows.map(({ userId }) => userId)).toEqual([null, id, id, id, id]);
+    expect(JSON.stringify(rows)).not.toMatch(/nobody|wrong-password|"000000"/);
+  });
+
+  test("without the encryption key nobody gets in, and only a code is logged", async () => {
+    vi.stubEnv("PII_ENCRYPTION_KEY", TEST_KEY);
+    await giveApp(await dealer());
+    vi.stubEnv("PII_ENCRYPTION_KEY", Buffer.alloc(32, 7).toString("base64"));
+    await start();
+    const output = await consoleOf(async () => {
+      expect((await signInWithCode({}, form({ code: currentCode() }))).error).toMatch(/right now/);
+    });
+    expect(output).toContain("unknown_key");
+  });
 });
 
 describe("saveUser", () => {

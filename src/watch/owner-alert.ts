@@ -10,6 +10,7 @@ import { formatMoment } from "@/portal/format";
 import { attentionOf, type Attention } from "./attention";
 import { jobStates, type JobName, type JobState } from "./jobs";
 import { ownerAddresses, ownerAddressMark } from "./owner-address";
+import { siteTroubles } from "./site";
 import { dealerOf, dealerTroubles, endingOf, isForImportJob, jobTroubles, type Ending, type Trouble } from "./troubles";
 
 // Tells the owner when something breaks, while it stays broken, and when it is over. A row per trouble holds
@@ -30,7 +31,7 @@ type Situation = { troubles: Trouble[]; importJob: JobState["state"]; dealers: M
 async function look(now: Date, ranNow?: JobName): Promise<Situation> {
   const jobs = (await jobStates(now)).filter(({ name }) => name !== ranNow);
   const importJob = jobs.find(({ name }) => name === "import-inventory")?.state ?? "ok";
-  const troubles = jobTroubles(jobs, now);
+  const troubles = [...jobTroubles(jobs, now), ...(await siteTroubles(now))];
   const dealers: Situation["dealers"] = new Map();
   for (const dealer of allDealers()) {
     try {
@@ -160,7 +161,7 @@ const PREFIXES: Partial<Record<News["kind"], string>> = { worse: "Worse: ", stil
 const NEW_ADDRESS = "Alerts now go to this address. We write here when something about the dealer websites breaks.";
 
 function buildNotice(news: News[], isNewAddress: boolean): { subject: string; text: string } {
-  const nameOf = (key: string) => (key.startsWith("jobs:") ? "All dealers" : (dealerOf(key)?.name ?? key.split(":")[0]));
+  const nameOf = (key: string) => (/^(?:jobs|all):/.test(key) ? "All dealers" : (dealerOf(key)?.name ?? key.split(":")[0]));
   const itemOf = ({ key, kind, since, what, todo }: News) =>
     [
       `${nameOf(key)}: ${what}`,

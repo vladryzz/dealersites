@@ -90,8 +90,9 @@ const confirmation = (page: Page) => main(page).getByText(CONFIRMATION);
 
 const stored = async () => {
   const app = await prisma.creditApp.findFirstOrThrow({ include: { lead: true } });
-  const owner = { dealerSlug: app.lead.dealerSlug, creditAppId: app.id };
-  return { app, owner, details: decryptPII<CreditAppDetails>(app.encrypted, { kind: "credit-app", ...owner }) };
+  const lead = app.lead!;
+  const owner = { dealerSlug: lead.dealerSlug, creditAppId: app.id };
+  return { app: { ...app, lead, leadId: lead.id }, owner, details: decryptPII<CreditAppDetails>(app.encrypted, { kind: "credit-app", ...owner }) };
 };
 
 const emptyScans = () => rm(SCANS, { recursive: true, force: true });
@@ -244,7 +245,7 @@ test("a large ID photo is shrunk, loses its name, can be checked and arrives enc
   await prisma.creditApp.update({ where: { id: app.id }, data: { purgeAfter: new Date(0) } });
   const purge = (secret: string) => page.request.get("/api/cron/purge-pii", { headers: { authorization: `Bearer ${secret}` } });
   expect((await purge("wrong")).status()).toBe(401);
-  expect(await (await purge("e2e-cron-secret")).json()).toEqual({ cleared: 1, scansDeleted: 1, strayScans: 0, loginAttempts: 0, visitorKeys: 0, refusalCounts: 0, failed: 0, left: 0, codes: [] });
+  expect(await (await purge("e2e-cron-secret")).json()).toEqual({ cleared: 1, scansDeleted: 1, strayScans: 0, loginAttempts: 0, logins: 0, visitorKeys: 0, refusalCounts: 0, failureCounts: 0, failed: 0, left: 0, codes: [] });
   expect(await readdir(SCANS)).toEqual([]);
   expect((await prisma.creditApp.findFirstOrThrow()).encrypted).toBe("");
 });
@@ -480,6 +481,108 @@ test("leaving with entries asks first, and nothing is there after coming back", 
   await expect(field(page, "First name")).toHaveValue("");
 });
 
+test.describe("leaving with everything filled in", () => {
+  const visit = (page: Page) => page.getByRole("banner").getByRole("link", { name: "Visit" });
+  /** Counts the questions, and answers them one after the other. Any further one is answered with yes. */
+  function answerWith(page: Page, ...answers: boolean[]) {
+    const asked: string[] = [];
+    page.on("dialog", async (dialog) => {
+      asked.push(dialog.type());
+      await ((answers.shift() ?? true) ? dialog.accept() : dialog.dismiss());
+    });
+    return asked;
+  }
+  async function sendsAfterAll(page: Page) {
+    await expect(page).toHaveURL("/finance");
+    await expect(main(page).getByText("Testy McSample", { exact: true })).toBeVisible();
+    const posts: string[] = [];
+    page.on("request", (request) => request.method() === "POST" && posts.push(new URL(request.url()).pathname));
+    await agree(page);
+    await press(page, "Send application");
+    await expect(confirmation(page)).toBeVisible();
+    expect(posts).toEqual(["/finance"]);
+    expect(await prisma.creditApp.count()).toBe(1);
+  }
+  const ways = {
+    "a link": (page: Page) => visit(page).click(),
+    // In the page and not with goBack(), which waits for a page that may not come.
+    "the Back button": (page: Page) => page.evaluate(() => setTimeout(() => history.back())),
+  };
+
+  for (const [name, leave] of Object.entries(ways)) {
+    const target = name === "a link" ? "/visit" : "/faq";
+
+    test(`${name}: one question, and with yes the page opens`, async ({ page }) => {
+      const asked = answerWith(page);
+      await page.goto("/faq");
+      await fillAll(page);
+      await leave(page);
+      await expect(page).toHaveURL(target);
+      await expect(page.getByRole("heading", { level: 1 })).not.toHaveText("Apply for financing");
+      expect(asked).toEqual(["confirm"]);
+    });
+
+    test(`${name}: with no everything stays, and the application can be sent`, async ({ page }) => {
+      const asked = answerWith(page, false, false);
+      await page.goto("/faq");
+      await fillAll(page);
+      await leave(page);
+      await expect.poll(() => asked).toEqual(["confirm"]);
+      await leave(page); // asks again
+      await expect.poll(() => asked).toEqual(["confirm", "confirm"]);
+      await sendsAfterAll(page);
+    });
+  }
+
+  test("yes, but the next page never comes: the application can be sent, and the link still works", async ({ page }) => {
+    const asked = answerWith(page);
+    await fillAll(page);
+    let tries = 0;
+    // The browser stays where it is after such an answer, as after its Stop button.
+    await page.route("**/visit", (route) => (tries++, route.fulfill({ status: 204 })));
+    for (const count of [1, 2]) {
+      await visit(page).click();
+      await expect.poll(() => tries).toBe(count);
+      expect(asked).toEqual(Array(count).fill("confirm"));
+    }
+    // The browser's own question is back for what isn't a link.
+    await page.evaluate(() => setTimeout(() => location.reload()));
+    await expect.poll(() => asked).toEqual(["confirm", "confirm", "beforeunload"]);
+    await expect(field(page, "First name")).toHaveValue("");
+
+    await fillAll(page);
+    await visit(page).click();
+    await expect.poll(() => tries).toBe(3);
+    await sendsAfterAll(page);
+    await page.unroute("**/visit");
+    await visit(page).click();
+    await expect(page).toHaveURL("/visit");
+    expect(asked).toHaveLength(4);
+  });
+
+  test("a link pressed before anything was typed can't take the application along", async ({ page }) => {
+    const asked = answerWith(page);
+    await page.goto("/finance");
+    let tries = 0;
+    await page.route("**/visit", (route) => (tries++, route.fulfill({ status: 204 })));
+    await visit(page).click();
+    await expect.poll(() => tries).toBe(1);
+    await fillAll(page, async () => {});
+    expect(asked).toEqual([]);
+    await sendsAfterAll(page);
+  });
+
+  test("a link in a new tab asks nothing", async ({ page, context }) => {
+    const asked = answerWith(page);
+    await fillAll(page);
+    const opened = context.waitForEvent("page");
+    await visit(page).click({ modifiers: ["ControlOrMeta"] });
+    await expect(await opened).toHaveURL("/visit");
+    expect(asked).toEqual([]);
+    await sendsAfterAll(page);
+  });
+});
+
 for (const [how, isLink] of [["a link", true], ["its address", false]] as const) {
   test(`opened by ${how}, after sending the first Back goes to the page before, without a question`, async ({ page }) => {
     let asked = 0;
@@ -598,7 +701,8 @@ test("the page is never stored, and every page has the security headers", async 
     const headers = (await request.get(url)).headers();
     expect(headers, url).toMatchObject({
       "x-content-type-options": "nosniff",
-      "content-security-policy": "frame-ancestors 'none'",
+      // The whole policy of /finance is checked in portal.spec.ts.
+      "content-security-policy": url === "/finance" ? expect.stringMatching(/^default-src 'self'; .*frame-ancestors 'none'$/) : "frame-ancestors 'none'",
       "referrer-policy": "strict-origin-when-cross-origin",
       "strict-transport-security": "max-age=31536000",
     });

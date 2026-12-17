@@ -1,18 +1,18 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { REQUEST_CONSENT_LABEL, VEHICLE_CONSENT_LABEL } from "@/components/forms/consent";
 import { PolicyPage } from "@/components/PolicyPage";
 import { currentDealer } from "@/dealers";
 import { telHref } from "@/dealers/format";
 
-// DRAFT, OWNER AND ATTORNEY REVIEW: this must be approved before launch, and again before texting is
-// turned on (`smsEnabled`). It must keep matching the consent labels.
+// DRAFT, OWNER AND ATTORNEY REVIEW: this must be approved before launch. No dealer can offer texts today: the config
+// allows only `smsEnabled: false`. Before that changes, this page needs real terms (what somebody agrees to, that it is
+// their choice, the cost, STOP and HELP) that match the consent labels, and a lawyer's approval of them.
 
 export async function generateMetadata(): Promise<Metadata> {
   const dealer = await currentDealer();
   return {
     title: "Texting terms",
-    description: `What you agree to when you ask ${dealer.name} for texts, and how to stop them.`,
+    description: `${dealer.name} doesn't offer texts. How we reply instead.`,
     alternates: { canonical: "/texting-terms" },
   };
 }
@@ -22,38 +22,31 @@ export default async function TextingTermsPage() {
   return (
     <PolicyPage
       title="Texting terms"
-      intro="Texting is not active yet. For now, we reply by email."
+      intro="We don't offer texts today."
       sections={[
         {
-          heading: "What you agree to",
-          body: (
-            <>
-              <p>Our forms have a box you can tick to ask for texts. For a vehicle that is for sale, it reads:</p>
-              <p>&ldquo;{VEHICLE_CONSENT_LABEL}&rdquo;</p>
-              <p>On our other forms, it reads:</p>
-              <p>&ldquo;{REQUEST_CONSENT_LABEL}&rdquo;</p>
-              <p>
-                If you tick it and give a phone number, you agree that {dealer.name} may text that number about that
-                vehicle or request once texting is active.
-              </p>
-            </>
-          ),
-        },
-        {
-          heading: "It is your choice",
+          heading: "What that means",
           body: (
             <p>
-              You do not have to agree to texts to buy a car or anything else from us. Leave the box empty and we&apos;ll
-              reply by email.
+              This website doesn&apos;t send texts, and no form here asks you to agree to any. Our first reply comes by
+              email. If you give us your phone number, the dealership can use it to call you about your request.
             </p>
           ),
         },
-        { heading: "Cost", body: <p>Message and data rates may apply. Your phone plan sets them.</p> },
         {
-          heading: "Stop or get help",
+          heading: "If that changes",
           body: (
             <p>
-              Reply STOP to any text to opt out. Reply HELP for help, or call{" "}
+              {/* LAWYER: that nobody is texted on the strength of a form sent before then. */}
+              We will explain here what you would agree to, what it can cost and how to stop it, and we will ask you first.
+            </p>
+          ),
+        },
+        {
+          heading: "If you get a text in our name",
+          body: (
+            <p>
+              It didn&apos;t come from this website. Don&apos;t open links in it, and call us at{" "}
               <a href={telHref(dealer.phone)}>{dealer.phone}</a>.
             </p>
           ),
@@ -62,7 +55,7 @@ export default async function TextingTermsPage() {
           heading: "Your phone number",
           body: (
             <p>
-              Our <Link href="/privacy">privacy page</Link> explains what we store and who receives it.
+              Our <Link href="/privacy">privacy page</Link> explains what we store and who can see it.
             </p>
           ),
         },

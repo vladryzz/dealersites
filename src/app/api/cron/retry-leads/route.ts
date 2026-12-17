@@ -7,6 +7,7 @@ import { retryDueLeads } from "@/leads/retry";
 import { forgetVisitors } from "@/visitor/forget";
 import { noteProgress, recordSuccess } from "@/watch/jobs";
 import { checkForTrouble } from "@/watch/owner-alert";
+import { testScanStorage } from "@/watch/storage-test";
 
 export const dynamic = "force-dynamic";
 /**
@@ -35,5 +36,7 @@ export async function GET(request: NextRequest) {
     console.error("Visitors' keys could not be deleted", { code: errorCode(error) });
     return null;
   });
+  // Last, as it may wait for the storage. What it finds is in the email of the next run.
+  if (Date.now() - start < LAST_NOTICE_MS) await testScanStorage();
   return NextResponse.json({ leads, notices, visitorKeys }, { status: isDone ? 200 : 500 });
 }

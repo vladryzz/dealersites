@@ -432,7 +432,7 @@ describe("a credit application", () => {
     expect(saved).toMatchObject({ heldReason: reason, nextAttemptAt: null });
     expect(leaks(inspect(saved, { depth: null }))).toEqual([]);
     expect(await prisma.idScanUpload.count()).toBe(0);
-    expect(await openDetails(await viewer(), saved.id)).toMatchObject({ state: "open", details: { ssn: "219-09-9999" } });
+    expect(await openDetails(await viewer(), saved.id)).toMatchObject({ state: "open", details: { ssnLast4: "9999" } });
     expect(bucket.objects.has(saved.creditApp!.idScanKey!)).toBe(true);
   });
 

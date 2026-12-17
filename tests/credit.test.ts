@@ -98,6 +98,7 @@ const details = (lead: Awaited<ReturnType<typeof submitted>>) =>
 beforeEach(async () => {
   await resetDb();
   vi.stubEnv("PII_ENCRYPTION_KEY", TEST_KEY);
+  vi.stubEnv("PII_ENCRYPTION_KEY_OLD", "");
   vi.stubEnv("ID_SCAN_STORAGE", "");
   request.dealerSlug = "aamotorpdx";
   after.mockReset();
@@ -118,21 +119,75 @@ describe("encryption", () => {
     const value = { ssn: SPECIMEN_SSN, name: "Zoë", nested: [1, null] };
     const payload = encryptPII(value, CONTEXT);
     expect(decryptPII(payload, CONTEXT)).toEqual(value);
-    expect(payload).toMatch(/^[A-Za-z0-9+/]+=*$/);
-    expect(payload + Buffer.from(payload, "base64").toString("latin1")).not.toContain("219");
+    expect(payload).toMatch(/^[0-9a-f]{8}:[A-Za-z0-9+/]+=*$/);
+    const [, text] = payload.split(":");
+    expect(text + Buffer.from(text, "base64").toString("latin1")).not.toContain("219");
     expect(encryptPII(value, CONTEXT)).not.toBe(payload); // a new IV each time
     // base64(iv | tag | ciphertext)
-    expect(Buffer.from(payload, "base64")).toHaveLength(12 + 16 + Buffer.byteLength(JSON.stringify(value)));
+    expect(Buffer.from(text, "base64")).toHaveLength(12 + 16 + Buffer.byteLength(JSON.stringify(value)));
   });
 
   test("tampered payload throws", () => {
-    const bytes = Buffer.from(encryptPII({ ssn: SPECIMEN_SSN }, CONTEXT), "base64");
+    const [id, text] = encryptPII({ ssn: SPECIMEN_SSN }, CONTEXT).split(":");
+    const bytes = Buffer.from(text, "base64");
     for (const position of [0, 12, 28, bytes.length - 1]) {
       const changed = Buffer.from(bytes);
       changed[position] ^= 1;
-      expect(() => decryptPII(changed.toString("base64"), CONTEXT)).toThrow("Could not decrypt");
+      for (const payload of [changed.toString("base64"), `${id}:${changed.toString("base64")}`]) {
+        expect(() => decryptPII(payload, CONTEXT)).toThrow("Could not decrypt");
+      }
     }
-    for (const bad of ["", "AAAA", bytes.subarray(0, 20).toString("base64")]) expect(() => decryptPII(bad, CONTEXT)).toThrow("Could not decrypt");
+    for (const bad of ["", "AAAA", `${id}:`, `${id}:AAAA`, `00000000:${text}`, bytes.subarray(0, 20).toString("base64")]) {
+      expect(() => decryptPII(bad, CONTEXT)).toThrow("Could not decrypt");
+    }
+  });
+
+  describe("after the key was changed", () => {
+    const NEW_KEY = Buffer.alloc(32, 7).toString("base64");
+
+    test("what the old key encrypted opens while that one is in PII_ENCRYPTION_KEY_OLD, with and without a key id", () => {
+      const payload = encryptPII({ a: 1 }, CONTEXT);
+      const withoutId = payload.split(":")[1];
+      expect(decryptPII(withoutId, CONTEXT)).toEqual({ a: 1 });
+      vi.stubEnv("PII_ENCRYPTION_KEY", NEW_KEY);
+      expect(() => decryptPII(payload, CONTEXT)).toThrow(expect.objectContaining({ code: "unknown_key" }));
+      expect(() => decryptPII(withoutId, CONTEXT)).toThrow("Could not decrypt");
+      vi.stubEnv("PII_ENCRYPTION_KEY_OLD", `nonsense, ${TEST_KEY}`);
+      for (const old of [payload, withoutId]) {
+        expect(decryptPII(old, CONTEXT)).toEqual({ a: 1 });
+        expect(() => decryptPII(old, { ...CONTEXT, dealerSlug: "other" })).toThrow("Could not decrypt");
+      }
+    });
+
+    test("only the new key encrypts", () => {
+      const old = encryptPII({ a: 1 }, CONTEXT);
+      vi.stubEnv("PII_ENCRYPTION_KEY", NEW_KEY);
+      vi.stubEnv("PII_ENCRYPTION_KEY_OLD", TEST_KEY);
+      const payload = encryptPII({ a: 1 }, CONTEXT);
+      expect(payload.slice(0, 8)).not.toBe(old.slice(0, 8));
+      vi.stubEnv("PII_ENCRYPTION_KEY_OLD", "");
+      expect(decryptPII(payload, CONTEXT)).toEqual({ a: 1 });
+    });
+
+    test("an old key alone is not enough to take applications", () => {
+      vi.stubEnv("PII_ENCRYPTION_KEY", "");
+      vi.stubEnv("PII_ENCRYPTION_KEY_OLD", TEST_KEY);
+      expect(isPiiKeyReady()).toBe(false);
+      expect(() => encryptPII({}, CONTEXT)).toThrow("PII_ENCRYPTION_KEY");
+    });
+  });
+
+  test("the development key opens nothing but a login's app, and never in production", () => {
+    vi.stubEnv("PII_ENCRYPTION_KEY", "");
+    const totp = { kind: "totp", userId: "u1" } as const;
+    const payload = encryptPII("x", totp);
+    expect(decryptPII(payload, totp)).toBe("x");
+    expect(() => encryptPII("x", CONTEXT)).toThrow("PII_ENCRYPTION_KEY");
+    vi.stubEnv("NODE_ENV", "production");
+    expect(() => encryptPII("x", totp)).toThrow("PII_ENCRYPTION_KEY");
+    expect(() => decryptPII(payload, totp)).toThrow();
+    vi.stubEnv("PII_ENCRYPTION_KEY", TEST_KEY);
+    expect(() => decryptPII(payload, totp)).toThrow("Could not decrypt");
   });
 
   test("a payload opens only as what it was made for", () => {
@@ -558,6 +613,8 @@ describe("a failure at any stage saves nothing, logs nothing sensitive and says 
     expect(output).not.toBe("");
     return errors;
   }
+  /** What the owner hears of: how many, and a short code. */
+  const counted = async () => (await prisma.failedApplications.findMany()).map(({ dealerSlug, code, forms }) => [dealerSlug, code, forms]);
   const nothingSaved = async () => expect([await prisma.lead.count(), await prisma.creditApp.count()]).toEqual([0, 0]);
 
   test.each([["missing", ""], ["wrong", "not-a-key"]])("the encryption key is %s", async (_, key) => {
@@ -566,6 +623,7 @@ describe("a failure at any stage saves nothing, logs nothing sensitive and says 
     expect(Object.keys(errors)).toEqual(["form"]);
     expect(errors.form).toContain(`call us at ${PHONE}`);
     expect(bucket.put).not.toHaveBeenCalled();
+    expect(await counted()).toEqual([["aamotorpdx", "encryption_key", 1]]);
     await nothingSaved();
   });
 
@@ -574,6 +632,7 @@ describe("a failure at any stage saves nothing, logs nothing sensitive and says 
     const errors = await failing();
     expect(Object.keys(errors)).toEqual(["scanUpload"]);
     await nothingSaved();
+    expect(await counted()).toEqual([["aamotorpdx", "id_storage", 1]]);
     // Again, or without the scan.
     bucket.put.mockReset();
     await submitted(application());
@@ -596,6 +655,7 @@ describe("a failure at any stage saves nothing, logs nothing sensitive and says 
   test("saving fails, and the upload is deleted", async () => {
     const transaction = vi.spyOn(prisma, "$transaction").mockRejectedValueOnce(talkative());
     expect((await failing()).form).toContain(PHONE);
+    expect(await counted()).toEqual([["aamotorpdx", "error", 1]]);
     expect(transaction).toHaveBeenCalled();
     expect(bucket.put).toHaveBeenCalledTimes(1);
     expect(bucket.objects.size).toBe(0);
@@ -632,6 +692,7 @@ describe("a failure at any stage saves nothing, logs nothing sensitive and says 
     await failing(input);
     const { idScanKey } = await prisma.creditApp.findFirstOrThrow();
     expect([...bucket.objects.keys()]).toEqual([idScanKey]);
+    expect(await counted()).toEqual([]); // the owner hears nothing of it
     // And it was worked on, although nobody could tell the shopper that it was saved.
     expect((await prisma.lead.findFirstOrThrow()).attempts).toBe(1);
     expect((await submitCreditApp(input)).ok).toBe(true);
@@ -660,7 +721,7 @@ describe("purge", () => {
   const result = async () => (await run()).json();
   const overdue = (id: string) => prisma.creditApp.update({ where: { id }, data: { purgeAfter: new Date(Date.now() - 1000) } });
 
-  const DONE = { cleared: 0, scansDeleted: 0, strayScans: 0, loginAttempts: 0, visitorKeys: 0, refusalCounts: 0, failed: 0, left: 0, codes: [] };
+  const DONE = { cleared: 0, scansDeleted: 0, strayScans: 0, loginAttempts: 0, logins: 0, visitorKeys: 0, refusalCounts: 0, failureCounts: 0, failed: 0, left: 0, codes: [] };
 
   /** An application whose time is up, with or without a scan, made without the form and its hourly limit. */
   async function dueApp(id: string, hasScan = true) {
@@ -783,7 +844,7 @@ describe("purge", () => {
     });
     for (const { id, leadId, encrypted, idScanKey, purgedAt } of await prisma.creditApp.findMany()) {
       expect(encrypted).toBe("");
-      expect((await prisma.lead.findUniqueOrThrow({ where: { id: leadId } })).idempotencyKey).toBe(`purged:${leadId}`);
+      expect((await prisma.lead.findUniqueOrThrow({ where: { id: leadId! } })).idempotencyKey).toBe(`purged:${leadId}`);
       // The key stays until the scan is gone, and until then the application doesn't count as purged.
       if (id === "plain") expect(purgedAt).not.toBeNull();
       else expect([idScanKey, purgedAt]).toEqual([`id-scans/aamotorpdx/${id}`, null]);

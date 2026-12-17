@@ -1,5 +1,6 @@
 import type { NextConfig } from "next";
 import { SCAN_HEADERS } from "./src/credit/scan-headers";
+import { OTHER_PATHS } from "./src/csp";
 
 // The e2e run builds into its own folder, so it never disturbs a running `pnpm dev`.
 const isE2e = process.env.E2E_BUILD === "1";
@@ -7,7 +8,6 @@ const isE2e = process.env.E2E_BUILD === "1";
 /** For every page and file. No page is ever shown in a frame, and other sites learn only our domain. */
 const SECURITY_HEADERS = [
   { key: "X-Content-Type-Options", value: "nosniff" },
-  { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },
   { key: "X-Frame-Options", value: "DENY" },
   { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
   ...(process.env.NODE_ENV === "production"
@@ -20,6 +20,8 @@ const NEVER_STORED = { key: "Cache-Control", value: "private, no-store" };
 const nextConfig: NextConfig = {
   headers: async () => [
     { source: "/:path*", headers: SECURITY_HEADERS },
+    // The others get theirs from the middleware.
+    { source: OTHER_PATHS, headers: [{ key: "Content-Security-Policy", value: "frame-ancestors 'none'" }] },
     { source: "/finance", headers: [NEVER_STORED] },
     { source: "/:section(portal|admin|login)/:path*", headers: [NEVER_STORED, { key: "X-Robots-Tag", value: "noindex" }] },
     // Last, because of several rules for one header the last wins.

@@ -3,10 +3,13 @@ import type { StepName } from "@/leads/delivery";
 import type { Attention, ImportState } from "./attention";
 import type { JobName, JobState } from "./jobs";
 import { UNBLOCK } from "./undelivered";
+import { MANY_WRONG_CODES, type WrongCodes } from "./wrong-codes";
 
 // What the owner is told about, in words for somebody who isn't a programmer. Never anything about a shopper.
 
-type DealerTrouble = "late" | "reply" | "template" | "adf" | "alert" | "import" | "cars" | "deletions" | "refused";
+type DealerTrouble = "late" | "reply" | "template" | "adf" | "alert" | "import" | "cars" | "deletions" | "refused" | "applications" | "openings";
+/** What concerns every dealer, besides the jobs. */
+export type SiteTrouble = "key-missing" | "key-wrong" | "scan-storage" | "session-secret" | "owner-openings" | "wrong-codes";
 
 /** One thing that is wrong now. `key` stays the same for as long as it goes on. */
 export type Trouble = {
@@ -16,7 +19,7 @@ export type Trouble = {
   count: number | null;
   words: TroubleWords;
 };
-type TroubleWords = {
+export type TroubleWords = {
   /** For the subject, after the dealer's name. */
   short: string;
   what: string;
@@ -181,6 +184,15 @@ export function dealerTroubles(dealer: DealerConfig, attention: Attention, impor
       todo: "Ask whoever looks after the website to check the daily clean-up and the storage for ID scans.",
     });
   }
+  if (attention.failedApplications) {
+    const { count, since } = attention.failedApplications;
+    add("applications", since, count, {
+      short: count === 1 ? "a credit application may not have been saved" : "credit applications may not have been saved",
+      what: `${many(count, "credit application")} may not have been saved ${DAY}. The ${count === 1 ? "shopper was" : "shoppers were"} asked to send ${count === 1 ? "it" : "them"} again or call.`,
+      todo: "Let the dealer know that somebody may call. If there is no other email from us about the encryption key or the storage for ID photos, ask whoever looks after the website to look for \"Credit application\" in the log.",
+    });
+  }
+  if (attention.unusualOpenings) add("openings", null, attention.unusualOpenings, openingWords(attention.unusualOpenings, "One person at the dealer"));
   if (manyRefusals) {
     add("refused", manyRefusals.since, manyRefusals.count, {
       short: "many forms are being refused",
@@ -190,6 +202,44 @@ export function dealerTroubles(dealer: DealerConfig, attention: Attention, impor
   }
   return troubles;
 }
+
+/** `who`: at the start of a sentence. Not their name: this goes into an email. */
+export const openingWords = (count: number, who: string): TroubleWords => ({
+  short: "unusually many credit applications were opened",
+  what: `${who} opened ${count} different credit applications within 24 hours. That is far more than usual.`,
+  todo: "Ask them whether it was them. If not, give their login a new password at once: that signs them out everywhere. Each opened application says who opened it and when.",
+});
+
+/** Without saying whose login it is: this goes into an email. The page shows it. */
+export const wrongCodeWords = ({ role }: WrongCodes): TroubleWords => ({
+  short: "many wrong codes at a login",
+  what: `Somebody who knows the password of ${role === "OWNER" ? "an owner's" : "one"} login typed at least ${MANY_WRONG_CODES} wrong codes within an hour. Without the right code nobody gets in.`,
+  todo: `"Wrong tries" in the list of ${role === "OWNER" ? "owners" : "who can sign in, on the dealer's page,"} shows which login. Ask that person whether it was them. If not, give the login a new password at once.`,
+});
+
+const READ_BY = "Until then nobody can read the stored applications or finish signing in, and you can't either.";
+export const SITE_WORDS: Record<Exclude<SiteTrouble, "owner-openings" | "wrong-codes">, TroubleWords> = {
+  "key-missing": {
+    short: "credit applications are off",
+    what: "The encryption key is missing or damaged, so the websites take no credit applications and show the phone number instead.",
+    todo: `Ask whoever looks after the website to enter PII_ENCRYPTION_KEY again from the safe copy. ${READ_BY}`,
+  },
+  "key-wrong": {
+    short: "the encryption key is a wrong one",
+    what: "The encryption key isn't the one that the stored credit applications were encrypted with.",
+    todo: `Ask whoever looks after the website to put back the right PII_ENCRYPTION_KEY from the safe copy, and to keep the wrong one: applications that came in meanwhile need it. The README says how, also if every copy of the right one is lost. ${READ_BY}`,
+  },
+  "scan-storage": {
+    short: "ID photos can't be stored",
+    what: "The storage for ID photos failed its test. A credit application with a photo of the ID can't be sent now, but one without still can.",
+    todo: "Ask whoever looks after the website to check the storage account and its settings, which start with S3_. We test it again every 10 minutes.",
+  },
+  "session-secret": {
+    short: "nobody can sign in",
+    what: "SESSION_SECRET is missing or too short. Nobody can sign in, and forms aren't checked for spam programs.",
+    todo: "Ask whoever looks after the website to enter SESSION_SECRET again.",
+  },
+};
 
 /** Whether a missing import is only what follows from its job not running. */
 export const isForImportJob = (importState: ImportState, importJob: JobState["state"]) =>
@@ -225,7 +275,7 @@ export const jobTroubles = (jobs: JobState[], now: Date): Trouble[] =>
 /** How a trouble ended. "unknown" and "given-up": it doesn't go on, but nobody should think that all is well. */
 export type Ending = { how: "over" | "unknown" | "given-up"; short: string; what: string; todo?: string };
 
-const OVER: Record<DealerTrouble | JobName, Omit<Ending, "how">> = {
+const OVER: Record<DealerTrouble | SiteTrouble | JobName, Omit<Ending, "how">> = {
   late: { short: "emails go out again", what: "No email is stuck any more." },
   reply: { short: "replies go out again", what: `Fewer than ${STILL_MANY_REPLIES} replies failed in the last 24 hours. A later reply went out, and no problem with it was reported for an hour.` },
   template: { short: "Claude writes the replies again", what: "Claude wrote most of the latest replies." },
@@ -235,6 +285,14 @@ const OVER: Record<DealerTrouble | JobName, Omit<Ending, "how">> = {
   cars: { short: "the car file has hardly any gaps now", what: "The last file from DealerCenter had the price, mileage and photos of most cars, and few or none were skipped." },
   deletions: { short: "old credit applications are deleted", what: "Everything that should have been deleted is gone." },
   refused: { short: "hardly any forms are refused now", what: "Fewer than 20 forms were refused in the last hour." },
+  applications: { short: "credit applications are saved again", what: "A later credit application was saved, or none has failed in the last 24 hours." },
+  openings: { short: "no more unusual openings", what: "Nobody at the dealer opened an unusual number of credit applications in the last 24 hours. Each opened one still says who opened it and when." },
+  "owner-openings": { short: "no more unusual openings", what: "No owner's login opened an unusual number of credit applications in the last 24 hours." },
+  "wrong-codes": { short: "no more wrong codes at a login", what: "Nobody typed many wrong codes for it in the last 24 hours." },
+  "key-missing": { short: "the encryption key is back", what: "The websites take credit applications again." },
+  "key-wrong": { short: "the encryption key is right again", what: "The stored credit applications can be read again." },
+  "scan-storage": { short: "ID photos can be stored again", what: "The storage for ID photos passed its test." },
+  "session-secret": { short: "people can sign in again", what: "SESSION_SECRET is there again." },
   "retry-leads": { short: "unfinished emails are sent again", what: "The job that sends unfinished emails works again." },
   "import-inventory": { short: "cars are updated again", what: "The job that loads the cars from DealerCenter works again." },
   "purge-pii": { short: "the daily clean-up works again", what: "The job that deletes old credit applications and ID scans works again." },
@@ -250,7 +308,8 @@ const STEP_TESTS: Record<StepName, string> = {
 
 /** In words only what we know. `attention` is the dealer's, null for a job or a dealer who left. `givenUp`: emails given up since the trouble began. */
 export function endingOf(key: string, attention: Attention | null, givenUp: number): Ending {
-  const kind = key.slice(key.indexOf(":") + 1);
+  // A third part says whose login it is about.
+  const kind = key.split(":")[1];
   if (kind === "late" && givenUp > 0) {
     return {
       how: "given-up",

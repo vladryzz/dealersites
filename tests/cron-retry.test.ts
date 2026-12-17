@@ -17,6 +17,8 @@ vi.mock("@/visitor/forget", () => ({ forgetVisitors }));
 vi.mock("@/leads/held-notice", () => ({ queueHeldNotices }));
 vi.mock("@/leads/notice", () => ({ sendDueNotices }));
 vi.mock("@/watch/owner-alert", () => ({ checkForTrouble }));
+const testScanStorage = step("storage", undefined);
+vi.mock("@/watch/storage-test", () => ({ testScanStorage }));
 vi.mock("@/watch/jobs", () => ({ recordSuccess, noteProgress }));
 const { GET, maxDuration } = await import("@/app/api/cron/retry-leads/route");
 
@@ -41,7 +43,7 @@ test("retries the due leads first, then looks for trouble and notes its success,
   const response = await call("Bearer s3cret-value");
   expect(response.status).toBe(200);
   expect(await response.json()).toEqual({ leads: 3, notices: 1, visitorKeys: 7 });
-  expect(order).toEqual(["leads", "held", "check", "success", "send"]);
+  expect(order).toEqual(["leads", "held", "check", "success", "send", "storage"]);
   expect(checkForTrouble).toHaveBeenCalledWith({ ranNow: "retry-leads" });
   expect(recordSuccess).toHaveBeenCalledWith("retry-leads");
 });
@@ -67,7 +69,7 @@ test("leads that can't be retried are no success, and the owner can still be tol
     const response = await call("Bearer s3cret-value");
     expect(response.status).toBe(500);
   });
-  expect(order).toEqual(["leads", "held", "check", "send"]);
+  expect(order).toEqual(["leads", "held", "check", "send", "storage"]);
   expect(checkForTrouble).toHaveBeenCalledWith({});
   expect(output).toContain("P2024");
   expect(output).not.toContain("testy");

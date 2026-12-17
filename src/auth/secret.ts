@@ -7,7 +7,7 @@ const DEVELOPMENT_SECRET = "only for development, protects nothing";
 export const hasSecret = () => process.env.NODE_ENV !== "production" || (process.env.SESSION_SECRET ?? "").length >= MIN_LENGTH;
 
 /** SESSION_SECRET with its use added, so that what was made for one use is worthless for another. */
-export function secretFor(use: "session" | "browser" | "login-attempts" | "form-token" | "form-visitor"): string {
+export function secretFor(use: "session" | "login" | "browser" | "login-attempts" | "form-token" | "form-visitor"): string {
   if (!hasSecret()) throw new Error(`SESSION_SECRET must be at least ${MIN_LENGTH} characters long`);
   return createHmac("sha256", process.env.SESSION_SECRET || DEVELOPMENT_SECRET).update(use).digest("hex");
 }

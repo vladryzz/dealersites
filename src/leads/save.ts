@@ -139,19 +139,21 @@ type LeadData = Omit<Prisma.LeadUncheckedCreateInput, "dealerSlug" | "idempotenc
  * Saves a form as a lead, once, and has it processed after the response unless it is held.
  * `leadData` runs inside the transaction, so whatever it or the lead's nested rows write is saved with
  * the lead or not at all. `settled` if the answer is `unconfirmed`: the form may be saved all the same, and
- * once that has ended nothing of this attempt is running any more.
+ * once that has ended nothing of this attempt is running any more. If that was a fault of ours and not
+ * a limit, `wasSaved` waits for that end and says whether the form is saved, as far as anybody can tell.
  */
 export async function saveOnce(
   form: SentForm,
   leadData: (tx: Prisma.TransactionClient) => Promise<LeadData>,
-): Promise<{ result: SaveResult; isNew: boolean; settled?: Promise<unknown> }> {
+): Promise<{ result: SaveResult; isNew: boolean; settled?: Promise<unknown>; wasSaved?: () => Promise<boolean> }> {
   const { dealer, email, visitorKey } = form;
   let saving: Promise<Saved> | undefined;
   const unsure = (code: string) => {
     logUnsure(form, code);
     const settled = Promise.resolve(saving).catch(() => {});
     if (saving) after(() => settled.then(() => finishUnsure(form, { isTimeout: code === "timeout" })));
-    return { result: { ok: false, errors: unconfirmed(dealer) } as const, isNew: false, settled };
+    const wasSaved = () => settled.then(() => alreadyUsed(prisma, form)).then(Boolean, () => false);
+    return { result: { ok: false, errors: unconfirmed(dealer) } as const, isNew: false, settled, wasSaved };
   };
   try {
     const early = await checkEarly(form);
