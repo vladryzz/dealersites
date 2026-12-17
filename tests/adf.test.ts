@@ -143,6 +143,7 @@ describe("messageForDealer", () => {
     "Zip 972661234", "My zip code is 972661234.", "ZIP+4: 972661234", "Stock number 123456789", "stock #123456789", "Stock: 123456789",
     "Zip 97266-1234", "It has 98,400 miles.",
     "BMW 328 - 06/2012", "It costs $12,500. 12/2026 works too.", "I have $12,500 12-2026 at the latest.",
+    "The ½ ton — 5’9” ﬁts? ™ 🚗", "Call 21909 9999 for part 21909 9999.", "I was born in Portland and want the 2020 Civic, can you do 12/20?",
     "BMW 328 06-2012", "Is the Camaro SS 350 06-2012 on social media?", "Is it a 328 11\u20112019?", "I have $500 12-2026 and not before.",
   ])("keeps %j as it is", (message) => expect(cleaned(message)).toBe(message));
 
@@ -199,6 +200,30 @@ describe("messageForDealer", () => {
     ["Date-of-birth 3/4/1975", "[date removed]"],
     ["DOBs 3/4/1975", "[date removed]"],
     ["date  of  birth 3/4/1975", "[date removed]"],
+    ["DOB 1980 1 2", "[date removed]"],
+    ["born in Portland on 3/4/1975, thanks", "[date removed], thanks"],
+    ["I was born in Portland, Oregon on March 4, 1975.", "I was [date removed]."],
+    // Nine digits after a label, however they are separated.
+    ["ssn 21909 9999", "ssn [number removed]"],
+    ["ssn 219-099999", "ssn [number removed]"],
+    ["ssn 219_09_9999", "ssn [number removed]"],
+    ["ssn 2 1 9 0 9 9 9 9 9", "ssn [number removed]"],
+    ["ssn 219\n09\n9999", "ssn [number removed]"],
+    ["ssn 219\n\n - 09\n\n - 9999 thanks", "ssn [number removed] thanks"],
+    ["ssn 219, 09, and 9999", "ssn [number removed]"],
+    ["ssn 219 dash 09 dash 9999", "ssn [number removed]"],
+    ["ssn 219\u200b09\u200b9999", "ssn [number removed]"],
+    ["ssn (219)09(9999)", "ssn ([number removed])"],
+    ["21909 9999 is my social", "[number removed] is my social"],
+    ["ssn ２１９０９９９９９", "ssn [number removed]"],
+    ["ssn ２１９-０９-９９９９", "ssn [number removed]"],
+    ["２１９-０９-９９９９", "[number removed]"],
+    ["ＳＳＮ 21909 9999", "SSN [number removed]"],
+    ["ssn 21909 9999, 503-555-0100", "ssn [number removed], 503-555-0100"],
+    ["503-555-0100\n21909 9999 (ssn)", "503-555-0100\n[number removed] (ssn)"],
+    ["(503) 555 0100 ssn 21909 9999 or 1-503-555-0101", "(503) 555 0100 ssn [number removed] or 1-503-555-0101"],
+    ["ssn 21909 9999 vin 2G1WF52E959123456", "ssn [number removed] vin 2G1WF52E959123456"],
+    ["ssn zip 972661234", "ssn zip [number removed]"],
   ])("cleans %j", (message, expected) => expect(cleaned(message)).toBe(expected));
 
   test.each([
@@ -221,4 +246,10 @@ describe("messageForDealer", () => {
     ["DOB 010280 2015 Focus", "[date removed] 2015 Focus"],
     ["DOB 2 Jan 1980 2020 Civic please", "[date removed] 2020 Civic please"],
   ])("stops after one date in %j", (message, expected) => expect(cleaned(message)).toBe(expected));
+
+  test("cleaning twice changes nothing more", () => {
+    for (const message of ["ssn 21909 9999 dob 1980 1 2", "born in Portland on 3/4/1975, ssn 219_09_9999, 503-555-0100"]) {
+      expect(cleaned(cleaned(message)!)).toBe(cleaned(message));
+    }
+  });
 });

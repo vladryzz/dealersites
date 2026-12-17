@@ -4,6 +4,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { currentDealer } from "@/dealers";
 import { visitorKey } from "@/visitor/key";
 import { botSuspicion, tokenToKeep } from "./bot-check";
+import { cleanMessage } from "./details";
 import { readLeadForm, VISIBLE_FIELDS, type LeadFormState } from "./form";
 import { BAD_KEY, saveOnce, type SaveResult, type SentForm } from "./save";
 import { parseLead, type LeadInput } from "./schema";
@@ -49,7 +50,8 @@ async function saveLead(input: LeadInput): Promise<SaveResult> {
       firstName: lead.firstName,
       lastName: lead.lastName,
       phone: lead.phone,
-      message: lead.message,
+      // Only now: the hash above is of what was typed, so that a resend is still the same form.
+      message: lead.message && cleanMessage(lead.message),
       smsConsent: lead.smsConsent,
       vehicleId: vehicle?.id,
       tradeInfo: lead.type === "TRADE" ? lead.trade : undefined,
