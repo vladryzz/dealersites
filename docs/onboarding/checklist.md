@@ -59,8 +59,9 @@ settings. T4 has two more small things to set there.
 through the table in T3 line by line. It also says where you create the database (T5) and the storage (T6).
 *It worked when* every line of the table is at the host. *Waiting for it:* step 10.
 
-> **One key can't be replaced: `PII_ENCRYPTION_KEY`.** Without it nobody can ever read the credit applications, not even
-> the host. Before you go on, save it in your password manager **and** in a second safe place that isn't this computer.
+> **One key must never get lost: `PII_ENCRYPTION_KEY`.** Without it nobody can ever read the credit applications, not even
+> the host, and nobody can finish signing in. Before you go on, save it in your password manager **and** in a second safe
+> place that isn't this computer. It can be changed, but only [step by step](../../README.md#credit-applications).
 
 **8. Connect DealerCenter's file** (Claude, with you for any new account). How depends on DealerCenter's answer (T6).
 *It worked when* Claude has read a real file of theirs from the storage. *Waiting for it:* step 10.
@@ -78,6 +79,8 @@ The dealer's old website stays as it is during all of this.
 mileage. *Waiting for it:* steps 11 to 14.
 
 **11. Make the logins** (you and each person at the dealer; T9). Everybody types their own password. Yours was made during step 10.
+At the first login everybody also sets up an authenticator app on their phone (any will do, such as Google Authenticator
+or the one in a password manager) and saves ten recovery codes. Do that together: nothing opens without it.
 *It worked when* you can sign in at `app.` in front of your platform domain, and the dealer sees only their own leads.
 
 **12. Send the test leads** (you and the dealer). Follow [Part 2](#part-2-the-test-sheet).
@@ -211,7 +214,7 @@ first. A change counts only from the next deployment.
 | `RESEND_WEBHOOK_SECRET` | yes | Resend, Webhooks, the page of the webhook from T4 |
 | `OWNER_ALERT_EMAIL` | no | the owner's address; several with commas. Best not at the platform domain |
 | `PLATFORM_SENDING_DOMAIN` | no | the platform domain, without `app.` |
-| `PII_ENCRYPTION_KEY` | yes | the command above. **Two safe copies before anything else.** Never change it |
+| `PII_ENCRYPTION_KEY` | yes | the command above. **Two safe copies before anything else.** Never just replace it: see the README |
 | `SESSION_SECRET` | yes | the command above once more, for a different value |
 | `CRON_SECRET` | yes | the command above with `-hex` instead of `-base64`: only letters and digits |
 | `S3_ENDPOINT` | no | Cloudflare R2: `https://<account ID>.r2.cloudflarestorage.com`, without the bucket's name |
@@ -331,6 +334,10 @@ their own. Use the direct address:
 ( read -rs "DATABASE_URL?Paste the address, then press Enter: "; export DATABASE_URL; pnpm user <email> --owner )
 ( read -rs "DATABASE_URL?Paste the address, then press Enter: "; export DATABASE_URL; pnpm user <email> --dealer <slug> )
 ```
+
+At the first login they set up an authenticator app. Until then the password alone is enough to do that, so have them
+sign in right away. If somebody's phone and recovery codes are gone: for a dealer, "Reset second step" on the dealer's
+page; for the owner, the same command with `pnpm reset-code <email>`.
 
 **T10. The alarm.** At UptimeRobot, a monitor of type HTTP(s) for `https://app.<platform domain>/api/health`, every 5
 minutes, to an address that isn't at the platform domain. Anything but 200 is an alarm.

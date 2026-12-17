@@ -45,13 +45,14 @@ The dealer comes from the host name, so plain `localhost:3000` is a 404.
 
 Both are on the platform host and nowhere else: <http://app.localhost:3000> in development, `app.` in front of
 `PLATFORM_SENDING_DOMAIN` on the host. Dealers see their own leads at `/portal`; the owner sees every dealer at
-`/admin`. `pnpm db:seed` adds a dealer and an owner to sign in with; their emails and password are at the top of
-`scripts/seed-dev.ts` and exist only in the development database.
+`/admin`. `pnpm db:seed` adds a dealer and an owner to sign in with; how to get in is at the top of
+`scripts/seed-dev.ts`, and `pnpm db:code` prints the code for the second step. They exist only in the development database.
 
 ```bash
 pnpm user <email> --dealer <slug>   # a dealer's user
 pnpm user <email> --owner           # an owner
 pnpm user <email>                   # a new password for an existing user
+pnpm reset-code <email>             # lets them set up a new authenticator app
 ```
 
 The command asks for the password (at least 12 characters) without showing it, and prints which database it
@@ -59,6 +60,20 @@ writes to: the one in `DATABASE_URL`. A new password signs the user out everywhe
 it ends that user's sessions on all their devices, not only in the browser where it was pressed. To end somebody's
 access, give them a new password that nobody knows. A user who opened a credit application can't be deleted,
 because the record of who opened it has to stay.
+
+**The second step.** Everybody, owners too, signs in with the password and a six-digit code from an authenticator app
+(TOTP, RFC 6238). At the first login after this came in, nothing opens before the app is set up: a QR code, the same key
+as text, and a first code to confirm. Then ten recovery codes are shown once; each works once, and only their hashes are
+stored. No code works twice, and wrong ones are limited like wrong passwords. Sessions from before have to sign in again.
+If the phone and the recovery codes are gone, an owner resets a dealer's second step on the dealer's page; for an owner
+it takes `pnpm reset-code`. Until the person has signed in again, their password alone is enough to set up an app, so do
+it only for somebody you have spoken with. The app's key is encrypted with `PII_ENCRYPTION_KEY`: while that is missing or
+wrong, nobody can finish signing in. Every password and code that was checked is noted in `LoginEvent` with the user, the
+time and whether it was right, never with what was typed, and deleted after 365 days.
+
+**What an owner can delete.** A lead's page has a button for its credit application and one for the whole lead, for a
+shopper who asks for it. Both ask first and can't be undone. `OwnerAction` keeps who did it, when and the lead's id. The
+record of who had opened the application stays too. Copies in emails, in DealerCenter and in backups are not reached.
 
 An open credit application closes after 10 minutes without activity. The owner's page counts as "not finished"
 every lead with an email that still hasn't gone out 3 minutes after the form, and shows deletions that are more
@@ -120,6 +135,15 @@ dealer that fail. So is a scheduled job that has stopped.
   Replies go to a different shopper each time, so they also need fewer than 3 failures in the last 24 hours.
   Without a later one, the last email after 24 hours says that we can't tell whether it is fixed, and how to test it.
 - Refused forms count from 20 within an hour. They are counted by ten minutes.
+- A credit application that couldn't be saved counts from the first, for 24 hours or until a later one was saved. If its
+  ID photo couldn't be stored, the later one must have a photo too. `FailedApplications` holds the number and a code.
+- 15 different applications opened by one login within 24 hours are unusual: a used-car lot gets a few a week, so that is
+  more than a month's worth. The number is in `src/watch/openings.ts`.
+
+Some troubles concern every dealer (`src/watch/site.ts`). A known text is stored encrypted (`KeyCheck`), so a wrong
+`PII_ENCRYPTION_KEY` shows within a minute. Once a day the retry job stores, reads and deletes a file without anything
+personal where the ID photos go, and every 10 minutes while that fails. In production a missing `PII_ENCRYPTION_KEY`,
+`SESSION_SECRET` or setting of the storage counts as well.
 
 **When these emails fail themselves.** No email tells about that, or there would be a loop. `/admin` warns while the
 latest one to the owner, or to a dealer, came back, was marked as spam, was given up or has been waiting for more than
@@ -179,13 +203,39 @@ openssl rand -base64 32
 
 Without a valid key the page shows the dealer's phone number instead of the form, and the server refuses
 applications. Use a different key on the host, and keep a safe copy of that one: nothing can be decrypted
-without it, and changing it makes every stored application unreadable.
+without it. Never just replace it: that makes every stored application unreadable and locks everybody out of the portal.
+
+**Changing the encryption key**, for example because somebody may have seen it. Each encrypted value carries the id of
+its key, so two keys can be in use at the same time.
+
+1. Make a new key and save it in two safe places. Keep the one before until step 5.
+2. On the host set `PII_ENCRYPTION_KEY` to the new key and `PII_ENCRYPTION_KEY_OLD` to the one before, and deploy.
+3. Run this here. It asks for the host's settings one by one, shows none of them and saves none of them:
+
+   ```bash
+   ( export ID_SCAN_STORAGE=; for name in DATABASE_URL PII_ENCRYPTION_KEY PII_ENCRYPTION_KEY_OLD S3_ENDPOINT S3_BUCKET S3_ACCESS_KEY S3_SECRET_KEY; do read -rs "value?$name: "; echo; export "$name=$value"; done; pnpm rotate-key )
+   ```
+
+   It encrypts applications, ID scans and the keys of authenticator apps again. It can be stopped and run again at any time.
+4. Run it once more 10 minutes after the deployment, when no server uses the old key any more.
+5. If it reports no failure, remove `PII_ENCRYPTION_KEY_OLD` on the host and deploy. Throw the old key away two days
+   later, when no backup needs it.
+
+The same way back leads out of a wrong key: put the right one into `PII_ENCRYPTION_KEY` and the wrong one into
+`PII_ENCRYPTION_KEY_OLD`, then go on with step 3.
 
 Name, email and phone go on the lead. Everything else is one encrypted value in `CreditApp.encrypted`, and the
 ID scan is encrypted into the bucket `S3_BUCKET`. To keep scans in `.id-scans/` (git-ignored) instead, add
 `ID_SCAN_STORAGE=file`; it refuses to run in production. The bucket must be private and must not keep old
 versions of deleted files, or scans would outlive their 90 days. DealerCenter's files come from another bucket,
 `S3_FEED_BUCKET`, so whoever delivers them has no way to the scans. Without it every import fails and says so.
+
+The portal gets only the last four digits of a Social Security number. The whole number is a request of its own, and
+`CreditAppAccess` notes each: the details, the number and the scan. `/finance`, `/login`, `/portal` and `/admin` have a
+strict content security policy (`src/csp.ts`), so a link to the form loads it as a new page.
+
+Messages of other forms are cleaned before they are saved (`cleanMessage` in `src/leads/details.ts`): what looks like a
+Social Security number or a date of birth is replaced.
 
 Use only invented people when you try the form. `219-09-9999` is a published specimen number that it accepts.
 
@@ -211,9 +261,9 @@ the dealer needs attention and the owner gets an email, until an import finds a 
 at least once a day, also when no car has changed.
 
 `purge-pii` deletes credit applications and ID scans 90 days after they were sent, and scans whose application
-was never saved. It also deletes login attempts and the hashes of visitors' addresses that no longer count, and the counts of refused
-forms after 30 days; `/privacy` promises the hashes within 48 hours, so the retry job deletes them too. It answers with counts, such as
-`{"cleared":2,"scansDeleted":1,"strayScans":0,"loginAttempts":12,"visitorKeys":30,"refusalCounts":4,"failed":0,"left":0,"codes":[]}`, where `left`
+was never saved. It also deletes login attempts and the hashes of visitors' addresses that no longer count, records of logins after 365
+days, and the counts of refused forms and failed applications after 30 days; `/privacy` promises the hashes within 48 hours, so the retry job deletes them too. It answers with counts, such as
+`{"cleared":2,"scansDeleted":1,"strayScans":0,"loginAttempts":12,"logins":0,"visitorKeys":30,"refusalCounts":4,"failureCounts":0,"failed":0,"left":0,"codes":[]}`, where `left`
 is what it had no time for. If anything failed or was left, the status is 500 and the next run tries it again. The
 application itself is cleared even if its scan can't be deleted yet. The portal opens nothing that is past its 90
 days, even if the purge hasn't run.
