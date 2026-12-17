@@ -24,16 +24,20 @@ vi.mock("@/credit/crypto", async (original) => {
   return {
     ...crypto,
     decryptPII: (...args: Parameters<typeof crypto.decryptPII>) => {
-      decrypted();
+      // Not the app of somebody's login.
+      if (args[1].kind === "credit-app" || args[1].kind === "id-scan") decrypted();
       return crypto.decryptPII(...args);
     },
   };
 });
 
-const { login, logout } = await import("@/auth/session");
+const { logout } = await import("@/auth/session");
+const { signInFully } = await import("./helpers/login");
 const { saveUser } = await import("@/auth/users");
 const { getLead, LEADS_PER_PAGE, listLeads } = await import("@/portal/leads");
-const { viewCreditApp } = await import("@/credit/view");
+const { viewCreditApp, viewSsn } = await import("@/credit/view");
+const { deleteApplicationEarly, deleteLead, resetDealersSecondStep } = await import("@/portal/owner-actions");
+const { GET: purge } = await import("@/app/api/cron/purge-pii/route");
 const { storeIdScan } = await import("@/credit/storage");
 const { POST: scanRoute } = await import("@/app/(platform)/portal/leads/[id]/id-scan/route");
 const { default: LeadPage } = await import("@/app/(platform)/portal/leads/[id]/page");
@@ -83,7 +87,7 @@ async function signInAs(who: "ours" | "other" | "owner") {
   }
   if (who === "other") await prisma.user.update({ where: { email }, data: { dealerSlug: "other" } });
   fakeRequest.cookies.clear();
-  expect((await login(email, PASSWORD)).ok).toBe(true);
+  expect(await signInFully(email, PASSWORD)).toBe(true);
   return prisma.user.findUniqueOrThrow({ where: { email } });
 }
 
@@ -218,10 +222,38 @@ describe("credit application", () => {
   test("viewing credit app writes access row, each time", async () => {
     const { lead, creditApp, details } = await makeApplication();
     const user = await signInAs("ours");
-    expect(await viewCreditApp(lead.id)).toEqual({ state: "open", details });
+    const { ssn, ...rest } = details;
+    expect(await viewCreditApp(lead.id)).toEqual({ state: "open", details: { ...rest, ssnLast4: ssn.slice(-4) } });
     expect(await accesses()).toEqual([{ id: expect.any(String), creditAppId: creditApp.id, userId: user.id, part: "DETAILS", at: expect.any(Date) }]);
     await viewCreditApp(lead.id);
     expect(await accesses()).toHaveLength(2);
+  });
+
+  test("the whole Social Security number is opened by itself, and that is written down", async () => {
+    const { lead, details } = await makeApplication();
+    await signInAs("ours");
+    expect(JSON.stringify(await viewCreditApp(lead.id))).not.toContain(details.ssn);
+    expect(await viewSsn(lead.id)).toEqual({ state: "open", ssn: details.ssn });
+    expect((await accesses()).map(({ part }) => part)).toEqual(["DETAILS", "SSN"]);
+    await withoutAccessLog(async () => void (await consoleOf(async () => expect(await viewSsn(lead.id)).toEqual({ state: "failed" }))));
+    await signInAs("other");
+    expect(await viewSsn(lead.id)).toEqual({ state: "missing" });
+    await logout();
+    expect(await viewSsn(lead.id)).toEqual({ state: "signed-out" });
+    expect(await accesses()).toHaveLength(2);
+  });
+
+  test("the lead says who opened what, latest first, and that there were more", async () => {
+    const { lead } = await makeApplication();
+    const owner = await signInAs("owner");
+    await viewCreditApp(lead.id);
+    const user = await signInAs("ours");
+    for (let i = 0; i < 10; i++) await viewSsn(lead.id);
+    const { application } = (await getLead(user, lead.id))!;
+    expect(application!.openings).toHaveLength(10);
+    expect(application!.openings[0]).toMatchObject({ part: "SSN", user: { email: user.email } });
+    expect(application!.allOpenings).toBe(11);
+    expect(JSON.stringify(application)).not.toContain(owner.email); // the earliest one
   });
 
   test("the row is written before anything is decrypted, and without it nothing is shown", async () => {
@@ -332,6 +364,91 @@ describe("credit application", () => {
     expect(await accesses()).toHaveLength(1);
     vi.stubEnv("PII_ENCRYPTION_KEY", "");
     await consoleOf(async () => expect(await viewCreditApp(lead.id)).toEqual({ state: "unreadable" }));
+  });
+});
+
+describe("what only the owner can do", () => {
+  const actions = () => prisma.ownerAction.findMany();
+  const runPurge = async () => {
+    vi.stubEnv("CRON_SECRET", "s3cret-value");
+    const { NextRequest } = await import("next/server");
+    return purge(new NextRequest("http://cron.example.com/", { headers: { authorization: "Bearer s3cret-value" } }));
+  };
+
+  test("a dealer, or nobody, deletes and resets nothing", async () => {
+    const { lead } = await withScan(scans.jpeg());
+    const { id } = await signInAs("ours");
+    const tryAll = async () => {
+      for (const act of [() => deleteApplicationEarly(lead.id), () => deleteLead(lead.id), () => resetDealersSecondStep(id)]) {
+        expect(await act()).toEqual({ problem: expect.stringContaining("aren't signed in") });
+      }
+    };
+    await tryAll();
+    await logout();
+    await tryAll();
+    expect(await prisma.creditApp.findFirstOrThrow()).toMatchObject({ encrypted: expect.stringMatching(/./), idScanKey: expect.any(String) });
+    expect((await prisma.user.findUniqueOrThrow({ where: { id } })).totpSetUpAt).not.toBeNull();
+    expect(await actions()).toEqual([]);
+  });
+
+  test("deletes an application with its scan: the lead and the record of openings stay", async () => {
+    const { lead, creditApp } = await withScan(scans.jpeg());
+    const owner = await signInAs("owner");
+    await viewCreditApp(lead.id);
+    expect(await outcome(() => deleteApplicationEarly(lead.id))).toBe(`/portal/leads/${lead.id}`);
+    expect(await prisma.creditApp.findUniqueOrThrow({ where: { id: creditApp.id } })).toMatchObject({
+      encrypted: "", idScanKey: null, purgedAt: expect.any(Date), deletedEarlyAt: expect.any(Date),
+    });
+    expect(bucket.objects.size).toBe(0);
+    expect((await prisma.lead.findUniqueOrThrow({ where: { id: lead.id } })).idempotencyKey).toBe(`purged:${lead.id}`);
+    expect(await accesses()).toHaveLength(1);
+    expect(await actions()).toEqual([
+      { id: expect.any(String), kind: "DELETED_APPLICATION", byUserId: owner.id, dealerSlug: "aamotorpdx", leadId: lead.id, targetUserId: null, at: expect.any(Date) },
+    ]);
+    expect(inspect(await openLeadPage(lead.id), { depth: null })).toContain("before the 90 days were over");
+    expect(await viewCreditApp(lead.id)).toEqual({ state: "deleted" });
+    expect(await deleteApplicationEarly(lead.id)).toEqual({ problem: expect.stringContaining("nothing to delete") });
+    expect(await actions()).toHaveLength(1);
+  });
+
+  test("deletes a lead with everything, and the log doesn't say whose it was", async () => {
+    const { lead } = await withScan(scans.jpeg());
+    await signInAs("owner");
+    await viewCreditApp(lead.id);
+    expect(await outcome(() => deleteLead(lead.id))).toBe("/admin/dealers/aamotorpdx");
+    expect(await prisma.lead.count()).toBe(0);
+    expect(bucket.objects.size).toBe(0);
+    expect(await accesses()).toHaveLength(1);
+    expect(JSON.stringify([await actions(), await prisma.creditApp.findMany()])).not.toMatch(/testy|mcsample/i);
+    const plain = await makeLead();
+    expect(await outcome(() => deleteLead(plain.id))).toBe("/admin/dealers/aamotorpdx");
+    expect(await deleteLead(plain.id)).toEqual({ problem: expect.stringContaining("nothing to delete") });
+  });
+
+  test("a scan that can't be deleted now goes with the next purge, also when its lead is gone", async () => {
+    const { lead } = await withScan(scans.jpeg());
+    await signInAs("owner");
+    const down = vi.spyOn(bucket.objects, "delete").mockImplementationOnce(() => {
+      throw Object.assign(new Error("down"), { code: "ETIMEDOUT" });
+    });
+    const output = await consoleOf(async () => expect(await outcome(() => deleteLead(lead.id))).toBe("/admin/dealers/aamotorpdx"));
+    expect(output).toContain("ETIMEDOUT");
+    down.mockRestore();
+    expect(bucket.objects.size).toBe(1);
+    expect((await runPurge()).status).toBe(200);
+    expect(bucket.objects.size).toBe(0);
+  });
+
+  test("resets a dealer's second step, but never an owner's", async () => {
+    const dealer = await signInAs("ours");
+    const owner = await signInAs("owner");
+    expect(await outcome(() => resetDealersSecondStep(dealer.id))).toBe("/admin/dealers/aamotorpdx");
+    expect(await prisma.user.findUniqueOrThrow({ where: { id: dealer.id } })).toMatchObject({ totpSecret: null, totpSetUpAt: null });
+    expect(await actions()).toMatchObject([{ kind: "RESET_SECOND_STEP", byUserId: owner.id, targetUserId: dealer.id, leadId: null }]);
+    for (const id of [owner.id, "nobody", undefined, { contains: "" }] as string[]) {
+      expect(await resetDealersSecondStep(id)).toEqual({ problem: expect.any(String) });
+    }
+    expect((await prisma.user.findUniqueOrThrow({ where: { id: owner.id } })).totpSetUpAt).not.toBeNull();
   });
 });
 

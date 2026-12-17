@@ -90,8 +90,9 @@ const confirmation = (page: Page) => main(page).getByText(CONFIRMATION);
 
 const stored = async () => {
   const app = await prisma.creditApp.findFirstOrThrow({ include: { lead: true } });
-  const owner = { dealerSlug: app.lead.dealerSlug, creditAppId: app.id };
-  return { app, owner, details: decryptPII<CreditAppDetails>(app.encrypted, { kind: "credit-app", ...owner }) };
+  const lead = app.lead!;
+  const owner = { dealerSlug: lead.dealerSlug, creditAppId: app.id };
+  return { app: { ...app, lead, leadId: lead.id }, owner, details: decryptPII<CreditAppDetails>(app.encrypted, { kind: "credit-app", ...owner }) };
 };
 
 const emptyScans = () => rm(SCANS, { recursive: true, force: true });

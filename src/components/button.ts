@@ -1,6 +1,8 @@
 const VARIANTS = {
   /** The accent. One per screen. */
   primary: "bg-accent text-accent-ink hover:opacity-90",
+  /** For what cannot be undone, and only where it is confirmed. */
+  danger: "border border-bad bg-surface text-bad hover:bg-bad/10",
   quiet: "border border-line bg-surface text-ink hover:bg-well",
 };
 

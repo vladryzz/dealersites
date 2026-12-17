@@ -3,16 +3,19 @@ import Link from "next/link";
 import type { ComponentProps } from "react";
 import { requireUser } from "@/auth/session";
 import { ImportStatus } from "@/components/portal/ImportStatus";
-import { PAGE_TITLE, Shell } from "@/components/portal/Shell";
+import { PeopleTable } from "@/components/portal/PeopleTable";
+import { PAGE_TITLE, SECTION_TITLE, Shell } from "@/components/portal/Shell";
 import { Status } from "@/components/portal/Status";
 import { BODY, CELL, CELL_LABEL, HEAD, HEAD_CELL, ROW_LINK, TABLE } from "@/components/portal/table";
 import { Warning } from "@/components/portal/Warning";
 import { webhookKey } from "@/leads/webhook";
 import { dealerOverview, FIGURE_DAYS } from "@/portal/figures";
 import { formatDuration, formatTimeWithin } from "@/portal/format";
+import { listPeople } from "@/portal/people";
 import { jobStates, type JobState } from "@/watch/jobs";
 import { lastTimes } from "@/watch/last-time";
 import { ownerAddresses } from "@/watch/owner-address";
+import { siteTroubles } from "@/watch/site";
 import { JOB_WORDS } from "@/watch/troubles";
 import { undelivered, undeliveredWords } from "@/watch/undelivered";
 
@@ -66,6 +69,9 @@ async function warningsFor(now: Date, jobs: JobState[], timeZone: string): Promi
     const { what, todo } = JOB_WORDS[name];
     urgent.push({ label: "Stopped", note: lastSuccess ? `Last worked: ${time(lastSuccess)}` : "Never worked", what, todo });
   }
+  for (const { key, words } of await siteTroubles(now)) {
+    urgent.push({ label: key === "all:owner-openings" ? "Check this" : "Not working", what: words.what, todo: words.todo });
+  }
   const unborn = jobs.filter(({ state }) => state === "new").map(({ name }) => JOB_WORDS[name].name);
   if (unborn.length > 0) {
     quiet.push({
@@ -101,6 +107,7 @@ export default async function AdminPage() {
   const jobs = await jobStates(now);
   const dealers = await dealerOverview(now, jobs);
   const { urgent, quiet } = await warningsFor(now, jobs, dealers[0].dealer.timeZone);
+  const owners = await listPeople({ role: "OWNER" }, now);
   const number = `${CELL} lg:text-right tabular-nums`;
   return (
     <Shell user={user}>
@@ -135,6 +142,16 @@ export default async function AdminPage() {
                 {row.noticeProblem && (
                   <span className="mt-1 block font-normal">
                     <Status tone="failed" label={undeliveredWords(row.noticeProblem.problem, "dealer", 1).label} />
+                  </span>
+                )}
+                {row.failedApplications && (
+                  <span className="mt-1 block font-normal">
+                    <Status tone="failed" label={`Applications not saved: ${row.failedApplications.count}`} />
+                  </span>
+                )}
+                {row.unusualOpenings && (
+                  <span className="mt-1 block font-normal">
+                    <Status tone="failed" label={`One login opened ${row.unusualOpenings} applications`} />
                   </span>
                 )}
                 {row.overdueDeletions > 0 && (
@@ -183,6 +200,9 @@ export default async function AdminPage() {
           ))}
         </tbody>
       </table>
+      <h2 className={`${SECTION_TITLE} mt-14 mb-2`}>Owners</h2>
+      <p className="mb-2 max-w-3xl text-pretty text-ink-2">They can open every lead and credit application. A dealer&apos;s logins are on the dealer&apos;s page.</p>
+      <PeopleTable people={owners} timeZone={dealers[0].dealer.timeZone} now={now} canReset={false} />
     </Shell>
   );
 }

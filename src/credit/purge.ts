@@ -1,9 +1,12 @@
 import { deleteOldAttempts } from "@/auth/limit";
+import { deleteOldLogins } from "@/auth/login-log";
 import { prisma } from "@/db/client";
+import { clearApplication, deleteScanOf } from "./delete";
 import { errorCode } from "./error-code";
+import { deleteOldFailures } from "./failures";
 import { deleteOldRefusals } from "@/leads/refusals";
 import { forgetVisitors } from "@/visitor/forget";
-import { deleteIdScan, discardUpload } from "./storage";
+import { discardUpload } from "./storage";
 
 /** An upload without an application for this long has none coming: the host stops a request after a minute. */
 export const STRAY_AFTER_MS = 60 * 60 * 1000;
@@ -13,12 +16,12 @@ const BUDGET_MS = 240_000;
 /**
  * Clears the applications whose time is up, then deletes their ID scans and those that were uploaded
  * for an application that was never saved. Clearing needs only the database, so a storage problem
- * can't delay it. What fails or is left over stays noted for the next run. Login attempts, visitors'
- * keys and counts of refused forms that no longer count are deleted here too.
+ * can't delay it. What fails or is left over stays noted for the next run. What else has a time limit
+ * is deleted here too: login attempts, records of logins, visitors' keys and counts of forms.
  */
 export async function purgeCreditApps() {
   const start = Date.now();
-  const counts = { cleared: 0, scansDeleted: 0, strayScans: 0, loginAttempts: 0, visitorKeys: 0, refusalCounts: 0, failed: 0, left: 0, codes: [] as string[] };
+  const counts = { cleared: 0, scansDeleted: 0, strayScans: 0, loginAttempts: 0, logins: 0, visitorKeys: 0, refusalCounts: 0, failureCounts: 0, failed: 0, left: 0, codes: [] as string[] };
   const noteFailure = (message: string, what: object, error: unknown) => {
     const code = errorCode(error);
     counts.failed++;
@@ -32,39 +35,27 @@ export async function purgeCreditApps() {
     select: { id: true, leadId: true, idScanKey: true },
     orderBy: { purgeAfter: "asc" },
   });
-  for (const { id, leadId, idScanKey } of due) {
+  for (const app of due) {
     try {
-      const [{ count }] = await prisma.$transaction([
-        prisma.creditApp.updateMany({
-          where: { id, NOT: { encrypted: "" } },
-          // With a scan it is purged once that is gone too.
-          data: { encrypted: "", ...(!idScanKey && { purgedAt: new Date() }) },
-        }),
-        // The old key was computed from the application.
-        prisma.lead.update({ where: { id: leadId }, data: { idempotencyKey: `purged:${leadId}` }, select: { id: true } }),
-      ]);
-      counts.cleared += count;
+      if (await prisma.$transaction((tx) => clearApplication(tx, app))) counts.cleared++;
     } catch (error) {
-      noteFailure("Credit application could not be cleared", { creditApp: id }, error);
+      noteFailure("Credit application could not be cleared", { creditApp: app.id }, error);
     }
   }
 
-  try {
-    counts.loginAttempts = await deleteOldAttempts();
-  } catch (error) {
-    noteFailure("Old login attempts could not be deleted", {}, error);
-  }
-
-  try {
-    counts.visitorKeys = await forgetVisitors();
-  } catch (error) {
-    noteFailure("Visitors' keys could not be deleted", {}, error);
-  }
-
-  try {
-    counts.refusalCounts = await deleteOldRefusals();
-  } catch (error) {
-    noteFailure("Old counts of refused forms could not be deleted", {}, error);
+  const chores = [
+    ["loginAttempts", "Old login attempts", deleteOldAttempts],
+    ["logins", "Old records of logins", deleteOldLogins],
+    ["visitorKeys", "Visitors' keys", forgetVisitors],
+    ["refusalCounts", "Old counts of refused forms", deleteOldRefusals],
+    ["failureCounts", "Old counts of failed applications", deleteOldFailures],
+  ] as const;
+  for (const [name, what, chore] of chores) {
+    try {
+      counts[name] = await chore();
+    } catch (error) {
+      noteFailure(`${what} could not be deleted`, {}, error);
+    }
   }
 
   const cleared = await prisma.creditApp.findMany({
@@ -73,14 +64,11 @@ export async function purgeCreditApps() {
   });
   const strays = await prisma.idScanUpload.findMany({ where: { createdAt: { lt: new Date(start - STRAY_AFTER_MS) } } });
   const deletions = shuffled([
-    ...cleared.map(({ id, idScanKey }) => async () => {
+    ...cleared.map((app) => async () => {
       try {
-        await deleteIdScan(idScanKey!);
-        // Only now, because the key is needed to try again.
-        const { count } = await prisma.creditApp.updateMany({ where: { id, idScanKey }, data: { idScanKey: null, purgedAt: new Date() } });
-        counts.scansDeleted += count;
+        if (await deleteScanOf(app)) counts.scansDeleted++;
       } catch (error) {
-        noteFailure("ID scan could not be deleted", { creditApp: id }, error);
+        noteFailure("ID scan could not be deleted", { creditApp: app.id }, error);
       }
     }),
     ...strays.map(({ key }) => async () => {

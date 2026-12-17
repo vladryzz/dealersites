@@ -6,7 +6,9 @@ import type { ReactNode } from "react";
 import { requireUser } from "@/auth/session";
 import { buttonClass } from "@/components/button";
 import { CreditApplication } from "@/components/portal/CreditApplication";
+import { DeleteLead } from "@/components/portal/DeleteLead";
 import { Facts, type Fact } from "@/components/portal/Facts";
+import { Openings } from "@/components/portal/Openings";
 import { PAGE_TITLE, SECTION_TITLE, Shell } from "@/components/portal/Shell";
 import { Status } from "@/components/portal/Status";
 import { getDealer } from "@/dealers";
@@ -121,12 +123,15 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
                 </>
               ) : (
                 <p className="mt-1 text-ink-2">
-                  {application.state === "expired"
-                    ? "Applications are kept for 90 days. This one can't be opened any more and is being deleted."
-                    : "The details were deleted, as they are for every application after 90 days."}
+                  {application.deletedEarlyAt
+                    ? `The company that runs this website deleted the details on ${formatDay(application.deletedEarlyAt, timeZone)}, before the 90 days were over.`
+                    : application.state === "expired"
+                      ? "Applications are kept for 90 days. This one can't be opened any more and is being deleted."
+                      : "The details were deleted, as they are for every application after 90 days."}
                   {application.state === "deleted" && application.scan === "deleting" && " The ID scan is still being deleted and can't be opened any more."}
                 </p>
               )}
+              <Openings openings={application.openings} all={application.allOpenings} timeZone={timeZone} now={now} />
             </section>
           )}
           {message && (
@@ -173,6 +178,7 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
           </aside>
         )}
       </div>
+      {user.role === "OWNER" && <DeleteLead leadId={lead.id} hasApplication={hasApplication} />}
     </Shell>
   );
 }

@@ -5,11 +5,13 @@ import { notFound } from "next/navigation";
 import { requireUser } from "@/auth/session";
 import { ImportTable } from "@/components/portal/ImportTable";
 import { LeadList } from "@/components/portal/LeadList";
+import { PeopleTable } from "@/components/portal/PeopleTable";
 import { PAGE_TITLE, SECTION_TITLE, Shell } from "@/components/portal/Shell";
 import { Warning } from "@/components/portal/Warning";
 import { allDealers } from "@/dealers";
 import { recentImports } from "@/portal/figures";
 import { listLeads } from "@/portal/leads";
+import { listPeople } from "@/portal/people";
 import { formatTimeWithin } from "@/portal/format";
 import { undelivered, undeliveredWords } from "@/watch/undelivered";
 
@@ -27,6 +29,7 @@ export default async function AdminDealerPage({ params, searchParams }: Props) {
   if (!list) notFound();
   const imports = await recentImports(slug);
   const now = new Date();
+  const people = await listPeople({ dealerSlug: slug }, now);
   const noticeProblem = await undelivered({ dealerSlug: slug }, now);
   return (
     <Shell user={user}>
@@ -52,6 +55,8 @@ export default async function AdminDealerPage({ params, searchParams }: Props) {
       <LeadList {...list} isFirstPage={before === undefined} dealer={dealer} path={`/admin/dealers/${slug}`} />
       <h2 className={`${SECTION_TITLE} mt-14 mb-2`}>Inventory imports</h2>
       <ImportTable runs={imports} timeZone={dealer.timeZone} now={now} />
+      <h2 className={`${SECTION_TITLE} mt-14 mb-2`}>Who can sign in</h2>
+      <PeopleTable people={people} timeZone={dealer.timeZone} now={now} canReset />
     </Shell>
   );
 }
