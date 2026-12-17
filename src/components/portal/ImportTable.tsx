@@ -6,6 +6,32 @@ import { BODY, CELL, CELL_LABEL, HEAD, HEAD_CELL, TABLE } from "./table";
 
 const COUNTS = [["rows", "Cars in feed"], ["added", "Added"], ["updated", "Updated"], ["sold", "Sold"]] as const;
 
+type Skipped = { line: number; reason: string; vin: string | null };
+
+/** What was missing in the file of a run. The rows are there to be corrected in DealerCenter. */
+function Gaps({ run }: { run: ImportRun }) {
+  const skippedRows = (run.skippedRows ?? []) as Skipped[];
+  const total = Math.max(run.skipped ?? 0, skippedRows.length);
+  const without = ([["price", run.noPrice], ["mileage", run.noMileage], ["photo", run.noPhoto]] as const)
+    .filter(([, count]) => count)
+    .map(([what, count]) => `${count!.toLocaleString("en-US")} without a ${what}`);
+  return (
+    <>
+      {without.length > 0 && <span className="mt-1 block text-sm text-ink-2">Cars {without.join(", ")}</span>}
+      {skippedRows.length > 0 && (
+        <details className="mt-1 text-sm text-left">
+          <summary className="cursor-pointer text-ink-2">{total === 1 ? "1 row was skipped" : `${total.toLocaleString("en-US")} rows were skipped`}</summary>
+          <ul className="mt-1 text-ink-2">
+            {skippedRows.map(({ line, reason, vin }) => (
+              <li key={line} className="wrap-anywhere">Line {line}: {reason}{vin && ` (${oneLine(vin)})`}</li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </>
+  );
+}
+
 export function ImportTable({ runs, timeZone, now }: { runs: ImportRun[]; timeZone: string; now: Date }) {
   if (runs.length === 0) return <p className="text-ink-2">No import has run yet. They run every 3 hours.</p>;
   return (
@@ -28,6 +54,7 @@ export function ImportTable({ runs, timeZone, now }: { runs: ImportRun[]; timeZo
             <th scope="row" className={`${CELL} font-normal whitespace-nowrap tabular-nums max-lg:basis-[45%]`}>{formatTime(run.startedAt, timeZone, now)}</th>
             <td className={`${CELL} text-pretty lg:w-1/2 ${run.ok ? "max-lg:grow max-lg:basis-[40%] max-lg:text-right" : "max-lg:basis-full"}`}>
               {run.ok ? <Status tone="done" label="Worked" /> : <Status tone="failed" label="Failed" />}
+              <Gaps run={run} />
               {run.error && <span className="mt-1 block text-ink-2 wrap-anywhere">{oneLine(run.error)}</span>}
             </td>
             {COUNTS.map(([key, name]) => (

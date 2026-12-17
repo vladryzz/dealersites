@@ -3,6 +3,7 @@ import path from "node:path";
 import { beforeEach, describe, expect, test } from "vitest";
 import { prisma } from "@/db/client";
 import { getDealer } from "@/dealers";
+import { plainText, wholeNumber } from "@/inventory/feed-text";
 import { mapBodyType, parseFeed, type VehicleInput } from "@/inventory/feed";
 import { importInventory } from "@/inventory/import";
 import { resetDb } from "./helpers/db";
@@ -150,6 +151,36 @@ describe("parseFeed", () => {
   });
 });
 
+describe("what a cell can hold", () => {
+  test.each([
+    ["$18,500", 18500], ["18500", 18500], ["$18500 USD", 18500], ["USD 18,500", 18500], ["US$ 18,500.00", 18500], ["18500.0000", 18500], ["$12,500.60", 12501], ["18 500", 18500],
+    ["18.500", 0], ["1.234", 0], ["-5", 0], ["call", 0], ["18,50", 0], ["$18,500 or best offer", 0], ["18500 mi", 0], ["", 0], [undefined, 0],
+  ])("the price %j is %i", (typed, price) => expect(wholeNumber(typed, "dollars")).toBe(price));
+  test.each([["42,100 mi", 42100], ["42100 miles", 42100], ["42,100 Mi.", 42100], ["42100", 42100], ["1 mile", 1], ["42,100 km", 0], ["TMU", 0], ["$42,100", 0]])(
+    "the mileage %j is %i", (typed, mileage) => expect(wholeNumber(typed, "miles")).toBe(mileage),
+  );
+  test.each([
+    ["<b>One&nbsp;owner</b><br>Clean title", "One owner\nClean title"],
+    ["&lt;p&gt;Nice&lt;/p&gt;&lt;p&gt;Car&lt;/p&gt;", "Nice\nCar"],
+    ["Tom&#39;s &amp; Ann&#x2019;s &quot;car&quot;", "Tom's & Ann\u2019s \"car\""],
+    ["Under <5 miles, a < b, &unknown; &#0;&#55296;", "Under <5 miles, a < b, &unknown;"],
+    ["a\u0000b\r\n\r\n\r\n\r\nc  d", "ab\n\nc d"],
+    ['<style>p { color: red }</style><p class="x">Hi</p><script>bad()</script>', "Hi"],
+    ["<br/>&nbsp;", null],
+    ["", null],
+  ])("the text %j becomes %j", (typed, shown) => expect(plainText(typed)).toBe(shown));
+  test("names are cleaned too, and stay on one line", () => {
+    expect(parseFeed(csv(csvRow({ make: "Chrysler", model: "Town &amp; Country" })), fieldMap).rows[0].model).toBe("Town & Country");
+  });
+  test("photos are split where the dealer's config says, and links that run together are no photo", () => {
+    const photos = '"https://a.example.com/1.jpg,https://a.example.com/2.jpg"';
+    expect(parseFeed(csv(csvRow({ photos })), fieldMap, ",").rows[0].photos).toEqual(["https://a.example.com/1.jpg", "https://a.example.com/2.jpg"]);
+    expect(parseFeed(csv(csvRow({ photos })), fieldMap).rows[0].photos).toEqual([]);
+    const proxied = "https://a.example.com/fetch/https://b.example.com/1.jpg";
+    expect(parseFeed(csv(csvRow({ photos: proxied })), fieldMap).rows[0].photos).toEqual([proxied]);
+  });
+});
+
 describe("mapBodyType", () => {
   test("maps body styles", () => {
     expect(mapBodyType("Pickup")).toBe("TRUCK");
@@ -162,6 +193,11 @@ describe("mapBodyType", () => {
     expect(mapBodyType("Boat")).toBe("OTHER");
     expect(mapBodyType("")).toBe("OTHER");
   });
+  test.each([
+    ["Crew Cab", "TRUCK"], ["Extended Cab", "TRUCK"], ["Quad Cab", "TRUCK"], ["Double Cab", "TRUCK"], ["SuperCrew", "TRUCK"], ["Crew Cab Pickup", "TRUCK"],
+    ["4D Double Cab", "TRUCK"], ["Regular Cab Long Bed", "TRUCK"], ["Cargo", "VAN"], ["Extended Cargo Van", "VAN"], ["Passenger Van", "VAN"],
+    ["Cabriolet", "CAR"], ["Roadster", "CAR"], ["4dr Car", "CAR"], ["Sport Wagon", "CAR"], ["Hatchback 4D", "CAR"], ["SUV 4WD", "SUV"],
+  ])("%s is a %s", (style, type) => expect(mapBodyType(style)).toBe(type));
 });
 
 describe("importInventory", () => {
@@ -274,7 +310,7 @@ describe("importInventory", () => {
   test("VINs to preserve are not marked SOLD", async () => {
     const [v1, v2, v3] = vins(3);
     await importInventory(SLUG, [vehicle(v1), vehicle(v2), vehicle(v3)]);
-    const result = await importInventory(SLUG, [vehicle(v1), vehicle(v2)], [v3]);
+    const result = await importInventory(SLUG, [vehicle(v1), vehicle(v2)], [{ line: 4, reason: "invalid year", vin: v3, price: 10000 }]);
     expect(result.sold).toBe(0);
     expect((await get(v3)).status).toBe("LISTED");
     // without the preserve list the same feed sells it
@@ -282,10 +318,40 @@ describe("importInventory", () => {
     expect(sold.sold).toBe(1);
   });
 
+  test("a listed car whose row can't be used doesn't keep an old price", async () => {
+    const [v1, v2, v3, v4] = vins(4);
+    await importInventory(SLUG, vins(4).map((vin) => vehicle(vin)));
+    const text = csv(csvRow({ vin: v1 }), csvRow({ vin: v2, year: "soon", price: "$9000" }), csvRow({ vin: v3, year: "soon", price: "ask" }), csvRow({ vin: v4, make: "", price: "10000" }));
+    const { rows, skipped } = parseFeed(text, fieldMap);
+    expect(await importInventory(SLUG, rows, skipped)).toMatchObject({ ok: false }); // under half
+    expect((await get(v2)).price).toBe(10000);
+    const more = [vehicle("VINMORE0000000001"), vehicle("VINMORE0000000002")];
+    expect(await importInventory(SLUG, [...rows, ...more], skipped)).toMatchObject({ ok: true, updated: 2, sold: 0 });
+    expect([(await get(v2)).price, (await get(v3)).price, (await get(v4)).price]).toEqual([9000, 0, 10000]);
+    expect(await listed()).toBe(6);
+  });
+
+  test("a run says what the file lacked", async () => {
+    const [v1, v2, v3] = vins(3);
+    const { rows, skipped } = parseFeed(
+      csv(csvRow({ vin: v1, price: "ask" }), csvRow({ vin: v2, photos: "https://a.example.com/1.jpg" }), csvRow({ vin: v2 }), csvRow({ vin: "" }), csvRow({ vin: v3, year: "soon" })),
+      fieldMap,
+    );
+    await importInventory(SLUG, rows, skipped);
+    expect(await prisma.importRun.findFirstOrThrow()).toMatchObject({
+      ok: true, rows: 2, skipped: 2, noPrice: 1, noMileage: 0, noPhoto: 2,
+      skippedRows: [
+        { line: 3, reason: "duplicate VIN (later row used)", vin: v2 },
+        { line: 5, reason: "missing VIN", vin: null },
+        { line: 6, reason: "invalid year", vin: v3 },
+      ],
+    });
+  });
+
   test("a feed whose only content is skipped rows (all preserved) is rejected and sells nothing", async () => {
     const [v1] = vins(1);
     await importInventory(SLUG, [vehicle(v1)]);
-    const result = await importInventory(SLUG, [], [v1]);
+    const result = await importInventory(SLUG, [], [{ line: 2, reason: "invalid year", vin: v1 }]);
     expect(result.ok).toBe(false);
     expect((await get(v1)).status).toBe("LISTED");
   });
@@ -300,7 +366,7 @@ describe("importInventory", () => {
     const result = await importInventory(
       SLUG,
       second.rows,
-      second.skipped.flatMap((s) => (s.vin ? [s.vin] : [])),
+      second.skipped,
     );
     expect(result).toMatchObject({ ok: true, sold: 0 });
     expect(await listed()).toBe(12);
