@@ -1,8 +1,10 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { isPlatformHost, isPlatformPath, PLATFORM_PATH_HEADER } from "@/auth/platform";
 import { hasOwnPolicy, hasStrictPolicy, strictPolicy } from "@/csp";
-import { resolveDealer } from "@/dealers";
+import { resolveDealer, type DealerConfig } from "@/dealers";
+import { pausedPage } from "@/dealers/paused-page";
 import { redirectTarget } from "@/dealers/redirect";
+import { isPaused } from "@/dealers/website-state";
 
 const CSP = "content-security-policy";
 
@@ -10,6 +12,22 @@ const notFound = () => new NextResponse("Not found", { status: 404 });
 
 /** The tab's icon, which both kinds of host have. */
 const isIcon = (pathname: string) => pathname === "/favicon.ico" || pathname === "/dealer-icon";
+
+/** What a paused website still answers. Without its robots.txt, search engines would take the pause for a ban. */
+const isOpenInPause = (pathname: string) => isIcon(pathname) || pathname === "/robots.txt";
+
+/** For every page, form and route of a paused dealer. Search engines come back in a day, and nothing keeps the page. */
+const paused = (dealer: DealerConfig) =>
+  new NextResponse(pausedPage(dealer), {
+    status: 503,
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Retry-After": "86400",
+      "Cache-Control": "no-store",
+      // The page has its own styles, and the browser asks for the tab's icon. Nothing else.
+      [CSP]: "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    },
+  });
 
 /** Passes the request on with the headers our pages trust. Whatever the client sent in them is gone. */
 function pass(request: NextRequest, trusted: Record<string, string> = {}) {
@@ -49,7 +67,7 @@ const isSoftVisitAroundForm = (request: NextRequest) =>
   !request.nextUrl.pathname.startsWith("/api/") &&
   (isForm(request.nextUrl.pathname) || comesFromForm(request));
 
-export function middleware(request: NextRequest) {
+export async function middleware(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
   // The scheduler calls a host that is not a dealer domain; the route checks CRON_SECRET itself.
   // This is the only path exempt from host resolution.
@@ -66,6 +84,10 @@ export function middleware(request: NextRequest) {
   const dealer = resolveDealer(host);
   if (!dealer || isPlatformPath(pathname)) return notFound();
 
+  // Before anything of the website, so that no page or form has to know. A soft visit gets this too, and as it is no
+  // page data the browser loads the page itself.
+  if (!isOpenInPause(pathname) && (await isPaused(dealer.slug))) return paused(dealer);
+
   const target = redirectTarget(dealer, request.url);
   if (target) return NextResponse.redirect(target, 301);
   if (isSoftVisitAroundForm(request)) return new NextResponse("Load this page", { headers: { "Cache-Control": "no-store" } });
@@ -73,5 +95,7 @@ export function middleware(request: NextRequest) {
 }
 
 export const config = {
+  // For the database, which says whether a website is paused.
+  runtime: "nodejs",
   matcher: ["/((?!_next/static|_next/image).*)"],
 };

@@ -5,7 +5,8 @@ import { decryptPII } from "@/credit/crypto";
 import type { CreditAppDetails } from "@/credit/schema";
 import { prisma } from "@/db/client";
 import { resetDb } from "../tests/helpers/db";
-import { collectErrors, comeBack, emptyMailbox, hasEmails, readEmail, typeLikePeople } from "./helpers";
+import { agree, field, fillAll, fillCredit, fillHome, fillWork, fillYou, heading, main, press } from "./application";
+import { collectErrors, comeBack, emptyMailbox, hasEmails, readEmail } from "./helpers";
 
 const PHONE = "(503) 386-2867";
 const CONFIRMATION = "Thanks, Testy. We received your application and we're sending a confirmation to testy@example.com.";
@@ -27,13 +28,6 @@ const readable = (url: string) => {
 };
 const SCANS = path.join(import.meta.dirname, "../.id-scans-e2e");
 
-const main = (page: Page) => page.locator("main");
-const field = (page: Page, label: string | RegExp) => main(page).getByLabel(label);
-const press = (page: Page, name: string) => main(page).getByRole("button", { name, exact: true }).click();
-const heading = (page: Page, name: string) => main(page).getByRole("heading", { level: 2, name, exact: true });
-const choose = (page: Page, group: string, option: string) =>
-  main(page).getByRole("radiogroup", { name: group }).getByText(option, { exact: true }).click();
-
 /** A drawing that looks nothing like a real document, as a PNG of the given width. */
 async function drawnPhoto(page: Page, width = 3200): Promise<Buffer> {
   const url = await page.evaluate((w) => {
@@ -54,49 +48,6 @@ async function drawnPhoto(page: Page, width = 3200): Promise<Buffer> {
 const addScan = (page: Page, buffer: Buffer, name = "holiday in Testville.png") =>
   main(page).locator("#idScan").setInputFiles({ name, mimeType: "image/png", buffer });
 
-async function fillYou(page: Page) {
-  await field(page, "First name").fill("Testy");
-  await field(page, "Last name").fill("McSample");
-  await field(page, /^Phone/).fill("503-555-0100");
-  await field(page, "Email").fill("testy@example.com");
-  await field(page, /^Date of birth/).fill("07231984");
-  await press(page, "Continue");
-}
-async function fillHome(page: Page) {
-  await field(page, "Street address").fill("742 Zephyrquarry Ln");
-  await field(page, "City").fill("Imaginaryville");
-  await field(page, "State").selectOption("OR");
-  await field(page, "ZIP code").fill("97299");
-  await choose(page, "Do you rent or own?", "Rent");
-  await choose(page, "Time at this address", "2 to 5 years");
-  await press(page, "Continue");
-}
-async function fillWork(page: Page) {
-  await choose(page, "Work status", "Employed");
-  await choose(page, "Time at this job", "Over 5 years");
-  await field(page, /^Employer/).fill("Fakecorp Widgets");
-  await field(page, /^Monthly income/).fill("43217");
-  await press(page, "Continue");
-}
-async function fillCredit(page: Page) {
-  await field(page, /^Down payment/).fill("$12,389");
-  await main(page).getByRole("textbox", { name: "Social Security number" }).fill("219099999");
-  await press(page, "Continue");
-}
-/** From the first step to the review, without anything for the ID step. */
-async function fillAll(page: Page, open = () => page.goto("/finance") as Promise<unknown>) {
-  await open();
-  await fillYou(page);
-  await fillHome(page);
-  await press(page, "Skip this step");
-  await fillWork(page);
-  await fillCredit(page);
-  await expect(heading(page, "Review and send")).toBeFocused();
-}
-const agree = async (page: Page) => {
-  await main(page).locator("#authorization").check();
-  await typeLikePeople(page);
-};
 const confirmation = (page: Page) => main(page).getByText(CONFIRMATION);
 
 const stored = async () => {

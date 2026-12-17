@@ -1,7 +1,7 @@
 import { hostName } from "@/dealers/host";
 
 // The platform host is where dealers sign in: app.<PLATFORM_SENDING_DOMAIN>. The middleware uses this
-// file too, so it must not import anything that needs Node.
+// file too.
 
 /** Only in development and in the e2e run, which counts as production like `next start` does. */
 const LOCAL_HOST = "app.localhost";

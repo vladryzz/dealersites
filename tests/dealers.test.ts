@@ -294,45 +294,45 @@ describe("middleware", () => {
     new NextRequest(`http://${host}${path}`, { headers: { host, ...headers } });
   const forwarded = (res: Response, name: string) => res.headers.get(`x-middleware-request-${name}`);
 
-  test("sets x-dealer-slug for a known host", () => {
-    const res = middleware(req("aamotorpdx.localhost:3000"));
+  test("sets x-dealer-slug for a known host", async () => {
+    const res = await middleware(req("aamotorpdx.localhost:3000"));
     expect(res.status).toBe(200);
     expect(forwarded(res, "x-dealer-slug")).toBe("aamotorpdx");
   });
-  test("returns 404 for an unknown host", () => {
-    expect(middleware(req("evil.example.com")).status).toBe(404);
+  test("returns 404 for an unknown host", async () => {
+    expect((await middleware(req("evil.example.com"))).status).toBe(404);
   });
-  test("overwrites a client-sent x-dealer-slug", () => {
-    const res = middleware(req("aamotorpdx.localhost:3000", "/", { "x-dealer-slug": "other" }));
+  test("overwrites a client-sent x-dealer-slug", async () => {
+    const res = await middleware(req("aamotorpdx.localhost:3000", "/", { "x-dealer-slug": "other" }));
     expect(forwarded(res, "x-dealer-slug")).toBe("aamotorpdx");
   });
-  test("a client-sent x-dealer-slug does not rescue an unknown host", () => {
-    const res = middleware(req("evil.example.com", "/", { "x-dealer-slug": "aamotorpdx" }));
+  test("a client-sent x-dealer-slug does not rescue an unknown host", async () => {
+    const res = await middleware(req("evil.example.com", "/", { "x-dealer-slug": "aamotorpdx" }));
     expect(res.status).toBe(404);
   });
-  test("exempts /api/cron/* from host resolution, even on an unknown host", () => {
-    const res = middleware(req("cron.vercel.example", "/api/cron/import-inventory"));
+  test("exempts /api/cron/* from host resolution, even on an unknown host", async () => {
+    const res = await middleware(req("cron.vercel.example", "/api/cron/import-inventory"));
     expect(res.status).toBe(200);
     expect(forwarded(res, "x-dealer-slug")).toBeNull();
   });
-  test("the tab's icon follows the host like any page, so nobody can ask for another dealer's", () => {
+  test("the tab's icon follows the host like any page, so nobody can ask for another dealer's", async () => {
     for (const path of ["/favicon.ico", "/dealer-icon"]) {
-      expect(forwarded(middleware(req("aamotorpdx.localhost:3000", path)), "x-dealer-slug"), path).toBe("aamotorpdx");
-      expect(middleware(req("evil.example.com", path, { "x-dealer-slug": "aamotorpdx" })).status, path).toBe(404);
-      const portal = middleware(req("app.localhost:3000", path, { accept: "*/*", "x-dealer-slug": "aamotorpdx", "x-platform-path": "/portal" }));
+      expect(forwarded(await middleware(req("aamotorpdx.localhost:3000", path)), "x-dealer-slug"), path).toBe("aamotorpdx");
+      expect((await middleware(req("evil.example.com", path, { "x-dealer-slug": "aamotorpdx" }))).status, path).toBe(404);
+      const portal = await middleware(req("app.localhost:3000", path, { accept: "*/*", "x-dealer-slug": "aamotorpdx", "x-platform-path": "/portal" }));
       expect(portal.status, path).toBe(200);
       expect(passedOn(portal)).toEqual(expect.not.arrayContaining(["x-dealer-slug", "x-platform-path"]));
       expect(unstable_doesMiddlewareMatch({ config, url: path }), path).toBe(true);
     }
   });
-  test("strips a client-sent x-dealer-slug on a cron path", () => {
-    const res = middleware(req("cron.vercel.example", "/api/cron/x", { accept: "*/*", "x-dealer-slug": "aamotorpdx" }));
+  test("strips a client-sent x-dealer-slug on a cron path", async () => {
+    const res = await middleware(req("cron.vercel.example", "/api/cron/x", { accept: "*/*", "x-dealer-slug": "aamotorpdx" }));
     expect(passedOn(res)).toContain("accept");
     expect(passedOn(res)).not.toContain("x-dealer-slug");
   });
-  test("exempts nothing else: unknown host still 404s on lookalike and other API paths", () => {
+  test("exempts nothing else: unknown host still 404s on lookalike and other API paths", async () => {
     for (const path of ["/", "/api/cron", "/api/cronx/a", "/api/other", "/x/api/cron/a", "/api/cron/../leads"]) {
-      expect(middleware(req("evil.example.com", path)).status, path).toBe(404);
+      expect((await middleware(req("evil.example.com", path))).status, path).toBe(404);
     }
   });
   describe("redirects from the dealer's old site", () => {
@@ -342,36 +342,36 @@ describe("middleware", () => {
     beforeEach(() => void Object.assign(redirects, OLD));
     afterEach(() => Object.keys(OLD).forEach((path) => delete redirects[path]));
 
-    const target = (path: string) => {
-      const res = middleware(req(HOST, path));
+    const target = async (path: string) => {
+      const res = await middleware(req(HOST, path));
       return res.status === 301 ? res.headers.get("location") : res.status;
     };
 
-    test("301-redirects a path listed in dealer.redirects", () => {
-      expect(target("/old-page")).toBe(`http://${HOST}/visit`);
-      expect(target("/old-page?utm_source=x")).toBe(`http://${HOST}/visit`);
+    test("301-redirects a path listed in dealer.redirects", async () => {
+      expect(await target("/old-page")).toBe(`http://${HOST}/visit`);
+      expect(await target("/old-page?utm_source=x")).toBe(`http://${HOST}/visit`);
     });
-    test("with and without a slash at the end, however the path is listed", () => {
-      expect(target("/old-page/")).toBe(`http://${HOST}/visit`);
-      expect(target("/with-slash")).toBe(`http://${HOST}/sell`);
-      expect(target("/with-slash/")).toBe(`http://${HOST}/sell`);
+    test("with and without a slash at the end, however the path is listed", async () => {
+      expect(await target("/old-page/")).toBe(`http://${HOST}/visit`);
+      expect(await target("/with-slash")).toBe(`http://${HOST}/sell`);
+      expect(await target("/with-slash/")).toBe(`http://${HOST}/sell`);
     });
-    test("in upper or lower case, however the path is listed", () => {
+    test("in upper or lower case, however the path is listed", async () => {
       for (const path of ["/Used-Cars/Index.aspx", "/used-cars/index.aspx", "/USED-CARS/INDEX.ASPX/"]) {
-        expect(target(path), path).toBe(`http://${HOST}/`);
+        expect(await target(path), path).toBe(`http://${HOST}/`);
       }
-      expect(target("/OLD-PAGE")).toBe(`http://${HOST}/visit`);
+      expect(await target("/OLD-PAGE")).toBe(`http://${HOST}/visit`);
     });
-    test("an old path that differs from ours only in its letters doesn't go round in circles", () => {
-      expect(target("/About")).toBe(`http://${HOST}/about`);
-      expect(target("/about")).toBe(200);
+    test("an old path that differs from ours only in its letters doesn't go round in circles", async () => {
+      expect(await target("/About")).toBe(`http://${HOST}/about`);
+      expect(await target("/about")).toBe(200);
       // Next takes the slash away again, so a new address with one would come back here.
-      expect(target("/CONTACT")).toBe(`http://${HOST}/contact`);
-      expect(target("/contact")).toBe(200);
+      expect(await target("/CONTACT")).toBe(`http://${HOST}/contact`);
+      expect(await target("/contact")).toBe(200);
     });
-    test("leaves paths that only start the same alone", () => {
-      expect(target("/old-page-2")).toBe(200);
-      expect(target("/")).toBe(200);
+    test("leaves paths that only start the same alone", async () => {
+      expect(await target("/old-page-2")).toBe(200);
+      expect(await target("/")).toBe(200);
     });
   });
 });
@@ -384,38 +384,38 @@ describe("middleware on the platform host", () => {
   const PRIVATE = ["/login", "/logout", "/portal", "/portal/leads/abc", "/portal/leads/abc/id-scan", "/admin", "/admin/dealers/aamotorpdx", "/api/health", "/api/webhooks/resend"];
   beforeEach(() => void vi.stubEnv("PLATFORM_SENDING_DOMAIN", "platform.example.com"));
 
-  test("only the private pages exist, and / leads to the login", () => {
+  test("only the private pages exist, and / leads to the login", async () => {
     for (const path of PRIVATE) {
-      const res = middleware(req(HOST, `${path}?a=b`));
+      const res = await middleware(req(HOST, `${path}?a=b`));
       expect(res.status, path).toBe(200);
       expect(forwarded(res, "x-platform-path")).toBe(`${path}?a=b`);
     }
-    const start = middleware(req(`${HOST.toUpperCase()}:443`));
+    const start = await middleware(req(`${HOST.toUpperCase()}:443`));
     expect(start.status).toBe(307);
     expect(new URL(start.headers.get("location")!).pathname).toBe("/login");
     for (const path of ["/finance", "/cars/2020-honda-civic-000001", "/robots.txt", "/sitemap.xml", "/api/other", "/api/healthy", "/api/webhooks-x", "/portals", "/administrator", "/dealers/aamotorpdx/logo.svg"]) {
-      expect(middleware(req(HOST, path)).status, path).toBe(404);
+      expect((await middleware(req(HOST, path))).status, path).toBe(404);
     }
   });
-  test("x-dealer-slug is always removed there", () => {
-    const res = middleware(req(HOST, "/portal", { "x-dealer-slug": "aamotorpdx" }));
+  test("x-dealer-slug is always removed there", async () => {
+    const res = await middleware(req(HOST, "/portal", { "x-dealer-slug": "aamotorpdx" }));
     expect(res.headers.get("x-middleware-override-headers") ?? "").not.toContain("x-dealer-slug");
   });
-  test("portal routes 404 on dealer domain", () => {
+  test("portal routes 404 on dealer domain", async () => {
     for (const host of ["aamotorpdx.com", "www.aamotorpdx.com", "aamotorpdx.localhost:3000"]) {
-      for (const path of PRIVATE) expect(middleware(req(host, path)).status, host + path).toBe(404);
+      for (const path of PRIVATE) expect((await middleware(req(host, path))).status, host + path).toBe(404);
     }
   });
-  test("a client can't claim to be on the platform host", () => {
+  test("a client can't claim to be on the platform host", async () => {
     for (const [host, path] of [["aamotorpdx.com", "/"], ["cron.example.com", "/api/cron/x"]]) {
-      const res = middleware(req(host, path, { accept: "*/*", "x-platform-path": "/portal" }));
+      const res = await middleware(req(host, path, { accept: "*/*", "x-platform-path": "/portal" }));
       expect(passedOn(res), host).toContain("accept");
       expect(passedOn(res), host).not.toContain("x-platform-path");
     }
   });
-  test("unknown hosts and lookalikes get a 404", () => {
+  test("unknown hosts and lookalikes get a 404", async () => {
     for (const host of ["platform.example.com", "app.example.com", "www.app.platform.example.com", "app.platform.example.com.evil.example", "evilapp.platform.example.com"]) {
-      expect(middleware(req(host, "/portal")).status, host).toBe(404);
+      expect((await middleware(req(host, "/portal"))).status, host).toBe(404);
     }
   });
   test("without a platform domain there is no platform host", () => {
