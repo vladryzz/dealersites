@@ -8,14 +8,20 @@ import { LeadList } from "@/components/portal/LeadList";
 import { PeopleTable } from "@/components/portal/PeopleTable";
 import { PAGE_TITLE, SECTION_TITLE, Shell } from "@/components/portal/Shell";
 import { Warning } from "@/components/portal/Warning";
+import { WebsiteSwitch } from "@/components/portal/WebsiteSwitch";
 import { allDealers } from "@/dealers";
+import { readAccount } from "@/dealers/website-state";
 import { recentImports } from "@/portal/figures";
 import { listLeads } from "@/portal/leads";
+import { setWebsiteState } from "@/portal/owner-actions";
 import { listPeople } from "@/portal/people";
 import { formatTimeWithin } from "@/portal/format";
 import { undelivered, undeliveredWords } from "@/watch/undelivered";
 
 export const metadata: Metadata = { title: "Dealer" };
+
+/** This long after a change, shoppers may still see the website as it was. */
+const CHANGE_MS = 60_000;
 
 type Props = { params: Promise<{ slug: string }>; searchParams: Promise<{ before?: string }> };
 
@@ -27,6 +33,7 @@ export default async function AdminDealerPage({ params, searchParams }: Props) {
   const { before } = await searchParams;
   const list = await listLeads(user, { before, dealerSlug: slug });
   if (!list) notFound();
+  const { state, since } = await readAccount(slug);
   const imports = await recentImports(slug);
   const now = new Date();
   const people = await listPeople({ dealerSlug: slug }, now);
@@ -51,7 +58,17 @@ export default async function AdminDealerPage({ params, searchParams }: Props) {
           />
         </div>
       )}
-      <h2 className={`${SECTION_TITLE} mt-8 mb-2`}>Leads</h2>
+      <WebsiteSwitch
+        actions={{
+          ACTIVE: setWebsiteState.bind(null, slug, "ACTIVE"),
+          PAYMENT_DUE: setWebsiteState.bind(null, slug, "PAYMENT_DUE"),
+          PAUSED: setWebsiteState.bind(null, slug, "PAUSED"),
+        }}
+        state={state}
+        since={since ? formatTimeWithin(since, dealer.timeZone, now) : undefined}
+        isNew={since !== null && now.getTime() - since.getTime() < CHANGE_MS}
+      />
+      <h2 className={`${SECTION_TITLE} mt-14 mb-2`}>Leads</h2>
       <LeadList {...list} isFirstPage={before === undefined} dealer={dealer} path={`/admin/dealers/${slug}`} />
       <h2 className={`${SECTION_TITLE} mt-14 mb-2`}>Inventory imports</h2>
       <ImportTable runs={imports} timeZone={dealer.timeZone} now={now} />

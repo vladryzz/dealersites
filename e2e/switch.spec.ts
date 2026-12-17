@@ -3,6 +3,7 @@ import { prisma } from "@/db/client";
 import { aamotorpdx } from "@/dealers/aamotorpdx";
 import { agree, fillAll, main, press } from "./application";
 import { collectErrors, seedInventory, typeLikePeople } from "./helpers";
+import { APP, button, DEALER, makeLogins, OWNER, signIn } from "./login";
 
 // The switch on a dealer's website. The server remembers the state for 15 seconds, so each change takes a while to
 // show, and each test waits until the website is open again: no other test may meet a paused one.
@@ -115,4 +116,118 @@ test("forms that were open when the pause began keep their entries, save nothing
   await press(application, "Send application");
   await expect(main(application).getByText("Thanks, Testy. We received your application")).toBeVisible();
   expect([await prisma.lead.count(), await prisma.creditApp.count()]).toEqual([2, 1]);
+});
+
+const DEALER_PAGE = `${APP}/admin/dealers/${dealerSlug}`;
+const switchOf = (page: Page) => page.locator("section", { has: page.getByRole("heading", { name: "Website", exact: true }) });
+const stateNow = (page: Page) => switchOf(page).getByRole("status");
+const changes = async () => (await prisma.ownerAction.findMany({ orderBy: { at: "asc" } })).map(({ websiteState }) => websiteState);
+
+test("the owner pauses a website and turns it back on", async ({ page }) => {
+  await makeLogins();
+  await signIn(page, OWNER);
+  const errors = collectErrors(page);
+  const row = page.getByRole("rowheader", { name: /A&A MOTOR PDX/ });
+  const looks = [375, 1440].flatMap((width) => (["light", "dark"] as const).map((colorScheme) => ({ width, colorScheme })));
+  for (const [i, { width, colorScheme }] of looks.entries()) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.emulateMedia({ colorScheme });
+    const expectFits = async () => expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    await page.goto(DEALER_PAGE);
+    await expect(stateNow(page)).toContainText("Active");
+    // The same element says each state, or screen readers wouldn't hear of the change.
+    await stateNow(page).evaluate((element) => Object.assign(element, { isSame: true }));
+    const expectSaid = async (words: RegExp) => {
+      await expect(stateNow(page)).toHaveText(words);
+      expect(await stateNow(page).evaluate((element) => "isSame" in element)).toBe(true);
+      await expect(page.getByRole("heading", { name: "Website", exact: true })).toBeFocused();
+      await expectFits();
+    };
+
+    await button(page, "Pause website").click();
+    await expect(page.getByRole("heading", { name: "Pause this website?" })).toBeFocused();
+    await expect(page.getByText("A pause of more than a few days can cost the website its place in Google.")).toBeVisible();
+    await expectFits();
+    await button(page, "Keep it on").click();
+    await expect(page.getByRole("heading", { name: "Pause this website?" })).toHaveCount(0);
+    expect(await changes()).toHaveLength(i * 3);
+
+    await button(page, "Pause website").click();
+    await button(page, "Pause website").click();
+    await expectSaid(/^Paused ?Since today, \d+:\d\d [AP]M ?This can take up to a minute\.$/);
+    await expect(button(page, "Pause website")).toHaveCount(0);
+    if (i === 0) await expectStatus(page, 503);
+    await page.goto(`${APP}/admin`);
+    await expect(row).toHaveText(/^A&A MOTOR PDX ?Paused$/);
+    await expectFits();
+
+    await page.goto(DEALER_PAGE);
+    await stateNow(page).evaluate((element) => Object.assign(element, { isSame: true }));
+    await button(page, "Turn back on").click();
+    await expectSaid(/^Active ?Since today, .* ?This can take up to a minute\.$/);
+    if (i === 0) await expectStatus(page, 200);
+    await button(page, "Set to payment due").click();
+    await expectSaid(/^Payment due/);
+    await page.goto(`${APP}/admin`);
+    await expect(row).toHaveText(/^A&A MOTOR PDX ?Payment due$/);
+    await expectFits();
+    await prisma.dealerAccount.deleteMany();
+  }
+  expect(await changes()).toEqual(looks.flatMap(() => ["PAUSED", "ACTIVE", "PAYMENT_DUE"]));
+  expect(errors).toEqual([]);
+});
+
+test("two owners at once each see what is true afterwards, and a dealer can't use the switch", async ({ page, context, browser, playwright }) => {
+  await makeLogins();
+  await signIn(page, OWNER);
+  await page.goto(DEALER_PAGE);
+  const other = await context.newPage();
+  await other.goto(DEALER_PAGE);
+  const sent = page.waitForRequest((request) => request.method() === "POST");
+  await button(page, "Set to payment due").click();
+  await expect(stateNow(page)).toContainText("Payment due");
+  // The other one's page still says that it is active. The same once more changes nothing.
+  await button(other, "Set to payment due").click();
+  await expect(stateNow(other)).toContainText("Payment due");
+  expect(await changes()).toEqual(["PAYMENT_DUE"]);
+  await button(other, "Set to active").click();
+  await expect(stateNow(other)).toContainText("Active");
+  await button(page, "Pause website").click();
+  await button(page, "Pause website").click();
+  await expect(stateNow(page)).toContainText("Paused");
+  expect(await changes()).toEqual(["PAYMENT_DUE", "ACTIVE", "PAUSED"]);
+
+  const dealerContext = await browser.newContext();
+  const dealerPage = await dealerContext.newPage();
+  await signIn(dealerPage, DEALER);
+  expect((await dealerPage.goto(DEALER_PAGE))!.status()).toBe(404);
+  const request = await sent;
+  const headers = { "next-action": request.headers()["next-action"], "content-type": request.headers()["content-type"], accept: "text/x-component", origin: APP };
+  const stranger = await playwright.request.newContext();
+  const press = async (from: typeof context) => {
+    const session = (await from.cookies()).find(({ name }) => name === "__Host-session")!;
+    const answer = await stranger.post(DEALER_PAGE, { data: request.postDataBuffer()!, headers: { ...headers, cookie: `${session.name}=${session.value}` }, maxRedirects: 0 });
+    return answer.text();
+  };
+  expect(await press(dealerContext)).toContain("aren't signed in any more");
+  expect(await changes()).toHaveLength(3);
+  // The same request does it for the owner, so the dealer's wasn't refused for being malformed.
+  await press(context);
+  expect(await changes()).toEqual(["PAYMENT_DUE", "ACTIVE", "PAUSED", "PAYMENT_DUE"]);
+  await stranger.dispose();
+  await dealerContext.close();
+});
+
+test.describe("without JavaScript, as when the scripts haven't loaded yet", () => {
+  test.use({ javaScriptEnabled: false });
+  test("the buttons that need no question work, and the page says what happened", async ({ page }) => {
+    await makeLogins();
+    await signIn(page, OWNER);
+    await page.goto(DEALER_PAGE);
+    await button(page, "Set to payment due").click();
+    await expect(stateNow(page)).toHaveText(/^Payment due.*This can take up to a minute\.$/);
+    await button(page, "Set to active").click();
+    await expect(stateNow(page)).toHaveText(/^Active/);
+    expect(await changes()).toEqual(["PAYMENT_DUE", "ACTIVE"]);
+  });
 });

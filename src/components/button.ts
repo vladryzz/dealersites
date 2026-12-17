@@ -1,7 +1,7 @@
 const VARIANTS = {
   /** The dealer's accent, or black. One per screen. */
   primary: "bg-accent text-accent-ink hover:bg-accent-hover",
-  /** For what cannot be undone, and only where it is confirmed. */
+  /** For what cannot be undone or hurts while it lasts, and only where it is confirmed. */
   danger: "border border-bad bg-surface text-bad hover:bg-bad/10",
   quiet: "border border-line bg-surface text-ink hover:bg-well",
   /** On black. */

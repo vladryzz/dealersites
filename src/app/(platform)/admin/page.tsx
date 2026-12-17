@@ -5,7 +5,7 @@ import { requireUser } from "@/auth/session";
 import { ImportStatus } from "@/components/portal/ImportStatus";
 import { PeopleTable } from "@/components/portal/PeopleTable";
 import { PAGE_TITLE, SECTION_TITLE, Shell } from "@/components/portal/Shell";
-import { Status } from "@/components/portal/Status";
+import { Status, WebsiteStatus } from "@/components/portal/Status";
 import { BODY, CELL, CELL_LABEL, HEAD, HEAD_CELL, ROW_LINK, TABLE } from "@/components/portal/table";
 import { Warning } from "@/components/portal/Warning";
 import { webhookKey } from "@/leads/webhook";
@@ -174,6 +174,7 @@ export default async function AdminPage() {
             >
               <th scope="row" className={`${CELL} font-semibold max-lg:col-span-2`}>
                 <Link href={`/admin/dealers/${row.dealer.slug}`} prefetch={false} className={ROW_LINK}>{row.dealer.name}</Link>
+                {row.websiteState !== "ACTIVE" && <span className="ml-3 font-normal"><WebsiteStatus state={row.websiteState} /></span>}
                 {row.noticeProblem && (
                   <span className="mt-2 block font-normal">
                     <Status tone="failed" label={undeliveredWords(row.noticeProblem.problem, "dealer", 1).label} />

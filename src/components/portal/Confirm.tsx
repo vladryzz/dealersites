@@ -4,10 +4,10 @@ import { useActionState, useEffect, useRef, useState, type ReactNode } from "rea
 import { buttonClass } from "../button";
 import { SubmitButton } from "./SubmitButton";
 
-/** It ends with a redirect unless there is a problem. */
+/** Unless there is a problem, the page is shown anew, or another one. */
 export type ConfirmState = { problem?: string };
 
-/** A button for something that can't be undone. It first says what will happen, and only the second button does it. */
+/** A button for something that can't be undone, or that hurts while it lasts. It first says what will happen, and only the second button does it. */
 export function Confirm({ action, label, title, children, yes, busy, no }: {
   action: (previous: ConfirmState) => Promise<ConfirmState>;
   label: string;

@@ -1,5 +1,6 @@
 import { prisma } from "@/db/client";
 import { allDealers, type DealerConfig } from "@/dealers";
+import { readAccount } from "@/dealers/website-state";
 import { failedSteps } from "@/leads/delivery";
 import { attentionOf } from "@/watch/attention";
 import { jobStates, type JobState } from "@/watch/jobs";
@@ -57,6 +58,7 @@ async function overviewOf(dealer: DealerConfig, importJob: JobState["state"], no
     ...leadFigures(leads, now),
     ...attention,
     noticeProblem,
+    websiteState: (await readAccount(dealer.slug)).state,
     templateNote: templateNote(attention),
     /** The owner gets an email about the troubles. Held leads are the dealer's to look at, and emails about our emails could go on forever. */
     needsAttention: attention.newHeldLeads > 0 || noticeProblem !== null || dealerTroubles(dealer, attention, importJob, now).length > 0,

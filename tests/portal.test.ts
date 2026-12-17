@@ -1,4 +1,5 @@
 import { inspect } from "node:util";
+import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { prisma } from "@/db/client";
 import { resetDb } from "./helpers/db";
@@ -11,6 +12,7 @@ const { bucket, decrypted } = vi.hoisted(() => ({
   decrypted: vi.fn(),
 }));
 vi.mock("next/headers", () => nextHeaders());
+vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/storage/bucket", () => ({
   putObjectText: async (key: string, text: string) => void bucket.objects.set(key, text),
   getObjectText: async (key: string) => {
@@ -31,12 +33,13 @@ vi.mock("@/credit/crypto", async (original) => {
   };
 });
 
+const { revalidatePath } = await import("next/cache");
 const { logout } = await import("@/auth/session");
 const { signInFully } = await import("./helpers/login");
 const { saveUser } = await import("@/auth/users");
 const { getLead, LEADS_PER_PAGE, listLeads } = await import("@/portal/leads");
 const { viewCreditApp, viewSsn } = await import("@/credit/view");
-const { deleteApplicationEarly, deleteLead, resetDealersSecondStep } = await import("@/portal/owner-actions");
+const { deleteApplicationEarly, deleteLead, resetDealersSecondStep, setWebsiteState } = await import("@/portal/owner-actions");
 const { GET: purge } = await import("@/app/api/cron/purge-pii/route");
 const { storeIdScan } = await import("@/credit/storage");
 const { POST: scanRoute } = await import("@/app/(platform)/portal/leads/[id]/id-scan/route");
@@ -449,6 +452,121 @@ describe("what only the owner can do", () => {
       expect(await resetDealersSecondStep(id)).toEqual({ problem: expect.any(String) });
     }
     expect((await prisma.user.findUniqueOrThrow({ where: { id: owner.id } })).totpSetUpAt).not.toBeNull();
+  });
+});
+
+describe("the switch of a dealer's website", () => {
+  const SLUG = "aamotorpdx";
+  const actions = () => prisma.ownerAction.findMany({ orderBy: { at: "asc" } });
+  const accounts = () => prisma.dealerAccount.findMany();
+  const pageText = async () => renderToStaticMarkup(await AdminDealerPage({ params: Promise.resolve({ slug: SLUG }), searchParams: Promise.resolve({}) }));
+  beforeEach(() => void vi.mocked(revalidatePath).mockClear());
+
+  test("the owner sets a state", async () => {
+    const owner = await signInAs("owner");
+    const states = ["PAUSED", "PAYMENT_DUE", "ACTIVE"] as const;
+    for (const [i, websiteState] of states.entries()) {
+      const before = new Date();
+      expect(await setWebsiteState(SLUG, websiteState)).toEqual({});
+      const [{ since }, ...others] = await accounts();
+      expect(await accounts()).toEqual([{ dealerSlug: SLUG, websiteState, since }]);
+      expect(others).toEqual([]);
+      expect(since.getTime()).toBeGreaterThanOrEqual(before.getTime());
+      expect(since.getTime()).toBeLessThanOrEqual(Date.now());
+      const all = await actions();
+      expect(all).toHaveLength(i + 1);
+      expect(all[i]).toEqual({ id: expect.any(String), kind: "SET_WEBSITE_STATE", byUserId: owner.id, dealerSlug: SLUG, leadId: null, targetUserId: null, websiteState, at: since });
+      // The page is made anew with the answer.
+      expect(revalidatePath).toHaveBeenCalledTimes(i + 1);
+      expect(revalidatePath).toHaveBeenLastCalledWith(`/admin/dealers/${SLUG}`);
+    }
+  });
+
+  test("the same state again changes nothing", async () => {
+    await signInAs("owner");
+    expect(await setWebsiteState(SLUG, "ACTIVE")).toEqual({});
+    expect([await accounts(), await actions()]).toEqual([[], []]);
+    // A double press.
+    expect(await Promise.all([setWebsiteState(SLUG, "PAUSED"), setWebsiteState(SLUG, "PAUSED")])).toEqual([{}, {}]);
+    const first = await accounts();
+    expect(await setWebsiteState(SLUG, "PAUSED")).toEqual({});
+    expect(await accounts()).toEqual(first);
+    expect(await actions()).toHaveLength(1);
+    // Whoever pressed on an old page sees how it is now.
+    expect(revalidatePath).toHaveBeenCalledTimes(4);
+  });
+
+  test("a dealer, or somebody signed out, can't", async () => {
+    const refused = { problem: "You aren't signed in any more. Load the page again." };
+    await signInAs("ours");
+    for (const state of ["ACTIVE", "PAYMENT_DUE", "PAUSED"] as const) expect(await setWebsiteState(SLUG, state)).toEqual(refused);
+    await logout();
+    expect(await setWebsiteState(SLUG, "PAUSED")).toEqual(refused);
+    expect([await accounts(), await actions()]).toEqual([[], []]);
+    expect(revalidatePath).not.toHaveBeenCalled();
+  });
+
+  test("an unknown dealer or a made-up state is refused", async () => {
+    await signInAs("owner");
+    const refused = { problem: "That can't be set. Load the page again." };
+    for (const slug of ["other", "", "AAMOTORPDX", "__proto__", undefined, null, [SLUG], { contains: "" }] as string[]) {
+      expect(await setWebsiteState(slug, "PAUSED"), String(slug)).toEqual(refused);
+    }
+    for (const state of ["CLOSED", "paused", "toString", "", undefined, null, ["PAUSED"], { set: "PAUSED" }] as unknown as "PAUSED"[]) {
+      expect(await setWebsiteState(SLUG, state), String(state)).toEqual(refused);
+    }
+    expect([await accounts(), await actions()]).toEqual([[], []]);
+    expect(revalidatePath).not.toHaveBeenCalled();
+  });
+
+  test("the state and its line in OwnerAction are written together or not at all", async () => {
+    await signInAs("owner");
+    await setWebsiteState(SLUG, "PAYMENT_DUE");
+    const before = [await accounts(), await actions()];
+    await prisma.$executeRawUnsafe(`ALTER TABLE "OwnerAction" ADD CONSTRAINT refuse_all CHECK (false) NOT VALID`);
+    try {
+      const output = await consoleOf(async () => expect(await setWebsiteState(SLUG, "PAUSED")).toEqual({ problem: "That didn't work. Please try again in a minute." }));
+      expect(output).toContain("Owner's action failed");
+    } finally {
+      await prisma.$executeRawUnsafe(`ALTER TABLE "OwnerAction" DROP CONSTRAINT refuse_all`);
+    }
+    expect([await accounts(), await actions()]).toEqual(before);
+  });
+
+  test("the dealer's page says the state and since when, and offers the other two", async () => {
+    await signInAs("owner");
+    const offers = async () => {
+      const page = await pageText();
+      const part = page.slice(page.indexOf(">Website</h2>"), page.indexOf(">Leads</h2>"));
+      return { part, buttons: [...part.matchAll(/<button[^>]*>([^<]*)/g)].map(([, words]) => words) };
+    };
+    const active = await offers();
+    expect(active.buttons).toEqual(["Set to payment due", "Pause website"]);
+    expect(active.part).toContain("Active");
+    expect(active.part).not.toMatch(/since|up to a minute/i);
+    await setWebsiteState(SLUG, "PAUSED");
+    const paused = await offers();
+    expect(paused.buttons).toEqual(["Turn back on", "Set to payment due"]);
+    expect(paused.part).toMatch(/Paused.*Since today, \d+:\d\d [AP]M.*This can take up to a minute\./);
+    // Only after a change.
+    await prisma.dealerAccount.updateMany({ data: { since: new Date(Date.now() - 61_000) } });
+    expect((await offers()).part).not.toContain("up to a minute");
+    await setWebsiteState(SLUG, "PAYMENT_DUE");
+    const due = await offers();
+    expect(due.buttons).toEqual(["Set to active", "Pause website"]);
+    expect(due.part).toMatch(/Payment due.*Since today/);
+  });
+
+  test("the owner's list says it beside the dealer's name, unless the website is active", async () => {
+    await signInAs("owner");
+    const row = async () => renderToStaticMarkup(await AdminPage()).match(/<th scope="row".*?<\/th>/)![0].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+    expect(await row()).toBe("A&amp;A MOTOR PDX");
+    for (const [state, words] of [["PAYMENT_DUE", "Payment due"], ["PAUSED", "Paused"]] as const) {
+      await setWebsiteState(SLUG, state);
+      expect(await row()).toBe(`A&amp;A MOTOR PDX ${words}`);
+    }
+    await setWebsiteState(SLUG, "ACTIVE");
+    expect(await row()).toBe("A&amp;A MOTOR PDX");
   });
 });
 

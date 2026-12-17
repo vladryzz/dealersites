@@ -1,51 +1,28 @@
 import { readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
-import { hashPassword } from "@/auth/password";
 import { storeIdScan } from "@/credit/storage";
 import { prisma } from "@/db/client";
 import { leaks, scans, SPECIMEN_SSN } from "../tests/helpers/credit";
 import { resetDb } from "../tests/helpers/db";
 import { makeApplication, makeLead } from "../tests/helpers/leads";
-import { currentCode, giveApp } from "../tests/helpers/authenticator";
+import { currentCode } from "../tests/helpers/authenticator";
 import { event, signed } from "../tests/helpers/webhook";
 import { collectErrors, emptyMailbox, ownerHadAnEmail, readNotice } from "./helpers";
+import { APP, button, DEALER, fillCode, fillLogin, makeLogins, OWNER, signIn } from "./login";
 
 // The same folder for ID scans as the app.
 process.env.E2E_BUILD = "1";
 process.env.ID_SCAN_STORAGE = "file";
 
-const APP = "http://app.localhost:3100";
 const SITE = "http://aamotorpdx.localhost:3100";
-const PASSWORD = "quiet-harbor-52";
-const DEALER = "pat@example.com";
-const OWNER = "sam@example.com";
 const SCANS = path.join(import.meta.dirname, "../.id-scans-e2e");
 /** One white pixel. */
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=", "base64");
 
 const serverLog = () => readFile(path.join(import.meta.dirname, "../.next-e2e/server.log"), "utf8");
-const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 const view = (page: Page) => button(page, "View credit application");
 
-async function fillLogin(page: Page, email = DEALER, password = PASSWORD) {
-  await page.getByLabel("Email").fill(email);
-  await page.getByLabel("Password").fill(password);
-  await button(page, "Sign in").click();
-}
-/** The second step, with the app that beforeEach gave them. Each time with a code that counts as new. */
-async function fillCode(page: Page, email = DEALER) {
-  await expect(page.getByRole("heading", { name: "Enter your code" })).toBeVisible();
-  await giveApp(await prisma.user.findUniqueOrThrow({ where: { email } }));
-  await page.getByLabel("Six-digit code").fill(currentCode());
-  await button(page, "Sign in").click();
-}
-async function signIn(page: Page, email = DEALER) {
-  await page.goto(`${APP}/login`);
-  await fillLogin(page, email);
-  await fillCode(page, email);
-  await expect(page).toHaveURL(email === OWNER ? `${APP}/admin` : `${APP}/portal`);
-}
 async function addScan(app: { id: string }, bytes: Buffer, type: Parameters<typeof storeIdScan>[3]) {
   const key = `id-scans/aamotorpdx/${app.id}`;
   await storeIdScan(key, { dealerSlug: "aamotorpdx", creditAppId: app.id }, bytes, type);
@@ -54,9 +31,7 @@ async function addScan(app: { id: string }, bytes: Buffer, type: Parameters<type
 
 test.beforeEach(async () => {
   await resetDb();
-  const passwordHash = await hashPassword(PASSWORD);
-  await giveApp(await prisma.user.create({ data: { email: DEALER, passwordHash, role: "DEALER", dealerSlug: "aamotorpdx" } }));
-  await giveApp(await prisma.user.create({ data: { email: OWNER, passwordHash, role: "OWNER" } }));
+  await makeLogins();
 });
 test.afterEach(() => rm(SCANS, { recursive: true, force: true }));
 test.afterAll(() => prisma.$disconnect());

@@ -1,4 +1,5 @@
 import { Check, CircleAlert, Clock, Minus, Pause, type LucideIcon } from "lucide-react";
+import type { WebsiteState } from "@/generated/prisma/client";
 import type { StepTone } from "@/portal/status";
 
 const LOOKS: Record<StepTone, { icon: LucideIcon; className: string }> = {
@@ -20,3 +21,12 @@ export function Status({ tone, label }: { tone: StepTone; label: string }) {
     </span>
   );
 }
+
+const WEBSITE: Record<WebsiteState, { tone: StepTone; label: string }> = {
+  ACTIVE: { tone: "done", label: "Active" },
+  PAYMENT_DUE: { tone: "late", label: "Payment due" },
+  PAUSED: { tone: "held", label: "Paused" },
+};
+
+/** For the owner only: the state of a dealer's website. */
+export const WebsiteStatus = ({ state }: { state: WebsiteState }) => <Status {...WEBSITE[state]} />;
