@@ -9,6 +9,7 @@ import { JsonLd } from "@/components/JsonLd";
 import { PhotoGallery } from "@/components/PhotoGallery";
 import { SoldBadge } from "@/components/SoldBadge";
 import { currentDealer } from "@/dealers";
+import { SHARE_PICTURE } from "@/dealers/share";
 import { formatMiles, formatPrice, vehicleTitle } from "@/inventory/format";
 import { carJsonLd } from "@/inventory/json-ld";
 import { getVehicle, type PublicVehicle } from "@/inventory/query";
@@ -36,7 +37,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     alternates: { canonical: `/cars/${vehicle.slug}` },
     // The page ends 14 days after the sale, so keep it out of search results.
     robots: vehicle.status === "SOLD" ? { index: false } : undefined,
-    openGraph: { title, images: vehicle.photos.slice(0, 1) },
+    openGraph: { title, images: vehicle.photos[0] ?? SHARE_PICTURE },
   };
 }
 

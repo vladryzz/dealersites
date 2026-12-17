@@ -118,7 +118,7 @@ is open.
 | ☐ | Whether the car list and the leads work with a website from another company | DealerCenter | steps 8 and 15 |
 | ☐ | The old website's addresses for redirects | Claude | step 15 |
 | ☐ | Logo. Today the name stands there as text; a logo needs a small change by Claude | A&A | nothing, it can come later |
-| ☐ | Brand color. The orange (`#e8590c`) is a placeholder | A&A | step 10 |
+| ☐ | Video for the top of the home page: see "A video for the home page" in [checklist.md](checklist.md). Until then the newest car's photo is there | A&A | nothing, it can come later |
 | ☐ | The line "Driven by Trust, Powered by Value." on the home page | A&A says yes or no | step 10 |
 | ☐ | "About" text and "FAQ". Today they only repeat address, hours and phone | A&A | step 10 |
 | ☐ | The standard reply for when the AI doesn't answer (below) | you and A&A | step 10 |

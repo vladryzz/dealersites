@@ -20,7 +20,7 @@ export default async function SellPage() {
   const dealer = await currentDealer();
   return (
     <>
-      <div className="mx-auto max-w-7xl px-5 pt-8 pb-16 sm:px-8 lg:pt-12 lg:pb-24">
+      <div className="mx-auto max-w-7xl px-5 pt-8 pb-6 sm:px-8 lg:pt-12">
         <h1 className="text-[2.5rem] leading-[1.05] font-semibold tracking-[-0.03em] sm:text-[3.25rem] lg:text-6xl">
           Sell your car
         </h1>
@@ -30,13 +30,13 @@ export default async function SellPage() {
         <section
           id="car"
           aria-label="Car details"
-          className="mt-8 scroll-mt-4 rounded-xl border border-line bg-surface p-5 sm:p-6 lg:mt-10 lg:p-8"
+          className="mt-8 scroll-mt-4 rounded-2xl border border-line bg-surface p-5 sm:p-6 lg:mt-10 lg:p-9"
         >
           <TradeForm phone={dealer.phone} idempotencyKey={randomUUID()} formToken={formToken(dealer.slug)} returnTo="/sell#car" />
           <CallButton dealer={dealer} variant="quiet" className="mt-5 max-lg:w-full" />
         </section>
       </div>
-      <VisitBlock dealer={dealer} />
+      <VisitBlock dealer={dealer} className="pb-16 lg:pb-22" />
     </>
   );
 }

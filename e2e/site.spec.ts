@@ -28,7 +28,7 @@ test("home shows listed cars and vehicle page loads", async ({ page }) => {
   await servePhotos(page, () => true);
   const errors = collectErrors(page);
   await page.goto("/");
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Used cars in Portland, OR");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Used cars in Portland");
   await expect(cards(page)).toHaveCount(12);
 
   const first = cards(page).filter({ hasText: "$" }).first();
@@ -187,13 +187,15 @@ test("the phone menu closes on Escape and returns focus to its button", async ({
   await expect(button).toBeFocused();
 });
 
-test("the theme follows the visitor's system setting", async ({ page }) => {
+test("a dealer's site is always light, the login follows the visitor's system setting", async ({ page }) => {
   const ground = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
-  await page.emulateMedia({ colorScheme: "light" });
-  await page.goto("/");
-  expect(await ground()).toBe("rgb(247, 245, 240)");
-  await page.emulateMedia({ colorScheme: "dark" });
-  expect(await ground()).toBe("rgb(20, 19, 17)");
+  for (const [url, dark] of [["/", "rgb(255, 255, 255)"], ["http://app.localhost:3100/login", "rgb(10, 10, 10)"]]) {
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.goto(url);
+    expect(await ground(), url).toBe("rgb(255, 255, 255)");
+    await page.emulateMedia({ colorScheme: "dark" });
+    expect(await ground(), url).toBe(dark);
+  }
 });
 
 test("sold cars appear only in the Sold tab, for 14 days", async ({ page }) => {
@@ -206,6 +208,7 @@ test("sold cars appear only in the Sold tab, for 14 days", async ({ page }) => {
   await page.goto("/?type=sold");
   await expect(cards(page).getByRole("heading")).toHaveText(["2020 Honda Civic EX"]);
   await expect(cards(page).getByText("Sold", { exact: true })).toBeVisible();
+  await expect(cards(page).getByText("Last listed at $18,500")).toBeVisible();
 
   expect((await page.goto("/cars/2020-honda-civic-000001"))?.status()).toBe(200);
   await expect(page.getByText("This vehicle has been sold")).toBeVisible();
@@ -228,6 +231,8 @@ test("feed text is shown as text and cannot run", async ({ page }) => {
 });
 
 test("empty tab and empty inventory say so", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByRole("navigation", { name: "Vehicle type" }).getByRole("link")).toHaveText(["All", "Cars", "Trucks", "SUVs", "Vans"]); // no "Sold"
   await page.goto("/?type=sold");
   await expect(page.getByText("Nothing sold in the last two weeks")).toBeVisible();
   await resetDb();
@@ -247,10 +252,12 @@ test("sitemap and robots use the dealer's domain and only its cars", async ({ re
   expect(await (await request.get("/robots.txt")).text()).toContain("Sitemap: https://www.aamotorpdx.com/sitemap.xml");
 });
 
-for (const url of ["/", "/cars/2020-honda-civic-000001", "/?type=sold", ...CONTENT_PAGES]) {
+for (const url of ["/", "/cars/2020-honda-civic-000001", "/?type=sold", "/?q=tesla+9000", ...CONTENT_PAGES]) {
   test(`no sideways scrolling on a phone: ${url}`, async ({ page }) => {
-    await page.setViewportSize({ width: 375, height: 812 });
-    await page.goto(url);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375);
+    for (const width of [375, 320]) {
+      await page.setViewportSize({ width, height: 812 });
+      await page.goto(url);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    }
   });
 }

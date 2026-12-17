@@ -41,6 +41,9 @@ pnpm dev                 # then open http://aamotorpdx.localhost:3000
 
 The dealer comes from the host name, so plain `localhost:3000` is a 404.
 
+To see the home page with a video before the dealer has sent one, put the address of any sample in
+`SAMPLE_HERO_VIDEO` in `.env` (and its still in `SAMPLE_HERO_STILL`). Production never uses it.
+
 ### Dealer portal and owner admin
 
 Both are on the platform host and nowhere else: <http://app.localhost:3000> in development, `app.` in front of
@@ -260,5 +263,5 @@ marker), set `DATABASE_URL=postgres://postgres:postgres@localhost:5432/dealersit
 `TEST_DATABASE_URL=postgres://postgres:postgres@localhost:5432/dealersites_test`, then run
 `pnpm vitest run` (not `pnpm test`, which starts Prisma's servers).
 
-The e2e run builds the app into `.next-e2e`, serves it on port 3100 against the test database, and
+The e2e run builds the app into `.next-e2e`, serves it on ports 3100 and 3101 (with a sample video) against the test database, and
 stops it afterwards. Emails go to `.emails-e2e/`, encrypted ID scans to `.id-scans-e2e/` (deleted afterwards), and Claude is never called. It wipes and reseeds the test database, so don't run it alongside `pnpm test`.

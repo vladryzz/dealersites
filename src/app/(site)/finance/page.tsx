@@ -63,7 +63,7 @@ export default async function FinancePage() {
           </ul>
         </div>
       </div>
-      <section aria-label="Credit application" className="self-start rounded-xl border border-line bg-surface p-5 sm:p-6 lg:p-8">
+      <section aria-label="Credit application" className="self-start rounded-2xl border border-line bg-surface p-5 sm:p-6 lg:p-9">
         {isPiiKeyReady() ? (
           <>
             <CreditApp

@@ -20,8 +20,8 @@ export function VehicleCard({ vehicle, dealer }: { vehicle: PublicVehicle; deale
         />
         {sold && <SoldBadge className="absolute top-3 left-3" />}
       </div>
-      <div className="mt-4 flex items-baseline justify-between gap-4">
-        <h3 className="text-lg leading-snug font-semibold tracking-tight">
+      <div className="mt-3.5 flex items-baseline justify-between gap-4">
+        <h3 className="min-w-0 text-lg leading-snug font-semibold tracking-tight wrap-anywhere">
           {/* The link's ::after covers the card, so the whole card is clickable. */}
           <Link
             href={`/cars/${vehicle.slug}`}
@@ -30,14 +30,10 @@ export function VehicleCard({ vehicle, dealer }: { vehicle: PublicVehicle; deale
             {vehicleTitle(vehicle)}
           </Link>
         </h3>
-        {price && (
-          <p className={`text-lg leading-snug font-semibold tabular-nums ${sold ? "text-ink-2" : ""}`}>
-            {sold && <span className="sr-only">Last listed at </span>}
-            {price}
-          </p>
-        )}
+        {price && !sold && <p className="text-xl leading-none font-semibold tracking-tight tabular-nums">{price}</p>}
       </div>
-      {facts.length > 0 && <p className="mt-1 text-ink-2 tabular-nums">{facts.join(" · ")}</p>}
+      {facts.length > 0 && <p className="mt-0.5 text-ink-2 tabular-nums">{facts.join(" · ")}</p>}
+      {price && sold && <p className="mt-1 tabular-nums">Last listed at {price}</p>}
       {!price && !sold && <CallForPrice dealer={dealer} className="mt-1 font-medium" />}
     </article>
   );

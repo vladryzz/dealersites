@@ -1,7 +1,9 @@
 const VARIANTS = {
-  /** The accent. One per screen. */
-  primary: "bg-accent text-accent-ink hover:opacity-90",
+  /** The dealer's accent, or black. One per screen. */
+  primary: "bg-accent text-accent-ink hover:bg-accent-hover",
   quiet: "border border-line bg-surface text-ink hover:bg-well",
+  /** On black. */
+  light: "bg-white text-black hover:bg-[#dedede]",
 };
 
 export type ButtonVariant = keyof typeof VARIANTS;

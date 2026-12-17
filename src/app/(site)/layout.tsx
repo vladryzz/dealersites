@@ -1,7 +1,9 @@
+import type { Metadata } from "next";
 import { Footer } from "@/components/Footer";
 import { Header } from "@/components/Header";
 import { JsonLd } from "@/components/JsonLd";
 import { currentDealer } from "@/dealers";
+import { SHARE_PICTURE } from "@/dealers/share";
 import { dealerJsonLd } from "@/inventory/json-ld";
 
 /**
@@ -10,13 +12,16 @@ import { dealerJsonLd } from "@/inventory/json-ld";
  */
 export const maxDuration = 60;
 
+/** For every page that doesn't say otherwise: what a link to it looks like in a message or a post. */
+export const metadata: Metadata = { openGraph: { images: SHARE_PICTURE } };
+
 export default async function SiteLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   const dealer = await currentDealer();
   return (
     <div className="flex min-h-dvh flex-col">
       <a
         href="#content"
-        className="sr-only z-30 rounded-lg bg-ink px-4 py-3 font-medium text-bg focus:not-sr-only focus:absolute focus:top-2 focus:left-2"
+        className="sr-only z-30 rounded-lg bg-ink px-4 py-3 font-medium text-bg focus:not-sr-only focus:fixed focus:top-2 focus:left-2"
       >
         Skip to content
       </a>

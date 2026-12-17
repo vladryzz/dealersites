@@ -37,6 +37,9 @@ const sitePath = z.string().regex(/^\/(?!\/)/, 'must be a path that starts with 
 /** What follows "?" or "#" in an old address is never looked at, so an entry with it would never match. */
 const oldPath = sitePath.regex(/^[^?#]*$/, 'must end before any "?" or "#"');
 
+/** Where a picture or a video is: on the web with https, or a path of this site. */
+const mediaAddress = z.string().regex(/^(https:\/\/[^/\s]+\/|\/(?!\/))\S+$/, 'must be an https address, or a path that starts with one "/"');
+
 /** Where the placeholder still stands, like "dealercenter.leadEmail". */
 function placeholderPaths(value: unknown, path = ""): string[] {
   if (typeof value === "string") return value.includes(PLACEHOLDER) ? [path] : [];
@@ -66,8 +69,22 @@ export const DealerConfigSchema = z
       .min(1),
     brand: z.object({
       logoUrl: nonEmpty,
-      accent: z.string().regex(/^#[0-9a-fA-F]{6}$/, "accent must be a #rrggbb hex color"),
+      /** The color of the main buttons. Without it they are black. */
+      accent: z.string().regex(/^#[0-9a-fA-F]{6}$/, "accent must be a #rrggbb hex color").optional(),
     }),
+    /** Plays at the top of the home page, without sound and in black and white. Without it the newest car's photo is there. */
+    heroVideo: z
+      .object({
+        /** H.264, which every phone plays. */
+        mp4: mediaAddress,
+        /** The same video, smaller, for browsers that can play it. */
+        webm: mediaAddress.optional(),
+        /** A picture from the video. Shown first, and instead of it where the video doesn't load. */
+        still: mediaAddress,
+        /** Shown at the end of the home page, like "Video: Jane Roe". */
+        credit: nonEmpty.optional(),
+      })
+      .optional(),
     tagline: nonEmpty,
     about: nonEmpty,
     faq: z.array(z.object({ q: nonEmpty, a: nonEmpty })),

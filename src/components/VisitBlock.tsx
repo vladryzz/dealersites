@@ -1,36 +1,29 @@
 import type { DealerConfig } from "@/dealers";
 import { directionsHref } from "@/dealers/format";
-import { CallButton } from "./CallButton";
 import { HoursList } from "./HoursList";
 
-export function VisitBlock({ dealer }: { dealer: DealerConfig }) {
-  const { street, city, state, zip } = dealer.address;
+/** Hours, and the address as a button that opens the map. */
+export function VisitBlock({ dealer, className = "" }: { dealer: DealerConfig; className?: string }) {
   return (
-    <section aria-labelledby="visit-heading" className="bg-tint">
-      <div className="mx-auto grid max-w-7xl gap-10 px-5 py-16 sm:px-8 lg:grid-cols-[7fr_5fr] lg:items-center lg:gap-16 lg:py-24">
-        <div>
-          <h2 id="visit-heading" className="text-lg font-semibold">
-            Visit us
-          </h2>
-          <address className="mt-2 text-3xl leading-tight font-semibold tracking-tight not-italic">
-            {street}
-            <br />
-            {city}, {state} {zip}
-          </address>
-          <div className="mt-8 flex flex-wrap gap-3">
-            <a
-              href={directionsHref(dealer)}
-              className="inline-flex h-12 items-center rounded-[10px] bg-ink px-5 font-semibold text-bg transition hover:opacity-85 motion-safe:active:scale-[.97]"
-            >
-              Get directions
-            </a>
-            <CallButton dealer={dealer} variant="quiet" />
-          </div>
-        </div>
-        <div className="rounded-xl border border-line bg-surface px-6 py-3">
-          <HoursList dealer={dealer} />
-        </div>
-      </div>
-    </section>
+    <div className={`mx-auto max-w-7xl px-5 sm:px-8 ${className}`}>
+      <section
+        aria-labelledby="visit-heading"
+        className="grid gap-x-10 gap-y-4 rounded-2xl border border-line bg-surface p-6 sm:p-9 lg:grid-cols-[1fr_1.2fr_auto] lg:items-center"
+      >
+        <h2 id="visit-heading" className="text-[1.75rem] leading-[1.15] font-semibold tracking-[-0.025em] sm:text-[2rem]">
+          Visit the lot
+        </h2>
+        <HoursList dealer={dealer} />
+        <a
+          href={directionsHref(dealer)}
+          className="inline-flex min-h-12 max-w-full items-center justify-self-start rounded-[10px] border border-line bg-surface px-5 py-2 font-semibold text-balance transition hover:bg-well motion-safe:active:scale-[.97] max-lg:mt-2 lg:max-w-72"
+        >
+          <span>
+            <span className="sr-only">Directions to </span>
+            {dealer.address.street}
+          </span>
+        </a>
+      </section>
+    </div>
   );
 }

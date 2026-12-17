@@ -297,7 +297,14 @@ credit runs out, shoppers get the standard reply.
 
 1. Complete `src/dealers/<slug>.ts`: nothing left as `TODO_FROM_OWNER`, and the dealer has confirmed everything marked
    "OWNER REVIEW". Opening hours, phone and address also stand in `about` and `faq`. The header shows the dealer's name
-   as text; `brand.logoUrl` isn't used yet, so a real logo needs a small change to the program.
+   as text; `brand.logoUrl` isn't used yet, so a real logo needs a small change to the program. Both of these are
+   optional: `brand.accent` (a color for the main buttons, which are black without it) and the video below.
+
+   **A video for the home page** (`heroVideo`). Ask the dealer for 10 to 20 seconds of their lot or a car, filmed
+   sideways and held still, without people who can be recognized. The site shows it in black and white, without sound,
+   again and again. It needs an `mp4` (H.264, 1080p, no sound track, under about 6 MB), a `still` (a picture from it),
+   and can have a smaller `webm` and a `credit` line. Each is an `https://` address, or a path like
+   `/dealers/<slug>/lot.mp4` for a file in `public/`. Without a video the newest car's photo is there.
 2. Put the real domain first in `domains`, with `www.` if the old website's address ends up with it, and without if not
    (T12). Put the test address `<slug>.<platform domain>` second. An address that isn't listed there answers 404,
    `*.vercel.app` too.

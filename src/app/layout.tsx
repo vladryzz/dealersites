@@ -2,13 +2,10 @@ import type { Metadata } from "next";
 import { Geist } from "next/font/google";
 import type { CSSProperties } from "react";
 import { siteDealer } from "@/dealers";
-import { accentTheme, siteUrl } from "@/dealers/format";
+import { accentFill, siteUrl } from "@/dealers/format";
 import "./globals.css";
 
 const geist = Geist({ variable: "--font-geist-sans", subsets: ["latin"] });
-
-/** For the platform's own pages, which belong to no dealer's site. */
-const PLATFORM_ACCENT = "#e8590c";
 
 export async function generateMetadata(): Promise<Metadata> {
   const dealer = await siteDealer();
@@ -21,15 +18,13 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
-  const { light, dark } = accentTheme((await siteDealer())?.brand.accent ?? PLATFORM_ACCENT);
-  const accentVariables = {
-    "--dealer-accent-light": light.fill,
-    "--dealer-accent-light-ink": light.ink,
-    "--dealer-accent-dark": dark.fill,
-    "--dealer-accent-dark-ink": dark.ink,
-  } as CSSProperties;
+  const dealer = await siteDealer();
+  const accent = dealer?.brand.accent ? accentFill(dealer.brand.accent) : null;
+  const accentVariables = accent
+    ? ({ "--dealer-accent": accent.fill, "--dealer-accent-hover": accent.hover, "--dealer-accent-ink": accent.ink } as CSSProperties)
+    : undefined;
   return (
-    <html lang="en" className={geist.variable} style={accentVariables}>
+    <html lang="en" className={geist.variable} style={accentVariables} data-site={dealer ? "" : undefined}>
       <body className="font-sans antialiased">{children}</body>
     </html>
   );

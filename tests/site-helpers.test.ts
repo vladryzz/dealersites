@@ -1,6 +1,8 @@
 import { describe, expect, test } from "vitest";
+import { mayStartByItself } from "@/components/hero-start";
+import { currentLink } from "@/components/nav";
 import { getDealer } from "@/dealers";
-import { accentTheme, contrast, directionsHref, groupHours, hoursText, siteUrl, telHref } from "@/dealers/format";
+import { accentFill, contrast, directionsHref, groupHours, hoursText, siteUrl, telHref } from "@/dealers/format";
 import { inventoryHref, parseInventoryFilter } from "@/inventory/filters";
 import { formatMiles, formatPrice, vehicleTitle } from "@/inventory/format";
 import { carJsonLd, dealerJsonLd, faqJsonLd, serializeJsonLd } from "@/inventory/json-ld";
@@ -36,6 +38,21 @@ describe("parseInventoryFilter", () => {
     expect(parseInventoryFilter({ type: "boat", sort: "cheapest" })).toEqual(defaults);
     expect(parseInventoryFilter({ type: ["suv", "car"], sort: ["price", "miles"] })).toEqual(defaults);
     expect(parseInventoryFilter({ type: "constructor", sort: "__proto__" })).toEqual(defaults);
+  });
+
+  test("reads a search, tidied up, and ignores an empty or repeated one", () => {
+    expect(parseInventoryFilter({ q: "  honda \n  civic " })).toEqual({ type: undefined, sort: "newest", q: "honda civic" });
+    expect(parseInventoryFilter({ q: "civic", type: "car", sort: "price" })).toEqual({ type: "CAR", sort: "price", q: "civic" });
+    for (const q of ["", "   ", ["a", "b"], undefined]) expect(parseInventoryFilter({ q }).q, String(q)).toBeUndefined();
+    expect(parseInventoryFilter({ q: "x".repeat(500) }).q).toHaveLength(80);
+  });
+
+  test("inventoryHref keeps a search, whatever is in it", () => {
+    expect(inventoryHref({ sort: "newest", q: "civic" })).toBe("/?q=civic#cars");
+    const href = inventoryHref({ type: "CAR", sort: "miles", q: "a&type=suv #1 é" });
+    const url = new URL(href, "https://example.com");
+    expect(Object.fromEntries(url.searchParams)).toEqual({ q: "a&type=suv #1 é", type: "car", sort: "miles" });
+    expect(url.hash).toBe("#cars");
   });
 
   test("inventoryHref keeps the filter in the URL and leaves defaults out", () => {
@@ -90,22 +107,18 @@ describe("dealer text", () => {
   });
 
   test("an accent that is already readable is used as configured", () => {
-    expect(accentTheme("#e8590c")).toEqual({
-      light: { fill: "#e8590c", ink: "#1d1b17" },
-      dark: { fill: "#e8590c", ink: "#1d1b17" },
-    });
-    expect(accentTheme("#1f3a5f").light).toEqual({ fill: "#1f3a5f", ink: "#ffffff" });
+    expect(accentFill("#e8590c")).toMatchObject({ fill: "#e8590c", ink: "#0a0a0a" });
+    expect(accentFill("#1f3a5f")).toMatchObject({ fill: "#1f3a5f", ink: "#ffffff" });
   });
 
-  test("any accent gets AA text in both themes and stands out from the dark ground", () => {
+  test("any accent gets AA text, also while the pointer is on it", () => {
     for (const r of ["00", "33", "66", "99", "cc", "ff"])
       for (const g of ["00", "33", "66", "99", "cc", "ff"])
         for (const b of ["00", "33", "66", "99", "cc", "ff"]) {
           const accent = `#${r}${g}${b}`;
-          const { light, dark } = accentTheme(accent);
-          expect(contrast(light.fill, light.ink), `${accent} light`).toBeGreaterThanOrEqual(4.5);
-          expect(contrast(dark.fill, dark.ink), `${accent} dark`).toBeGreaterThanOrEqual(4.5);
-          expect(contrast(dark.fill, "#1c1b18"), `${accent} on dark`).toBeGreaterThanOrEqual(4.5);
+          const { fill, hover, ink } = accentFill(accent);
+          expect(contrast(fill, ink), accent).toBeGreaterThanOrEqual(4.5);
+          expect(contrast(hover, ink), `${accent} hover`).toBeGreaterThanOrEqual(4.5);
         }
   });
 
@@ -157,4 +170,27 @@ describe("JSON-LD", () => {
       ],
     });
   });
+});
+
+describe("the hero's video starts by itself", () => {
+  test("on a fast or unknown connection", () => {
+    expect(mayStartByItself({ reducedMotion: false })).toBe(true);
+    expect(mayStartByItself({ reducedMotion: false, connection: {} })).toBe(true);
+    expect(mayStartByItself({ reducedMotion: false, connection: { effectiveType: "4g", saveData: false } })).toBe(true);
+  });
+  test("never with reduced motion, data saving, or on 2G and 3G", () => {
+    expect(mayStartByItself({ reducedMotion: true })).toBe(false);
+    expect(mayStartByItself({ reducedMotion: false, connection: { effectiveType: "4g", saveData: true } })).toBe(false);
+    for (const effectiveType of ["slow-2g", "2g", "3g"]) {
+      expect(mayStartByItself({ reducedMotion: false, connection: { effectiveType } }), effectiveType).toBe(false);
+    }
+  });
+});
+
+test("the menu marks the page that is open, and the cars on a car's own page", () => {
+  expect(currentLink("/finance", "/finance")).toBe("page");
+  expect(currentLink("/cars/2020-honda-civic-000001", "/#cars")).toBe("true");
+  expect(currentLink("/", "/#cars")).toBeUndefined();
+  expect(currentLink("/finance", "/sell")).toBeUndefined();
+  expect(currentLink("/visitors", "/visit")).toBeUndefined();
 });

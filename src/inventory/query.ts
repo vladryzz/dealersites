@@ -1,6 +1,7 @@
 import { cache } from "react";
 import { prisma } from "@/db/client";
 import type { BodyType, Vehicle } from "@/generated/prisma/client";
+import { matchesSearch } from "./search";
 
 export type InventoryType = BodyType | "SOLD";
 export type InventorySort = "newest" | "price" | "miles";
@@ -60,23 +61,26 @@ const publicVehicles = cache(async (dealerSlug: string): Promise<PublicVehicle[]
 /** Sort key that puts 0 ("unknown") last. Array sort is stable, so ties stay newest first. */
 const unknownLast = (n: number) => n || Number.MAX_SAFE_INTEGER;
 
-/** Listed cars of one type (or all types). Sold cars appear only when `type` is "SOLD". */
+/** Listed cars of one type (or all types), or those of them that a search finds. Sold cars appear only when `type` is "SOLD". */
 export async function listVehicles(
   dealerSlug: string,
-  { type, sort = "newest" }: { type?: InventoryType; sort?: InventorySort },
+  { type, sort = "newest", q }: { type?: InventoryType; sort?: InventorySort; q?: string },
 ): Promise<PublicVehicle[]> {
-  const vehicles = (await publicVehicles(dealerSlug)).filter((v) =>
-    type === "SOLD" ? v.status === "SOLD" : v.status === "LISTED" && (!type || v.bodyType === type),
+  const vehicles = (await publicVehicles(dealerSlug)).filter(
+    (v) =>
+      (type === "SOLD" ? v.status === "SOLD" : v.status === "LISTED" && (!type || v.bodyType === type)) &&
+      (!q || matchesSearch(v, q)),
   );
   if (sort === "price") vehicles.sort((a, b) => unknownLast(a.price) - unknownLast(b.price));
   if (sort === "miles") vehicles.sort((a, b) => unknownLast(a.mileage) - unknownLast(b.mileage));
   return vehicles;
 }
 
-/** ALL and the body types count listed cars; SOLD counts the cars in the Sold tab. */
-export async function countsByType(dealerSlug: string): Promise<Record<InventoryType | "ALL", number>> {
+/** ALL and the body types count listed cars; SOLD counts the cars in the Sold tab. With a search, only what it finds. */
+export async function countsByType(dealerSlug: string, q?: string): Promise<Record<InventoryType | "ALL", number>> {
   const counts = { ALL: 0, CAR: 0, TRUCK: 0, SUV: 0, VAN: 0, OTHER: 0, SOLD: 0 };
   for (const v of await publicVehicles(dealerSlug)) {
+    if (q && !matchesSearch(v, q)) continue;
     if (v.status === "SOLD") counts.SOLD++;
     else {
       counts.ALL++;

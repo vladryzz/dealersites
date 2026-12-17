@@ -27,7 +27,7 @@ function lineWidth(text: string): number {
 export function DealerSign({ text, label, facts }: { text: string; label?: string; facts: Fact[] }) {
   const width = lineWidth(text);
   return (
-    <div className={`rounded-l-[18px] bg-deep py-8 pl-5 text-on-deep sm:py-10 sm:pl-10 dark:border dark:border-r-0 dark:border-line ${PAGE_MARGIN_RIGHT}`}>
+    <div className={`rounded-l-[18px] bg-deep py-8 pl-5 text-on-deep sm:py-10 sm:pl-10 ${PAGE_MARGIN_RIGHT}`}>
       <svg
         {...(label ? { role: "img", "aria-label": label } : { "aria-hidden": true })}
         viewBox={`0 0 ${width} 72`}

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { DealerConfigSchema } from "@/dealers/schema";
+import { chooseHero } from "@/dealers/hero";
 import { allDealers, getDealer, resolveDealer } from "@/dealers";
 import { isPlatformHost } from "@/auth/platform";
 import { middleware } from "@/middleware";
@@ -86,6 +87,75 @@ describe("dealer config", () => {
     const d = structuredClone(getDealer("aamotorpdx"));
     d.brand.accent = "blue";
     expect(() => DealerConfigSchema.parse(d)).toThrow();
+  });
+});
+
+describe("the dealer's accent and video", () => {
+  const withBrand = (brand: object) => DealerConfigSchema.parse({ ...getDealer("aamotorpdx"), brand: { logoUrl: "/logo.svg", ...brand } });
+  const withVideo = (heroVideo: unknown) => () => DealerConfigSchema.parse({ ...getDealer("aamotorpdx"), heroVideo });
+  const video = { mp4: "https://media.example.com/lot.mp4", still: "/dealers/aamotorpdx/lot.jpg" };
+
+  test("the accent may be left out, as A&A does", () => {
+    expect(withBrand({}).brand.accent).toBeUndefined();
+    expect(withBrand({ accent: "#1f3a5f" }).brand.accent).toBe("#1f3a5f");
+    expect(getDealer("aamotorpdx").brand.accent).toBeUndefined();
+  });
+  test("a video is optional; it needs an mp4 and a still, and may have a webm and a credit line", () => {
+    expect(getDealer("aamotorpdx").heroVideo).toBeUndefined();
+    expect(withVideo(undefined)).not.toThrow();
+    expect(withVideo(video)).not.toThrow();
+    expect(withVideo({ ...video, webm: "/dealers/aamotorpdx/lot.webm", credit: "Video: Jane Roe" })).not.toThrow();
+    expect(withVideo({ mp4: video.mp4 })).toThrow(/still/);
+    expect(withVideo({ webm: "/a.webm", still: video.still })).toThrow(/mp4/);
+  });
+  test("its addresses are https or a path of the site", () => {
+    for (const address of ["http://media.example.com/lot.mp4", "//media.example.com/lot.mp4", "lot.mp4", "javascript:alert(1)", ""]) {
+      expect(withVideo({ ...video, mp4: address }), address).toThrow(/mp4/);
+    }
+  });
+});
+
+describe("what the home page opens with", () => {
+  const heroVideo = { mp4: "/lot.mp4", webm: "/lot.webm", still: "/lot.jpg", credit: "Video: Jane Roe" };
+  const car = { year: 2020, make: "Honda", model: "Civic", trim: "EX", photos: ["https://photos.example.com/1.jpg"] };
+  const carPhoto = { src: car.photos[0], alt: "2020 Honda Civic EX" };
+  const SAMPLE = "https://media.example.com/sample.webm";
+
+  test("the dealer's video with its still and credit, the smaller webm first", () => {
+    expect(chooseHero({ heroVideo }, [car])).toEqual({
+      still: { src: "/lot.jpg", alt: "" },
+      video: [
+        { src: "/lot.webm", type: "video/webm" },
+        { src: "/lot.mp4", type: "video/mp4" },
+      ],
+      credit: "Video: Jane Roe",
+    });
+    expect(chooseHero({ heroVideo: { mp4: "/lot.mp4", still: "/lot.jpg" } }, []).video).toEqual([{ src: "/lot.mp4", type: "video/mp4" }]);
+  });
+  test("or else the photo of the newest car that has one", () => {
+    expect(chooseHero({}, [{ ...car, photos: [] }, car, { ...car, year: 2010 }])).toEqual({ still: carPhoto });
+  });
+  test("or else nothing, which is a black area", () => {
+    expect(chooseHero({}, [])).toEqual({});
+    expect(chooseHero({}, [{ ...car, photos: [] }])).toEqual({});
+  });
+  test("outside production a sample address stands in for a dealer's video, and says so", () => {
+    vi.stubEnv("SAMPLE_HERO_VIDEO", SAMPLE);
+    const sample = { video: [{ src: SAMPLE, type: "video/webm" }], credit: expect.stringMatching(/sample/i) };
+    expect(chooseHero({}, [car])).toEqual({ ...sample, still: carPhoto });
+    vi.stubEnv("SAMPLE_HERO_STILL", "https://media.example.com/sample.jpg");
+    expect(chooseHero({}, [car])).toEqual({ ...sample, still: { src: "https://media.example.com/sample.jpg", alt: "" } });
+    expect(chooseHero({ heroVideo }, [car]).credit).toBe("Video: Jane Roe");
+  });
+  test("production refuses the sample, whatever the host sets", () => {
+    vi.stubEnv("SAMPLE_HERO_VIDEO", SAMPLE);
+    vi.stubEnv("SAMPLE_HERO_STILL", "https://media.example.com/sample.jpg");
+    vi.stubEnv("NODE_ENV", "production");
+    expect(chooseHero({}, [car])).toEqual({ still: carPhoto });
+    vi.stubEnv("E2E_BUILD", "1"); // the e2e run is a production build too
+    expect(chooseHero({}, [car]).video).toBeDefined();
+    vi.stubEnv("VERCEL", "1");
+    expect(chooseHero({}, [car])).toEqual({ still: carPhoto });
   });
 });
 

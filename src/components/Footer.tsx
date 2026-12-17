@@ -12,7 +12,7 @@ export function Footer({ dealer }: { dealer: DealerConfig }) {
           <p className="mt-2">{fullAddress(dealer)}</p>
           <a
             href={telHref(dealer.phone)}
-            className="inline-flex min-h-11 items-center tabular-nums underline-offset-4 hover:underline"
+            className="inline-flex min-h-11 items-center tabular-nums underline-offset-4 hover:text-ink hover:underline"
           >
             {dealer.phone}
           </a>

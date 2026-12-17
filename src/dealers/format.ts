@@ -1,7 +1,7 @@
 import type { DealerConfig } from "./schema";
 
-/** --ink of the light theme in globals.css, and a shade lighter than every dark theme ground. */
-const INK = "#1d1b17";
+/** --ink of the light theme in globals.css. */
+const INK = "#0a0a0a";
 /** WCAG AA for normal text. */
 const AA = 4.5;
 
@@ -66,29 +66,20 @@ export function contrast(a: string, b: string): number {
   return (light + 0.05) / (dark + 0.05);
 }
 
-/** Moves a color toward black or white, in small steps, until it passes AA against `against`. */
-function shiftUntilReadable(color: string, toward: 0 | 255, against: string): string {
-  let hex = color;
-  for (let step = 1; contrast(hex, against) < AA && step <= 50; step++) {
-    const mixed = channels(color).map((c) => Math.round(c + ((toward - c) * step) / 50));
-    hex = `#${mixed.map((c) => c.toString(16).padStart(2, "0")).join("")}`;
-  }
-  return hex;
+/** A color mixed with black (0) or white (255), from 0 to 1. */
+function mix(color: string, toward: 0 | 255, amount: number): string {
+  const mixed = channels(color).map((c) => Math.round(c + (toward - c) * amount));
+  return `#${mixed.map((c) => c.toString(16).padStart(2, "0")).join("")}`;
 }
 
 /**
- * The dealer's accent as a button fill, and the text color to put on it, for each theme. The
- * configured color is used as is unless its text would fail AA, or it would sink into the dark
- * ground; then it is darkened or lightened just enough.
+ * The dealer's accent as a button's fill, the fill under the pointer, and the text color for both. The configured
+ * color is used as is unless no text on it would pass AA; then it is darkened just enough.
  */
-export function accentTheme(accent: string) {
+export function accentFill(accent: string): { fill: string; hover: string; ink: string } {
   const ink = contrast(accent, "#ffffff") >= AA ? "#ffffff" : INK;
-  return {
-    light:
-      contrast(accent, ink) >= AA
-        ? { fill: accent, ink }
-        : { fill: shiftUntilReadable(accent, 0, "#ffffff"), ink: "#ffffff" },
-    // Passing against ink also means standing out from the dark grounds, which are darker still.
-    dark: { fill: shiftUntilReadable(accent, 255, INK), ink: INK },
-  };
+  if (contrast(accent, ink) >= AA) return { fill: accent, hover: mix(accent, ink === INK ? 255 : 0, 0.15), ink };
+  let fill = accent;
+  for (let step = 1; contrast(fill, "#ffffff") < AA && step <= 50; step++) fill = mix(accent, 0, step / 50);
+  return { fill, hover: mix(fill, 0, 0.15), ink: "#ffffff" };
 }

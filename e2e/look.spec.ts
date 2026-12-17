@@ -1,0 +1,306 @@
+import { expect, test, type Page } from "@playwright/test";
+import { prisma } from "@/db/client";
+import { resetDb } from "../tests/helpers/db";
+import { byVin, collectErrors, seedInventory } from "./helpers";
+
+// The look of the home page: what is at its top, the header on it, and the search.
+
+/** The server whose home page has a sample video. See playwright.config.ts. */
+const WITH_VIDEO = "http://aamotorpdx.localhost:3101/";
+
+const picture = (fill: string) => ({
+  contentType: "image/svg+xml",
+  body: `<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900"><rect width="1600" height="900" fill="${fill}"/></svg>`,
+});
+const servePhotos = (page: Page, fill = "#b9b2a5") => page.route("https://photos.example.com/**", (route) => route.fulfill(picture(fill)));
+
+/** Two seconds of moving grey, made by the browser itself. */
+const makeClip = (page: Page) =>
+  page.evaluate(async () => {
+    const canvas = Object.assign(document.createElement("canvas"), { width: 64, height: 36 });
+    const context = canvas.getContext("2d")!;
+    const recorder = new MediaRecorder(canvas.captureStream(20), { mimeType: "video/webm;codecs=vp8" });
+    const parts: Blob[] = [];
+    recorder.ondataavailable = ({ data }) => parts.push(data);
+    const done = new Promise((resolve) => (recorder.onstop = resolve));
+    recorder.start();
+    for (let i = 0; i < 40; i++) {
+      context.fillStyle = `rgb(${i * 6} ${i * 6} ${i * 6})`;
+      context.fillRect(0, 0, 64, 36);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    recorder.stop();
+    await done;
+    return [...new Uint8Array(await new Blob(parts).arrayBuffer())];
+  });
+
+let clip: Buffer;
+
+/** Answers for the sample's still and video. Returns the video requests so far. */
+async function serveVideo(page: Page, answer: "plays" | "fails" = "plays") {
+  const asked: string[] = [];
+  await servePhotos(page);
+  await page.route("https://video.example.com/still.svg", (route) => route.fulfill(picture("#777")));
+  await page.route("https://video.example.com/sample.webm", (route) => {
+    asked.push(route.request().url());
+    return answer === "plays" ? route.fulfill({ contentType: "video/webm", body: clip }) : route.abort();
+  });
+  return asked;
+}
+
+const heroStill = (page: Page) => page.locator("[data-hero] img");
+const video = (page: Page) => page.locator("[data-hero] video");
+const isMoving = (page: Page) => video(page).evaluate((v: HTMLVideoElement) => !v.paused && v.readyState > 2);
+const cards = (page: Page) => page.locator("#cars article");
+
+test.beforeAll(async ({ browser }) => {
+  const page = await browser.newPage();
+  clip = Buffer.from(await makeClip(page));
+  await page.close();
+});
+test.beforeEach(seedInventory);
+test.afterAll(() => prisma.$disconnect());
+
+test("without a video the home page opens with the newest car's photo, and no button", async ({ page }) => {
+  await servePhotos(page);
+  await page.goto("/");
+  await expect(heroStill(page)).toHaveAttribute("src", /^https:\/\/photos\.example\.com\//);
+  await expect(video(page)).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /video/ })).toHaveCount(0);
+});
+
+test("without any photo, or with one that fails, the top is black", async ({ page }) => {
+  await page.route("https://photos.example.com/**", (route) => route.abort());
+  await page.goto("/");
+  await expect(heroStill(page)).toHaveCount(0);
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await resetDb();
+  await page.goto("/");
+  await expect(heroStill(page)).toHaveCount(0);
+  await expect(page.locator("[data-hero]")).toHaveCSS("background-color", "rgb(0, 0, 0)");
+});
+
+test("the video starts by itself, stops and goes on with its button, and stops out of sight", async ({ page }) => {
+  const asked = await serveVideo(page);
+  const errors = collectErrors(page);
+  await page.goto(WITH_VIDEO);
+  const pause = page.getByRole("button", { name: "Pause video" });
+  const play = page.getByRole("button", { name: "Play video" });
+  await expect(pause).toBeVisible();
+  await expect.poll(() => isMoving(page)).toBe(true);
+  await expect(video(page)).toHaveCSS("opacity", "1");
+  expect(await video(page).evaluate((v: HTMLVideoElement) => [v.muted, v.loop, v.playsInline])).toEqual([true, true, true]);
+
+  const cars = page.locator("#cars-heading");
+  await cars.evaluate((e) => window.scrollTo(0, e.getBoundingClientRect().top + 600));
+  await expect.poll(() => isMoving(page)).toBe(false);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await expect.poll(() => isMoving(page)).toBe(true);
+
+  await pause.click();
+  await expect(play).toBeFocused();
+  expect(await isMoving(page)).toBe(false);
+  // Somebody who stopped it doesn't want it back.
+  await cars.evaluate((e) => window.scrollTo(0, e.getBoundingClientRect().top + 600));
+  await page.waitForTimeout(200);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.waitForTimeout(200);
+  expect(await isMoving(page)).toBe(false);
+  await play.click();
+  await expect(pause).toBeVisible();
+  expect(asked.length).toBeGreaterThan(0);
+  expect(errors).toEqual([]);
+});
+
+test("the video waits until the page has loaded", async ({ page }) => {
+  const asked = await serveVideo(page);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route("https://video.example.com/still.svg", async (route) => {
+    await held;
+    await route.fulfill(picture("#777"));
+  });
+  await page.goto(WITH_VIDEO, { waitUntil: "domcontentloaded" });
+  await expect(page.getByRole("button", { name: "Play video" })).toBeVisible();
+  await page.waitForTimeout(300);
+  expect(asked).toEqual([]);
+  release();
+  await expect.poll(() => asked.length).toBeGreaterThan(0);
+});
+
+for (const [why, connection] of Object.entries({
+  "with reduced motion": null,
+  "with data saving": { saveData: true, effectiveType: "4g" },
+  "on 3G": { saveData: false, effectiveType: "3g" },
+})) {
+  test(`the video isn't loaded ${why}, until somebody presses play`, async ({ page }) => {
+    if (connection) await page.addInitScript((value) => Object.defineProperty(navigator, "connection", { value }), connection);
+    else await page.emulateMedia({ reducedMotion: "reduce" });
+    const asked = await serveVideo(page);
+    await page.goto(WITH_VIDEO, { waitUntil: "load" });
+    const play = page.getByRole("button", { name: "Play video" });
+    await expect(play).toBeVisible();
+    await page.waitForTimeout(300);
+    expect(asked).toEqual([]);
+    await expect(heroStill(page)).toBeVisible();
+    await play.click();
+    await expect(page.getByRole("button", { name: "Pause video" })).toBeVisible();
+    await expect.poll(() => isMoving(page)).toBe(true);
+  });
+}
+
+test("a video that fails leaves the still, without a word or a dead button", async ({ page }) => {
+  await serveVideo(page, "fails");
+  await page.goto(WITH_VIDEO);
+  await expect(video(page)).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /video/ })).toHaveCount(0);
+  await expect(heroStill(page)).toBeVisible();
+});
+
+test("only the home page has a video", async ({ page }) => {
+  const asked = await serveVideo(page);
+  for (const path of ["about", "finance", "cars/2020-honda-civic-000001"]) {
+    await page.goto(WITH_VIDEO + path, { waitUntil: "load" });
+    await expect(page.locator("video, [data-hero]")).toHaveCount(0);
+  }
+  expect(asked).toEqual([]);
+});
+
+const WHITE = "rgb(255, 255, 255)";
+const CLEAR = "rgba(0, 0, 0, 0)";
+
+test("the header is clear on the picture, and white once the page scrolls or the menu opens", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await servePhotos(page);
+  await page.goto("/");
+  const header = page.getByRole("banner");
+  const name = header.getByRole("link", { name: "A&A MOTOR PDX" });
+  await expect(header).toHaveCSS("background-color", CLEAR);
+  await expect(name).toHaveCSS("color", WHITE);
+
+  await page.locator("summary").click();
+  await expect(header).toHaveCSS("background-color", WHITE);
+  await expect(name).toHaveCSS("color", "rgb(10, 10, 10)");
+  await page.keyboard.press("Escape");
+  await expect(header).toHaveCSS("background-color", CLEAR);
+
+  await page.evaluate(() => window.scrollTo(0, 400));
+  await expect(header).toHaveCSS("background-color", WHITE);
+  await expect(header).toBeInViewport();
+  await page.goto("/about");
+  await expect(header).toHaveCSS("background-color", WHITE);
+});
+
+test.describe("without JavaScript", () => {
+  test.use({ javaScriptEnabled: false });
+
+  test("the header scrolls away with the picture, so it is never white on white", async ({ page }) => {
+    await servePhotos(page);
+    await page.goto("/");
+    await expect(page.getByRole("banner")).toBeInViewport();
+    await page.goto("/#cars");
+    await expect(page.locator("#cars-heading")).toBeInViewport();
+    await expect(page.getByRole("banner")).not.toBeInViewport();
+  });
+
+  test("search answers with type and sort, and the video's button isn't there", async ({ page }) => {
+    await serveVideo(page);
+    await page.goto(`${WITH_VIDEO}?sort=price`);
+    await expect(page.getByRole("button", { name: /video/ })).toHaveCount(0);
+    await page.getByRole("searchbox").fill("honda");
+    await page.getByRole("button", { name: "Search" }).click();
+    await expect(page).toHaveURL(`${WITH_VIDEO}?q=honda&sort=price#cars`);
+    await expect(cards(page).getByRole("heading")).toHaveText(["2020 Honda Civic EX", "2021 Honda Odyssey EX-L"]);
+    const types = page.getByRole("navigation", { name: "Vehicle type" }).getByRole("link");
+    await expect(types).toHaveText(["All", "Cars", "Vans"]);
+    await types.filter({ hasText: "Vans" }).click();
+    await expect(page).toHaveURL(`${WITH_VIDEO}?q=honda&type=van&sort=price#cars`);
+    await expect(cards(page).getByRole("heading")).toHaveText(["2021 Honda Odyssey EX-L"]);
+    await expect(page.getByRole("searchbox")).toHaveValue("honda");
+  });
+});
+
+test("a search without a hit says so and offers all cars", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("searchbox").fill('<b>"tesla" 9000%');
+  await page.getByRole("searchbox").press("Enter");
+  await expect(page.getByText('No cars match “<b>"tesla" 9000%”')).toBeInViewport();
+  await expect(cards(page)).toHaveCount(0);
+  await page.getByRole("link", { name: "See all 12 vehicles" }).click();
+  await expect(page).toHaveURL("/#cars");
+  await expect(cards(page)).toHaveCount(12);
+  await expect(page.getByRole("searchbox")).toHaveValue("");
+});
+
+test("several words, a year, and clearing the search", async ({ page }) => {
+  await page.goto("/?q=2020+civic&sort=price");
+  await expect(cards(page).getByRole("heading")).toHaveText(["2020 Honda Civic EX"]);
+  await expect(page.getByText("1 match for “2020 civic”.")).toBeVisible();
+  await page.getByRole("link", { name: "Clear search" }).click();
+  await expect(page).toHaveURL("/?sort=price#cars");
+  await expect(cards(page)).toHaveCount(12);
+});
+
+test("the menu marks the page that is open", async ({ page }) => {
+  const current = page.getByRole("banner").locator("nav:visible [aria-current]");
+  await page.goto("/finance");
+  await expect(current).toHaveText("Financing");
+  await expect(current).toHaveAttribute("aria-current", "page");
+  await page.goto("/cars/2020-honda-civic-000001");
+  await expect(current).toHaveText("Cars");
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto("/faq");
+  await page.locator("summary").click();
+  await expect(current).toHaveText("FAQ");
+});
+
+test("a shared link has a picture: the car's photo, or the dealer's name", async ({ page, request }) => {
+  const shared = async (url: string) => {
+    await page.goto(url);
+    return page.locator('meta[property="og:image"]').getAttribute("content");
+  };
+  await prisma.vehicle.update({ where: byVin("02"), data: { photos: [] } });
+  for (const url of ["/", "/about", "/cars/2019-toyota-tacoma-000002"]) expect(await shared(url), url).toBe("https://www.aamotorpdx.com/share.png");
+  expect(await shared("/cars/2020-honda-civic-000001")).toMatch(/^https:\/\/photos\.example\.com\//);
+  const answer = await request.get("/share.png");
+  expect(answer.headers()["content-type"]).toBe("image/png");
+  expect((await answer.body()).length).toBeGreaterThan(5_000);
+});
+
+/** WCAG contrast of white with the brightest pixel in each box, as the page is drawn right now. */
+async function contrastWithWhite(page: Page, boxes: { x: number; y: number; width: number; height: number }[]) {
+  const shot = (await page.screenshot()).toString("base64");
+  return page.evaluate(
+    async ([png, areas]) => {
+      const image = await createImageBitmap(await (await fetch(`data:image/png;base64,${png}`)).blob());
+      const canvas = Object.assign(document.createElement("canvas"), { width: image.width, height: image.height });
+      const context = canvas.getContext("2d")!;
+      context.drawImage(image, 0, 0);
+      const linear = (v: number) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4);
+      return areas.map(({ x, y, width, height }) => {
+        const { data } = context.getImageData(x, y, Math.ceil(width), Math.ceil(height));
+        let brightest = 0;
+        for (let i = 0; i < data.length; i += 4) {
+          brightest = Math.max(brightest, 0.2126 * linear(data[i]) + 0.7152 * linear(data[i + 1]) + 0.0722 * linear(data[i + 2]));
+        }
+        return 1.05 / (brightest + 0.05);
+      });
+    },
+    [shot, boxes] as const,
+  );
+}
+
+for (const [width, height] of [[320, 568], [375, 812], [768, 1024], [1440, 900], [1920, 1080]]) {
+  test(`white text on a pure white picture has at least 4.5:1 at ${width} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await servePhotos(page, "#ffffff");
+    await page.goto("/");
+    await expect(heroStill(page)).toBeVisible();
+    const words = page.locator("[data-hero] h1, [data-hero] p, header a:visible, header summary:visible");
+    const boxes = (await Promise.all((await words.all()).map((word) => word.boundingBox()))).filter((box) => box !== null);
+    expect(boxes.length).toBeGreaterThan(3);
+    // Only the ground, without the words and edges themselves.
+    await page.addStyleTag({ content: "header *, [data-hero] h1, [data-hero] p { color: transparent !important; border-color: transparent !important; transition: none !important }" });
+    for (const ratio of await contrastWithWhite(page, boxes)) expect(ratio).toBeGreaterThanOrEqual(4.5);
+  });
+}
