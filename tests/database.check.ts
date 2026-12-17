@@ -35,6 +35,8 @@ async function startServer(connections: number) {
     ...(await import("@/leads/save")),
     ...(await import("@/leads/process")),
     ...(await import("@/leads/held-notice")),
+    ...(await import("@/leads/notice")),
+    ...(await import("@/watch/owner-alert")),
     ...(await import("@/auth/limit")),
     ...(await import("@/inventory/import")),
   };
@@ -145,11 +147,19 @@ test("of 20 runs started at once for one lead, one sends its three emails", asyn
 
 test("of 12 jobs started at once, one writes to the dealer about held leads", async () => {
   await there(3, SPAM);
-  const sent = await atOnce(12, (server) => server.sendHeldNotices());
+  const sent = await atOnce(12, async (server) => (await server.queueHeldNotices(), await server.sendDueNotices()));
   expect(sent.filter((count) => count > 0)).toEqual([1]);
   expect(provider.requests.map(stepOf)).toEqual(["notice"]);
-  expect(await prisma.heldNotice.findMany()).toMatchObject([{ dealerSlug: SLUG, attempts: 1 }]);
+  expect(await prisma.notice.findMany()).toMatchObject([{ dealerSlug: SLUG, attempts: 1 }]);
   expect(await prisma.lead.count({ where: { heldNoticeId: null } })).toBe(0);
+});
+
+test("of 12 jobs started at once, one tells the owner about a trouble", async () => {
+  await there(1, { adfProblem: "BOUNCED", failedAt: new Date() });
+  const sent = await atOnce(12, async (server) => (await server.checkForTrouble(), await server.sendDueNotices()));
+  expect(sent.filter((count) => count > 0)).toEqual([1]);
+  expect(provider.requests.map(stepOf)).toEqual(["notice"]);
+  expect(await prisma.trouble.count({ where: { OR: [{ toldOn: false }, { noticeId: { not: null } }] } })).toBe(0);
 });
 
 // Not on a server that runs one transaction at a time: there everything would wait for the one that holds the locks.
@@ -160,17 +170,18 @@ test.skipIf(!inject("runsTogether"))("nobody waits without limit for a lock that
   await holder.query("BEGIN");
   // Every lock there is.
   await holder.query("SELECT pg_advisory_xact_lock(hashtext(name)) FROM unnest($1::text[]) AS name", [
-    [`submit-lead:${SLUG}`, `held-notice:${SLUG}`, `import-inventory:${SLUG}`],
+    [`submit-lead:${SLUG}`, `held-notice:${SLUG}`, `import-inventory:${SLUG}`, "owner-alert"],
   ]);
   await holder.query('LOCK TABLE "LoginAttempt"');
   const [server] = servers;
   const start = performance.now();
   const took = async (work: Promise<unknown>) => (await work.catch(() => {}), performance.now() - start);
   const form: SentForm = { dealer: server.dealer, formKey: randomUUID(), contentHash: "h", ...EMAIL, suspicion: null, visitorKey: null };
-  const [lead, login, notice, importing] = await Promise.all([
+  const [lead, login, notice, check, importing] = await Promise.all([
     took(server.saveOnce(form, async () => person)),
     took(server.startAttempt({ email: "pat@dealer.example", address: "203.0.113.10" })),
-    took(server.sendHeldNotices()),
+    took(server.queueHeldNotices()),
+    took(server.checkForTrouble()),
     took(server.importInventory(SLUG, [])),
   ]);
   await holder.query("ROLLBACK");
@@ -178,9 +189,10 @@ test.skipIf(!inject("runsTogether"))("nobody waits without limit for a lock that
   expect(lead).toBeLessThan(10_000);
   expect(login).toBeLessThan(10_000);
   expect(notice).toBeLessThan(10_000);
+  expect(check).toBeLessThan(15_000);
   expect(importing).toBeLessThan(30_000);
   expect(await prisma.lead.count()).toBe(1);
-  expect(await prisma.heldNotice.count()).toBe(0);
+  expect(await prisma.notice.count()).toBe(0);
 });
 
 test("8 imports of one dealer at once all succeed, and each car is there once", async () => {

@@ -89,6 +89,32 @@ dealer's site, less than 2 seconds old or more than 24 hours old. The retry job 
 hour how many leads are held. There is no button to release one: the dealer contacts the shopper and enters the lead
 in DealerCenter.
 
+### When something breaks
+
+**Emails that come back.** Resend accepts an email before it knows whether it arrives, and reports the rest to
+`/api/webhooks/resend` on the platform host. To set it up, add a webhook in the Resend account with the address
+`https://app.<PLATFORM_SENDING_DOMAIN>/api/webhooks/resend` and the events `email.bounced`, `email.failed`,
+`email.suppressed` and `email.complained`, and put its signing secret in `RESEND_WEBHOOK_SECRET`. Without the secret
+the address refuses everything, and an email that came back looks as if it had arrived. The lead then says
+"Didn't arrive" or "Marked as spam" with what to do, and the dealer gets an email if it was the reply or the lead for
+DealerCenter. If one of those notices comes back itself, only the log says so: `Notice didn't arrive`.
+
+**Emails to the owner.** `OWNER_ALERT_EMAIL` takes one address or several with commas. They get an email when a
+trouble starts, once a day while it lasts, and when it is over. After an email about a trouble the next one about it
+waits at least an hour, and news about several goes into one email. A trouble is whatever makes a dealer "need
+attention" on `/admin` (`src/watch/attention.ts`), except held leads, which the dealer hears about, and a scheduled
+job that has stopped. An email that failed, came back or was marked as spam counts for 24 hours after that; refused forms
+count from 20, added up over this hour on the clock and the one before. Without an address nobody is told, and
+in production `/admin` says so.
+
+**Jobs.** Each scheduled job notes its last success in `JobRun`. It counts as stopped after 5 minutes (retries),
+3.5 hours (import) or 26 hours (purge) without one. The retry job looks for trouble every minute; the other two do
+it before their own work, because a dead retry job can't report itself.
+
+**Health.** `GET /api/health` on the platform host is for an outside monitor: 200 if the database answers and the retry
+job worked in the last 5 minutes, otherwise 503, and nothing else. The answer may be 5 seconds old. If Resend itself
+fails, no email can say so, and this address doesn't notice it either.
+
 ### Reading emails locally
 
 Without an email account, put this in `.env` and restart `pnpm dev`:
@@ -101,7 +127,9 @@ PLACEHOLDER_EMAIL=dealer@example.com
 
 Every form you send then writes three text files to `.emails/` (git-ignored): `lead-<id>-reply.txt` to the
 shopper, `lead-<id>-adf.txt` to DealerCenter and `lead-<id>-alert.txt` to the dealer.
-For a held lead there is none of them; the retry job writes `held-<id>-notice.txt` to the dealer instead.
+For a held lead there is none of them; the retry job writes `held-<id>-notice.txt` to the dealer instead. The emails
+about a reply or a lead for DealerCenter that came back are `reply-<id>-notice.txt` and `dealercenter-<id>-notice.txt`,
+those to the owner `owner-<id>-notice.txt`.
 `PLACEHOLDER_EMAIL` stands in for dealer addresses that are still `TODO_FROM_OWNER`; without it those
 emails fail with `placeholder_address`. Without `ANTHROPIC_API_KEY`, or with `AI_REPLIES=off`, the reply
 is the dealer's template. The file mailbox refuses to run in production.
@@ -139,8 +167,9 @@ and call one yourself:
 curl -H "Authorization: Bearer <your CRON_SECRET>" http://localhost:3000/api/cron/retry-leads
 ```
 
-It answers with the number of leads it took on, the number of emails about held leads and the number of visitors'
-hashes it deleted, such as `{"leads":1,"heldNotices":0,"visitorKeys":0}`; the last is `null` if that failed. A lead is due again 1, 2, 5, 15 and
+It answers with the number of leads it took on, the number of notices it sent to dealers and the owner, and the number
+of visitors' hashes it deleted, such as `{"leads":1,"notices":0,"visitorKeys":0}`; a `null` means that this part failed.
+If the retries or the check for trouble failed, the status is 500 and the run doesn't count as a success. A lead is due again 1, 2, 5, 15 and
 60 minutes after its failed attempts, and is marked `FAILED` after the sixth. A lead younger than 45
 seconds is left to the run that its form started. To retry one right away, set its `nextAttemptAt` to
 the past.
@@ -175,9 +204,9 @@ CHECK_DATABASE_URL=postgres://... pnpm check:database
 ```
 
 It acts as four servers and checks the lead limits, the login limits, one run per lead, one email an hour about held
-leads, and overlapping imports. It uses only invented data and sends nothing. Use a direct connection, not a pooler,
-and run it close to the database. Its last line says whether the result counts. Run it before the first launch and
-after changing anything that takes a lock.
+leads, one email to the owner about a trouble, and overlapping imports. It uses only invented data and sends nothing.
+Use a direct connection, not a pooler, and run it close to the database. Its last line says whether the result
+counts. Run it before the first launch and after changing anything that takes a lock.
 
 **Use a separate, new, empty database, never the one the site will use, not even while it is empty.** The check
 deletes everything in it. It refuses a database that isn't empty, and the one in `DATABASE_URL` (from the shell or an

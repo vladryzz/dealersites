@@ -5,27 +5,64 @@ import { ImportStatus } from "@/components/portal/ImportStatus";
 import { PAGE_TITLE, Shell } from "@/components/portal/Shell";
 import { Status } from "@/components/portal/Status";
 import { BODY, CELL, CELL_LABEL, HEAD, HEAD_CELL, ROW_LINK, TABLE } from "@/components/portal/table";
-import { dealerOverview, FIGURE_DAYS, type DealerOverview } from "@/portal/figures";
-import { formatDuration } from "@/portal/format";
+import { dealerOverview, FIGURE_DAYS } from "@/portal/figures";
+import { formatDuration, formatTime } from "@/portal/format";
+import { stoppedJobs } from "@/watch/jobs";
+import { ownerAddresses } from "@/watch/owner-address";
+import { JOB_WORDS } from "@/watch/troubles";
 
 export const metadata: Metadata = { title: "Dealers" };
 
 const NO_DATA = <span className="text-ink-2">No data</span>;
-const needsAttention = ({ newHeldLeads, failedSteps, lateLeads, overdueDeletions, importState }: DealerOverview) =>
-  newHeldLeads > 0 || failedSteps > 0 || lateLeads > 0 || overdueDeletions > 0 || importState !== "ok";
+
+function headline(dealers: number, jobs: number): string {
+  if (dealers > 0) return `${dealers} ${dealers === 1 ? "dealer needs" : "dealers need"} attention`;
+  if (jobs > 0) return jobs === 1 ? "A scheduled job needs attention" : `${jobs} scheduled jobs need attention`;
+  return "All dealers are running fine";
+}
+
+/** Something that concerns every dealer, above the table. */
+const Warning = ({ label, what, todo }: { label: string; what: string; todo: string }) => (
+  <section aria-label={label} className="max-w-3xl rounded-xl border border-line bg-surface p-5 sm:p-6">
+    <Status tone="failed" label={label} />
+    <p className="mt-3 font-medium text-pretty">{what}</p>
+    <p className="mt-1 text-pretty text-ink-2">{todo}</p>
+  </section>
+);
 
 export default async function AdminPage() {
   const user = await requireUser("OWNER");
   const now = new Date();
   const dealers = await dealerOverview(now);
-  const troubled = dealers.filter(needsAttention).length;
+  const jobs = await stoppedJobs(now);
+  const isNobodyAlerted = process.env.NODE_ENV === "production" && ownerAddresses().length === 0;
+  const time = (date: Date) => formatTime(date, dealers[0].dealer.timeZone, now);
   const number = `${CELL} lg:text-right tabular-nums`;
   return (
     <Shell user={user}>
-      <h1 className={PAGE_TITLE}>
-        {troubled === 0 ? "All dealers are running fine" : `${troubled} ${troubled === 1 ? "dealer needs" : "dealers need"} attention`}
-      </h1>
-      <p className="mt-1 text-ink-2">Leads of the last {FIGURE_DAYS} days. “Not finished” counts leads of any age, “Refused” counts forms of the last 24 hours.</p>
+      <h1 className={PAGE_TITLE}>{headline(dealers.filter(({ needsAttention }) => needsAttention).length, jobs.length)}</h1>
+      <p className="mt-1 max-w-3xl text-pretty text-ink-2">
+        Leads of the last {FIGURE_DAYS} days. “Not finished” counts leads of any age, “Refused” counts forms of the last 24 hours. “Failed steps” counts
+        emails that weren&apos;t sent, came back or were marked as spam.
+      </p>
+      {(isNobodyAlerted || jobs.length > 0) && (
+        <div className="mt-6 space-y-4">
+          {isNobodyAlerted && (
+            <Warning
+              label="Alerts are off"
+              what="Nobody gets an email when something breaks."
+              todo="Ask whoever looks after the website to enter your email address as OWNER_ALERT_EMAIL."
+            />
+          )}
+          {jobs.map(({ name, lastSuccess }) => (
+            <Warning
+              key={name}
+              label={lastSuccess ? `Last worked: ${time(lastSuccess).replace(/^(Today|Yesterday)/, (day) => day.toLowerCase())}` : "Never worked"}
+              {...JOB_WORDS[name]}
+            />
+          ))}
+        </div>
+      )}
       <table className={`${TABLE} mt-6`}>
         <thead className={HEAD}>
           <tr>
@@ -60,7 +97,9 @@ export default async function AdminPage() {
               </td>
               <td className={number}>
                 <span className={`${CELL_LABEL} block`}>Refused</span>
-                {row.refusedForms.toLocaleString("en-US")}
+                {row.manyRefusals
+                  ? <Status tone="failed" label={row.refusedForms.toLocaleString("en-US")} />
+                  : row.refusedForms.toLocaleString("en-US")}
               </td>
               <td className={number}>
                 <span className={`${CELL_LABEL} block`}>Typical reply</span>
@@ -72,7 +111,9 @@ export default async function AdminPage() {
               </td>
               <td className={number}>
                 <span className={`${CELL_LABEL} block`}>Failed steps</span>
-                {row.leads === 0 ? NO_DATA : row.failedSteps === 0 ? 0 : <Status tone="failed" label={String(row.failedSteps)} />}
+                {row.newFailedSteps > 0
+                  ? <Status tone="failed" label={`${Math.max(row.failedSteps, row.newFailedSteps)}, ${row.newFailedSteps} in last 24 h`} />
+                  : row.leads === 0 ? NO_DATA : row.failedSteps}
               </td>
               <td className={number}>
                 <span className={`${CELL_LABEL} block`}>Not finished</span>

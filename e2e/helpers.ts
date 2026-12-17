@@ -38,10 +38,23 @@ export async function readEmail(leadId: string, step: string): Promise<string> {
 export const hasEmails = async (leadId: string) =>
   (await readdir(MAILBOX).catch(() => [])).some((name) => name.startsWith(`lead-${leadId}-`));
 
-/** The email about held leads, once the retry job has written it. */
+/** The email about held leads. */
 export async function readHeldNotice(): Promise<string> {
-  const { id } = await prisma.heldNotice.findFirstOrThrow();
-  return readFile(path.join(MAILBOX, `held-${id}-notice.txt`), "utf8");
+  return readNotice("HELD");
+}
+
+const NOTICE_FILES = { HELD: "held", REPLY_PROBLEM: "reply", ADF_PROBLEM: "dealercenter", OWNER: "owner" };
+
+/**
+ * The only notice of its kind since emptyMailbox(), once the app is done with it. The local server mixes up the
+ * answers to queries that arrive together, unless they are in transactions, so this first waits for the file and
+ * then asks in one.
+ */
+export async function readNotice(kind: keyof typeof NOTICE_FILES): Promise<string> {
+  const find = async () => (await readdir(MAILBOX).catch(() => [])).filter((name) => new RegExp(`^${NOTICE_FILES[kind]}-\\w+-notice\\.txt$`).test(name));
+  await expect.poll(find, { message: `${kind} notice` }).toHaveLength(1);
+  await expect.poll(async () => (await prisma.$transaction([prisma.notice.count({ where: { kind, sentAt: { not: null } } })]))[0]).toBe(1);
+  return readFile(path.join(MAILBOX, (await find())[0]), "utf8");
 }
 
 /** Has this page arrive as a copy from 25 hours ago, for example from the browser's own storage. */

@@ -26,6 +26,10 @@ export function formatTime(date: Date, timeZone: string, now = new Date()): stri
   return `${formatDay(date, timeZone, day.slice(0, 4) !== today.slice(0, 4))}, ${time}`;
 }
 
+/** "Dec 3, 9:41 AM PST", for an email: it may be read days later and somewhere else. */
+export const formatMoment = (date: Date, timeZone: string) =>
+  inZone(date, timeZone, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" });
+
 /** "Dec 3" or "Dec 3, 2026". */
 export const formatDay = (date: Date, timeZone: string, withYear = true) =>
   inZone(date, timeZone, { month: "short", day: "numeric", ...(withYear && { year: "numeric" }) });

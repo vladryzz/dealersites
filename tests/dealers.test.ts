@@ -171,7 +171,7 @@ describe("middleware on the platform host", () => {
     new NextRequest(`https://${host}${path}`, { headers: { host, ...headers } });
   const forwarded = (res: Response, name: string) => res.headers.get(`x-middleware-request-${name}`);
   const HOST = "app.platform.example.com";
-  const PRIVATE = ["/login", "/logout", "/portal", "/portal/leads/abc", "/portal/leads/abc/id-scan", "/admin", "/admin/dealers/aamotorpdx"];
+  const PRIVATE = ["/login", "/logout", "/portal", "/portal/leads/abc", "/portal/leads/abc/id-scan", "/admin", "/admin/dealers/aamotorpdx", "/api/health", "/api/webhooks/resend"];
   beforeEach(() => void vi.stubEnv("PLATFORM_SENDING_DOMAIN", "platform.example.com"));
 
   test("only the private pages exist, and / leads to the login", () => {
@@ -183,7 +183,7 @@ describe("middleware on the platform host", () => {
     const start = middleware(req(`${HOST.toUpperCase()}:443`));
     expect(start.status).toBe(307);
     expect(new URL(start.headers.get("location")!).pathname).toBe("/login");
-    for (const path of ["/finance", "/cars/2020-honda-civic-000001", "/robots.txt", "/sitemap.xml", "/api/other", "/portals", "/administrator", "/dealers/aamotorpdx/logo.svg"]) {
+    for (const path of ["/finance", "/cars/2020-honda-civic-000001", "/robots.txt", "/sitemap.xml", "/api/other", "/api/healthy", "/api/webhooks-x", "/portals", "/administrator", "/dealers/aamotorpdx/logo.svg"]) {
       expect(middleware(req(HOST, path)).status, path).toBe(404);
     }
   });

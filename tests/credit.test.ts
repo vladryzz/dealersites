@@ -650,6 +650,28 @@ describe("purge", () => {
     expect((await prisma.creditApp.findFirstOrThrow()).purgedAt).toBeNull();
   });
 
+  const lastSuccess = async () => (await prisma.jobRun.findUnique({ where: { name: "purge-pii" } }))?.lastSuccessAt ?? null;
+
+  test("notes its success only if nothing failed or was left", async () => {
+    await dueApp("one");
+    bucket.remove.mockRejectedValueOnce(Object.assign(new Error("x"), { code: "ETIMEDOUT" }));
+    await outputOf(async () => expect((await run()).status).toBe(500));
+    expect(await lastSuccess()).toBeNull();
+    expect((await run()).status).toBe(200);
+    expect(Date.now() - (await lastSuccess())!.getTime()).toBeLessThan(5_000);
+  });
+
+  test("tells the owner if the retry job is dead", async () => {
+    vi.stubEnv("OWNER_ALERT_EMAIL", "sam@owner.example.com");
+    vi.stubEnv("PLATFORM_SENDING_DOMAIN", "platform.example.com");
+    const provider = new FakeProvider();
+    setEmailTransport(provider.send);
+    await run();
+    setEmailTransport(null);
+    expect(provider.delivered).toHaveLength(1);
+    expect(provider.delivered[0].text).toContain("sends unfinished emails");
+  });
+
   test("purge clears encrypted blob and deletes ID scan after purgeAfter", async () => {
     const due = await submitted(application({ idScan: scans.jpeg() }));
     const later = await submitted(application({ idScan: scans.png() }));

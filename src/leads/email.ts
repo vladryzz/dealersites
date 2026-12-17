@@ -34,7 +34,10 @@ export class EmailFailure extends Error {
   }
 }
 
-/** https://resend.com/docs/api-reference/emails/send-email */
+/** "lead/abc/reply" -> "lead-abc-reply". Resend's tags take letters, digits, "_" and "-" only. */
+const asName = (idempotencyKey: string) => idempotencyKey.replace(/[^\w-]+/g, "-");
+
+/** https://resend.com/docs/api-reference/emails/send-email and https://resend.com/docs/dashboard/emails/tags */
 const throughResend =
   (apiKey: string): EmailTransport =>
   async (message, signal) => {
@@ -54,6 +57,8 @@ const throughResend =
           reply_to: message.replyTo,
           subject: message.subject,
           text: message.text,
+          // Comes back with whatever Resend reports about this email (webhook.ts).
+          tags: [{ name: "email", value: asName(message.idempotencyKey) }],
         }),
         signal,
       });
@@ -80,7 +85,7 @@ const toFile: EmailTransport = async (message) => {
     throw new EmailFailure("file_transport_in_production");
   }
   const folder = path.join(process.cwd(), isE2e ? ".emails-e2e" : ".emails");
-  const id = message.idempotencyKey.replace(/[^\w-]+/g, "-");
+  const id = asName(message.idempotencyKey);
   const headers = [
     `From: ${message.from}`,
     `To: ${message.to.join(", ")}`,
@@ -138,6 +143,13 @@ export function fromAddress(dealer: DealerConfig): string {
   if (!domain) throw new EmailFailure("missing_sending_domain");
   const name = /^[\p{L}\d &'-]+$/u.test(dealer.name) ? dealer.name : `"${dealer.name.replace(/["\\]/g, "\\$&")}"`;
   return `${name} <sales@${domain}>`;
+}
+
+/** For emails to the owner, which no dealer sends. */
+export function ownerFromAddress(): string {
+  const domain = process.env.PLATFORM_SENDING_DOMAIN;
+  if (!domain) throw new EmailFailure("missing_sending_domain");
+  return `Dealer Sites <alerts@${domain}>`;
 }
 
 function checkAddress(address: string): void {

@@ -5,6 +5,7 @@ import { similarVehicles } from "@/inventory/query";
 import { buildAdf } from "./adf";
 import { buildAlert } from "./alert";
 import type { ClaudeLike } from "./claude";
+import { STEP_FIELDS } from "./delivery";
 import { oneLine } from "./details";
 import { alertAddresses, dealerAddress, EMAIL_TIMEOUT_MS, EmailFailure, fromAddress, isEmailAddress, sendEmail, type EmailMessage } from "./email";
 import { templateReply, writeReply, type ReplyContext } from "./reply";
@@ -40,9 +41,9 @@ class LeaseLost extends Error {}
 
 /** In the order they run. */
 export const STEPS = [
-  { name: "reply", status: "replyStatus", send: sendReply },
-  { name: "adf", status: "adfStatus", send: sendAdf },
-  { name: "alert", status: "dealerAlertStatus", send: sendAlert },
+  { name: "reply", ...STEP_FIELDS.reply, send: sendReply },
+  { name: "adf", ...STEP_FIELDS.adf, send: sendAdf },
+  { name: "alert", ...STEP_FIELDS.alert, send: sendAlert },
 ] as const;
 
 /**
@@ -119,7 +120,10 @@ async function finish(lead: Lead, problems: string[]): Promise<void> {
   const givenUp = unsent.length > 0 && lead.attempts >= MAX_ATTEMPTS;
   const waits = unsent.length > 0 && !givenUp;
   const statuses = Object.fromEntries(
-    STEPS.map((step) => [step.status, lead[step.status] !== "SENT" && givenUp ? "FAILED" : lead[step.status]]),
+    STEPS.flatMap((step) => [
+      [step.status, lead[step.status] !== "SENT" && givenUp ? "FAILED" : lead[step.status]],
+      [step.emailId, lead[step.emailId]],
+    ]),
   );
   await save(lead, {
     ...statuses,
@@ -127,6 +131,7 @@ async function finish(lead: Lead, problems: string[]): Promise<void> {
     lastError: problems.join(", ") || null,
     // Their texts are kept only while those emails may have arrived.
     ...(givenUp && {
+      failedAt: new Date(),
       adfUnclear: lead.adfStatus !== "SENT" && lead.adfText !== null,
       alertUnclear: lead.dealerAlertStatus !== "SENT" && lead.alertText !== null,
     }),
@@ -171,41 +176,43 @@ async function sendReply(run: Run): Promise<void> {
   // Noted as unclear before sending, so that it also is if this run dies halfway.
   let unclear = lead.replyUnclear;
   if (!unclear) await save(lead, { replyUnclear: true });
-  const send = () =>
+  const send = (): Promise<{ id: string }> =>
     sendEmail(message).catch((error) => {
       unclear ||= mayHaveGone(error);
       throw error;
     });
+  let replyEmailId: string;
   try {
-    await send().catch((error) => {
+    ({ id: replyEmailId } = await send().catch((error) => {
       const endsInTime = Date.now() - lead.createdAt.getTime() + EMAIL_TIMEOUT_MS <= REPLY_DEADLINE_MS;
       if (!(error instanceof EmailFailure && error.retryNow && endsInTime)) throw error;
       return send();
-    });
+    }));
   } catch (error) {
     if (!unclear) await save(lead, { replyUnclear: false });
     throw error;
   }
-  await markSent(lead, { replyStatus: "SENT", replySentAt: new Date(), replyUnclear: false });
+  await markSent(lead, { replyStatus: "SENT", replySentAt: new Date(), replyUnclear: false, replyEmailId });
 }
 
 async function sendAdf({ lead, vehicle, dealer }: Run): Promise<void> {
   const isRepeat = lead.adfText !== null;
   const text = lead.adfText ?? buildAdf(lead, vehicle, dealer);
   await save(lead, { adfText: text });
+  let adfEmailId: string;
   try {
-    await sendEmail({
+    ({ id: adfEmailId } = await sendEmail({
       from: fromAddress(dealer),
       to: [dealer.dealercenter.leadEmail],
       subject: oneLine(`Website lead for ${dealer.name}`),
       text,
       idempotencyKey: keyFor(lead, "adf"),
-    });
+    }));
   } catch (error) {
     if (!isRepeat && !mayHaveGone(error)) await save(lead, { adfText: null });
     throw error;
   }
-  await markSent(lead, { adfStatus: "SENT", adfText: null });
+  await markSent(lead, { adfStatus: "SENT", adfText: null, adfEmailId });
 }
 
 async function sendAlert({ lead, vehicle, dealer }: Run): Promise<void> {
@@ -213,18 +220,19 @@ async function sendAlert({ lead, vehicle, dealer }: Run): Promise<void> {
   const { subject, text } = earlier || buildAlert({ lead, vehicle, dealer, willRetry: lead.attempts < MAX_ATTEMPTS });
   await save(lead, { alertSubject: subject, alertText: text });
 
+  let alertEmailId: string;
   try {
-    await sendEmail({
+    ({ id: alertEmailId } = await sendEmail({
       from: fromAddress(dealer),
       to: alertAddresses(dealer),
       replyTo: lead.email,
       subject,
       text,
       idempotencyKey: keyFor(lead, "alert"),
-    });
+    }));
   } catch (error) {
     if (!earlier && !mayHaveGone(error)) await save(lead, { alertSubject: null, alertText: null });
     throw error;
   }
-  await markSent(lead, { dealerAlertStatus: "SENT", alertSubject: null, alertText: null });
+  await markSent(lead, { dealerAlertStatus: "SENT", alertSubject: null, alertText: null, alertEmailId });
 }

@@ -62,6 +62,26 @@ enum RefusalRule {
   BUSY
 }
 
+/// What the email provider reported about an email after it had accepted it.
+enum DeliveryProblem {
+  BOUNCED
+  FAILED
+  SUPPRESSED
+  /// It arrived, and was marked as spam.
+  COMPLAINED
+}
+
+/// What an email of ours that isn't part of a lead's steps is about.
+enum NoticeKind {
+  /// To the dealer: leads are held.
+  HELD
+  /// To the dealer: the reply to a shopper, or the email to DealerCenter, didn't arrive.
+  REPLY_PROBLEM
+  ADF_PROBLEM
+  /// To the owner: troubles that started, go on or are over.
+  OWNER
+}
+
 /// What of a credit application somebody opened.
 enum AccessPart {
   DETAILS
@@ -103,43 +123,53 @@ model Vehicle {
 }
 
 model Lead {
-  id                String      @id @default(cuid())
+  id                String           @id @default(cuid())
   dealerSlug        String
   type              LeadType
-  idempotencyKey    String      @unique
+  idempotencyKey    String           @unique
   vehicleId         String?
   firstName         String
   lastName          String
   email             String
   phone             String?
   message           String?
-  smsConsent        Boolean     @default(false)
+  smsConsent        Boolean          @default(false)
   tradeInfo         Json?
-  createdAt         DateTime    @default(now())
-  replyStatus       StepStatus  @default(PENDING)
+  createdAt         DateTime         @default(now())
+  replyStatus       StepStatus       @default(PENDING)
   replySource       ReplySource?
   replySentAt       DateTime?
-  adfStatus         StepStatus  @default(PENDING)
-  dealerAlertStatus StepStatus  @default(PENDING)
-  attempts          Int         @default(0)
+  adfStatus         StepStatus       @default(PENDING)
+  dealerAlertStatus StepStatus       @default(PENDING)
+  attempts          Int              @default(0)
   /// Short codes only, like "adf:timeout". Never anything a person typed.
   lastError         String?
   /// When the next run may work on this lead. A run moves it ahead while it works, so no other run
   /// takes the lead; if that run dies, the time passes and the lead is due again. Null: nothing left to do.
-  nextAttemptAt     DateTime?   @default(now())
+  nextAttemptAt     DateTime?        @default(now())
   /// The reply as it is sent, saved before sending so that a retry sends the same text.
   replySubject      String?
   replyText         String?
   /// The reply may have reached the shopper although no attempt was confirmed.
-  replyUnclear      Boolean     @default(false)
+  replyUnclear      Boolean          @default(false)
   /// The same for the other two emails, set when we give up on them.
-  adfUnclear        Boolean     @default(false)
-  alertUnclear      Boolean     @default(false)
+  adfUnclear        Boolean          @default(false)
+  alertUnclear      Boolean          @default(false)
   /// The ADF and the alert, kept only while it is unclear whether the email provider took them: an
   /// idempotency key is good for one exact text.
   adfText           String?
   alertSubject      String?
   alertText         String?
+  /// The email provider's ids of the three emails, to find the lead when it reports a problem with one.
+  replyEmailId      String?
+  adfEmailId        String?
+  alertEmailId      String?
+  /// Set if an email that was sent didn't arrive or was marked as spam.
+  replyProblem      DeliveryProblem?
+  adfProblem        DeliveryProblem?
+  alertProblem      DeliveryProblem?
+  /// When a step last failed for good: it was given up, or a problem was reported.
+  failedAt          DateTime?
   /// Set when the lead is saved and never changed. Null: an ordinary lead.
   heldReason        HoldReason?
   /// The email that told, or is telling, the dealer about this held lead.
@@ -148,33 +178,71 @@ model Lead {
   visitorKey        String?
 
   // A deleted vehicle must never delete or block its leads.
-  vehicle    Vehicle?    @relation(fields: [vehicleId], references: [id], onDelete: SetNull)
+  vehicle    Vehicle?   @relation(fields: [vehicleId], references: [id], onDelete: SetNull)
   creditApp  CreditApp?
-  heldNotice HeldNotice? @relation(fields: [heldNoticeId], references: [id], onDelete: SetNull)
+  heldNotice Notice?    @relation("held", fields: [heldNoticeId], references: [id], onDelete: SetNull)
+  notices    Notice[]   @relation("about")
 
   @@index([dealerSlug, createdAt])
   @@index([dealerSlug, heldReason])
   @@index([visitorKey, createdAt])
   @@index([nextAttemptAt])
+  @@index([dealerSlug, failedAt])
+  @@index([replyEmailId])
+  @@index([adfEmailId])
+  @@index([alertEmailId])
 }
 
-/// An email that tells a dealer how many leads are held. It holds nothing that a shopper typed.
-model HeldNotice {
-  id            String    @id @default(cuid())
-  dealerSlug    String
-  createdAt     DateTime  @default(now())
+/// An email to a dealer or the owner about how things are going. It holds nothing that a shopper typed.
+model Notice {
+  id            String     @id @default(cuid())
+  kind          NoticeKind
+  /// Null: it goes to the owner.
+  dealerSlug    String?
+  /// The one lead it is about, if it is about one.
+  leadId        String?
+  createdAt     DateTime   @default(now())
   /// Saved before sending, so that a retry sends the same text.
   subject       String
   text          String
-  attempts      Int       @default(0)
+  attempts      Int        @default(0)
   /// When it was last about to be sent. The next one waits an hour from here.
   lastTriedAt   DateTime
   /// As for a lead. Null: it was sent, or given up.
   nextAttemptAt DateTime?
   sentAt        DateTime?
-  leads         Lead[]
+  /// The email provider's id. Problems with a notice are only logged.
+  emailId       String?
+  /// The held leads it tells about.
+  leads         Lead[]     @relation("held")
+  lead          Lead?      @relation("about", fields: [leadId], references: [id], onDelete: Cascade)
 
+  /// One email about each step of a lead, however often a problem is reported.
+  @@unique([leadId, kind])
   @@index([dealerSlug, createdAt])
+  @@index([nextAttemptAt])
+  @@index([emailId])
+}
+
+/// When each scheduled job last did its work.
+model JobRun {
+  name          String   @id
+  lastSuccessAt DateTime
+}
+
+/// Something that the owner is told about by email when it starts and when it is over.
+model Trouble {
+  /// The dealer's slug or "jobs", a colon, and what is wrong.
+  key      String    @id
+  since    DateTime
+  /// Whether it is there, as of the last check, and whether the owner's last email about it said so.
+  isOn     Boolean
+  toldOn   Boolean   @default(false)
+  toldAt   DateTime?
+  /// The email that is telling the owner. Nothing changes here until that one is sent or given up.
+  noticeId String?
+
+  @@index([noticeId])
 }
 
 /// How many forms were turned away. Nothing of them is stored.

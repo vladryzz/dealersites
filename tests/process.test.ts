@@ -567,7 +567,7 @@ describe("retries", () => {
       await processLead(id, { claude: fakeClaude().claude });
     }
     expect(await read(id)).toMatchObject({
-      replyStatus: "SENT", adfStatus: "FAILED", dealerAlertStatus: "SENT", attempts: 6, lastError: "adf:resend_422", nextAttemptAt: null,
+      replyStatus: "SENT", adfStatus: "FAILED", dealerAlertStatus: "SENT", attempts: 6, lastError: "adf:resend_422", nextAttemptAt: null, failedAt: expect.any(Date),
     });
     expect(error.mock.calls).toEqual([["Lead given up after the last attempt", { lead: id, unsent: ["adf"] }]]);
     await makeDue(id);
@@ -650,7 +650,7 @@ describe("retryDueLeads", () => {
     const { id } = await old(90, { attempts: 6, replyStatus: "SENT", adfText: "x", alertSubject: "x", alertText: "x" });
     expect(await retryDueLeads()).toBe(0);
     expect(await read(id)).toMatchObject({
-      replyStatus: "SENT", adfStatus: "FAILED", dealerAlertStatus: "FAILED", lastError: "run:interrupted", nextAttemptAt: null,
+      replyStatus: "SENT", adfStatus: "FAILED", dealerAlertStatus: "FAILED", lastError: "run:interrupted", nextAttemptAt: null, failedAt: expect.any(Date),
       adfText: null, alertSubject: null, alertText: null,
     });
     expect(provider.requests).toEqual([]);

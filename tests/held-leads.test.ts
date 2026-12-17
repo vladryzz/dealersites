@@ -40,7 +40,8 @@ const { openDetails } = await import("@/credit/open");
 const { purgeCreditApps } = await import("@/credit/purge");
 const { processLead } = await import("@/leads/process");
 const { retryDueLeads } = await import("@/leads/retry");
-const { sendHeldNotices } = await import("@/leads/held-notice");
+const { queueHeldNotices } = await import("@/leads/held-notice");
+const { sendDueNotices } = await import("@/leads/notice");
 const { MOST_UNCOUNTED, noteRefusal } = await import("@/leads/refusals");
 const { saveOnce } = await import("@/leads/save");
 const { START } = await import("@/leads/form");
@@ -53,6 +54,8 @@ const SECOND = 1000;
 const MINUTE = 60 * SECOND;
 const HOUR = 60 * MINUTE;
 const ago = (ms: number) => new Date(Date.now() - ms);
+/** The part of the retry job that tells dealers about held leads. */
+const sendHeldNotices = async () => (await queueHeldNotices(), await sendDueNotices());
 const tokenFrom = (msAgo: number, dealer = DEALER) => formToken(dealer, Date.now() - msAgo);
 
 const lead = (extra: Record<string, unknown> = {}): LeadInput => ({
@@ -716,9 +719,9 @@ describe("the email about held leads", () => {
     there(count, { heldReason: "TOO_FAST", firstName: "Cheap-Pills", message: "Buy now", replyStatus: "PENDING", adfStatus: "PENDING", dealerAlertStatus: "PENDING", ...extra });
   /** Moves everything about the notices into the past instead of waiting. */
   const pass = async (ms: number) => {
-    for (const { id, createdAt, lastTriedAt, nextAttemptAt } of await prisma.heldNotice.findMany()) {
+    for (const { id, createdAt, lastTriedAt, nextAttemptAt } of await prisma.notice.findMany()) {
       const earlier = (date: Date) => new Date(date.getTime() - ms);
-      await prisma.heldNotice.update({
+      await prisma.notice.update({
         where: { id },
         data: { createdAt: earlier(createdAt), lastTriedAt: earlier(lastTriedAt), nextAttemptAt: nextAttemptAt && earlier(nextAttemptAt) },
       });
@@ -785,7 +788,7 @@ describe("the email about held leads", () => {
     await hold(2);
     await sendHeldNotices();
     // As if it had died just before noting that the email went out.
-    await prisma.heldNotice.updateMany({ data: { sentAt: null, nextAttemptAt: ago(1) } });
+    await prisma.notice.updateMany({ data: { sentAt: null, nextAttemptAt: ago(1) } });
     expect(await sendHeldNotices()).toBe(1);
     expect(provider.delivered).toHaveLength(1);
   });
@@ -799,7 +802,7 @@ describe("the email about held leads", () => {
       for (let i = 0; i < 9; i++) {
         await sendHeldNotices();
         await pass(59 * MINUTE);
-        await prisma.heldNotice.updateMany({ where: { nextAttemptAt: { not: null } }, data: { nextAttemptAt: new Date(0) } });
+        await prisma.notice.updateMany({ where: { nextAttemptAt: { not: null } }, data: { nextAttemptAt: new Date(0) } });
         if (provider.requests.length === 6) break;
       }
     });

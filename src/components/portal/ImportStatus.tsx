@@ -1,6 +1,7 @@
-import type { DealerOverview, ImportState } from "@/portal/figures";
+import type { DealerOverview } from "@/portal/figures";
 import { formatTime } from "@/portal/format";
 import type { StepTone } from "@/portal/status";
+import type { ImportState } from "@/watch/attention";
 import { Status } from "./Status";
 
 const LOOKS: Record<ImportState, { tone: StepTone; label: string }> = {

@@ -1,13 +1,14 @@
 import { readFile, rm } from "node:fs/promises";
 import path from "node:path";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { hashPassword } from "@/auth/password";
 import { storeIdScan } from "@/credit/storage";
 import { prisma } from "@/db/client";
 import { leaks, scans, SPECIMEN_SSN } from "../tests/helpers/credit";
 import { resetDb } from "../tests/helpers/db";
 import { makeApplication, makeLead } from "../tests/helpers/leads";
-import { collectErrors } from "./helpers";
+import { event, signed } from "../tests/helpers/webhook";
+import { collectErrors, emptyMailbox, readNotice } from "./helpers";
 
 // The same folder for ID scans as the app.
 process.env.E2E_BUILD = "1";
@@ -346,6 +347,70 @@ test("the owner sees what needs attention, and every lead", async ({ page }) => 
   await expect(page.getByText("The shopper got no reply from us. Please email or call them yourself.")).toBeVisible();
 });
 
+/** What Resend sends when an email came back. */
+async function reportBounce(request: APIRequestContext, emailId: string, host = APP, secret?: string) {
+  const sent = signed(event("email.bounced", emailId), { secret });
+  const headers = Object.fromEntries([...sent.headers].filter(([name]) => name.startsWith("svix-")));
+  return (await request.post(`${host}/api/webhooks/resend`, { data: await sent.text(), headers })).status();
+}
+
+test("a bounced reply shows on the lead and in the list, and the dealer gets an email", async ({ page, request }) => {
+  await emptyMailbox();
+  const lead = await makeLead({ firstName: "Marisol", lastName: "Trentham", phone: "503-555-0147", replyEmailId: "r-1", replySubject: "About your message", replyText: "Hi Marisol," });
+  const { lead: financing } = await makeApplication({ lead: { adfEmailId: "d-1" } });
+  expect(await reportBounce(request, "r-1", APP, "whsec_bm90IHRoZSByaWdodCBzZWNyZXQ=")).toBe(401);
+  expect(await reportBounce(request, "r-1", SITE)).toBe(404);
+  expect(await prisma.lead.count({ where: { replyProblem: null } })).toBe(2);
+  expect(await reportBounce(request, "r-1")).toBe(200);
+  const notice = await readNotice("REPLY_PROBLEM");
+  expect(notice).toContain("To: dealer@example.com\nSubject: Our reply didn't reach a shopper");
+  expect(notice).toContain(`https://app.platform.example.com/portal/leads/${lead.id}`);
+  expect(notice).not.toMatch(/Marisol|Trentham|testy|0147/i);
+  expect(await reportBounce(request, "d-1")).toBe(200);
+  expect(await readNotice("ADF_PROBLEM")).toContain(`/portal/leads/${financing.id}`);
+
+  await signIn(page);
+  for (const width of [1440, 375]) {
+    await page.setViewportSize({ width, height: 812 });
+    await expect(page.getByRole("row", { name: /Marisol Trentham/ }).getByText("Didn't arrive")).toBeVisible();
+  }
+  await page.getByRole("row", { name: /Marisol Trentham/ }).click();
+  await expect(page.getByText("Please call them instead.")).toBeInViewport();
+  await expect(page.getByRole("heading", { name: "The reply that didn't arrive" })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375);
+});
+
+test("the health address and the owner's page say when the retry job is dead, and the owner gets one email", async ({ page, request }) => {
+  await emptyMailbox();
+  const health = async (host = APP) => (await request.get(`${host}/api/health`)).status();
+  const job = () => request.get(`${APP}/api/cron/retry-leads`, { headers: { authorization: "Bearer e2e-cron-secret" } });
+  await prisma.jobRun.createMany({ data: ["import-inventory", "purge-pii"].map((name) => ({ name, lastSuccessAt: new Date() })) });
+  await prisma.importRun.create({ data: { dealerSlug: "aamotorpdx", ok: true, rows: 1, added: 0, updated: 0, sold: 0 } });
+  await prisma.jobRun.create({ data: { name: "retry-leads", lastSuccessAt: new Date(Date.now() - 20 * 60_000) } });
+  // An answer may be 5 seconds old.
+  await expect.poll(health, { timeout: 15_000 }).toBe(503);
+  for (const host of [SITE, "http://unknown.localhost:3100"]) expect(await health(host)).toBe(404);
+  await signIn(page, OWNER);
+  await expect(page.getByRole("heading", { level: 1, name: "A scheduled job needs attention" })).toBeVisible();
+  await expect(page.getByText("The job that sends unfinished emails has stopped.")).toBeVisible();
+  for (const width of [1440, 1024, 375]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth), String(width)).toBe(width);
+  }
+
+  expect((await job()).status()).toBe(200);
+  await expect.poll(health, { timeout: 15_000 }).toBe(200);
+  await page.reload();
+  await expect(page.getByRole("heading", { level: 1, name: "All dealers are running fine" })).toBeVisible();
+
+  await makeLead({ adfProblem: "BOUNCED", failedAt: new Date() });
+  await job();
+  await job();
+  const alert = await readNotice("OWNER");
+  expect(alert).toContain("To: owner@example.com\nSubject: A&A MOTOR PDX: a lead didn't reach DealerCenter");
+  expect(alert).toContain("https://app.platform.example.com/admin");
+});
+
 const HELD = { heldReason: "HIDDEN_FIELD", replyStatus: "PENDING", replySentAt: null, adfStatus: "PENDING", dealerAlertStatus: "PENDING" } as const;
 
 test("a held lead is marked in the list, says why and what to do, and its application opens", async ({ page }) => {
@@ -399,6 +464,8 @@ test("on a desktop every row of the list has one height, whatever happened to th
   await makeLead();
   await makeLead({ type: "VEHICLE", vehicleId, firstName: "Christopher", lastName: "Montgomery", createdAt: yesterday, ...unclear });
   await makeLead({ type: "VEHICLE", vehicleId, firstName: "Marisol", lastName: "Trentham", createdAt: yesterday, adfStatus: "FAILED" });
+  await makeLead({ type: "VEHICLE", vehicleId, createdAt: yesterday, replyProblem: "BOUNCED", adfProblem: "BOUNCED", alertProblem: "COMPLAINED" });
+  await makeLead({ type: "VEHICLE", vehicleId, createdAt: yesterday, replyProblem: "COMPLAINED", adfProblem: "COMPLAINED", alertProblem: "BOUNCED" });
   await signIn(page);
   await expect(page.getByText("Check this", { exact: true })).toHaveCount(3);
   for (const width of [1440, 1280]) {

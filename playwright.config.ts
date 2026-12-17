@@ -10,6 +10,8 @@ process.env.PII_ENCRYPTION_KEY = PII_ENCRYPTION_KEY;
 const SESSION_SECRET = "for the e2e run only, protects nothing";
 process.env.SESSION_SECRET = SESSION_SECRET;
 
+const RESEND_WEBHOOK_SECRET = `whsec_${Buffer.alloc(24, "test-only").toString("base64")}`;
+
 // The app server and the spec files (which seed) both use the test database, never the one in .env.
 const DATABASE_URL = resolveTestDatabaseUrl();
 process.env.DATABASE_URL = DATABASE_URL;
@@ -44,6 +46,9 @@ export default defineConfig({
       ID_SCAN_STORAGE: "file",
       CRON_SECRET: "e2e-cron-secret",
       SESSION_SECRET,
+      // Nobody calls the webhook but the specs, and the owner's emails go to files as well.
+      RESEND_WEBHOOK_SECRET,
+      OWNER_ALERT_EMAIL: "owner@example.com",
       ANTHROPIC_API_KEY: "",
       RESEND_API_KEY: "",
     },

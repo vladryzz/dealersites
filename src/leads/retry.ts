@@ -39,7 +39,7 @@ async function closeInterrupted(now: Date): Promise<void> {
     ),
     prisma.lead.updateMany({
       where: dead,
-      data: { nextAttemptAt: null, lastError: "run:interrupted", adfText: null, alertSubject: null, alertText: null },
+      data: { nextAttemptAt: null, failedAt: now, lastError: "run:interrupted", adfText: null, alertSubject: null, alertText: null },
     }),
   ]);
   const count = results.at(-1)!.count;

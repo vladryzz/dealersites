@@ -57,6 +57,7 @@ export default async function PrivacyPage() {
                 It comes by email and is written with the help of an AI service, Anthropic&apos;s Claude. We send that
                 service only your first name, your message, and the car you asked about or the year, make, model and
                 mileage of the car you are selling. An email provider delivers the reply.
+                It tells us if the reply didn&apos;t arrive or was marked as spam, and we store that with your form.
               </p>
               <p>
                 If a form looks like spam, or very many arrive at once, we store it for the dealership to look at and send

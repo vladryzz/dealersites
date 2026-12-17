@@ -4,18 +4,27 @@ import vercel from "../vercel.json";
 import { consoleOf } from "./helpers/request";
 
 const retryDueLeads = vi.fn(async () => 3);
-const sendHeldNotices = vi.fn(async () => 1);
-vi.mock("@/leads/retry", () => ({ retryDueLeads }));
+const order: string[] = [];
+const step = <T>(name: string, answer: T) => vi.fn<(...args: unknown[]) => Promise<T>>(async () => (order.push(name), answer));
+const queueHeldNotices = step("held", undefined);
+const checkForTrouble = step("check", true);
+const recordSuccess = step("success", undefined);
+const sendDueNotices = step("send", 1);
+vi.mock("@/leads/retry", () => ({ retryDueLeads: () => (order.push("leads"), retryDueLeads()) }));
 const forgetVisitors = vi.fn(async () => 7);
 vi.mock("@/visitor/forget", () => ({ forgetVisitors }));
-vi.mock("@/leads/held-notice", () => ({ sendHeldNotices }));
-const { GET } = await import("@/app/api/cron/retry-leads/route");
+vi.mock("@/leads/held-notice", () => ({ queueHeldNotices }));
+vi.mock("@/leads/notice", () => ({ sendDueNotices }));
+vi.mock("@/watch/owner-alert", () => ({ checkForTrouble }));
+vi.mock("@/watch/jobs", () => ({ recordSuccess }));
+const { GET, maxDuration } = await import("@/app/api/cron/retry-leads/route");
 
 const call = (auth?: string) =>
   GET(new NextRequest("http://cron.example.com/api/cron/retry-leads", { headers: auth ? { authorization: auth } : {} }));
 
 beforeEach(() => {
-  retryDueLeads.mockClear();
+  vi.clearAllMocks();
+  order.length = 0;
   vi.stubEnv("CRON_SECRET", "s3cret-value");
 });
 afterEach(() => vi.unstubAllEnvs());
@@ -24,14 +33,42 @@ test("refuses a request without the bearer secret, or when none is set", async (
   for (const auth of [undefined, "Bearer wrong", "s3cret-value"]) expect((await call(auth)).status).toBe(401);
   vi.stubEnv("CRON_SECRET", "");
   expect((await call("Bearer ")).status).toBe(401);
-  expect(retryDueLeads).not.toHaveBeenCalled();
-  expect(sendHeldNotices).not.toHaveBeenCalled();
+  expect(order).toEqual([]);
 });
 
-test("retries the due leads, then tells dealers about held ones, and says how many", async () => {
+test("retries the due leads first, then looks for trouble and notes its success, and sends emails last", async () => {
   const response = await call("Bearer s3cret-value");
   expect(response.status).toBe(200);
-  expect(await response.json()).toEqual({ leads: 3, heldNotices: 1, visitorKeys: 7 });
+  expect(await response.json()).toEqual({ leads: 3, notices: 1, visitorKeys: 7 });
+  expect(order).toEqual(["leads", "held", "check", "success", "send"]);
+  expect(checkForTrouble).toHaveBeenCalledWith({ ranNow: "retry-leads" });
+  expect(recordSuccess).toHaveBeenCalledWith("retry-leads");
+});
+
+test("no email is started so late that the host would stop the run in the middle", async () => {
+  const start = Date.now();
+  await call("Bearer s3cret-value");
+  const until = sendDueNotices.mock.calls[0][0] as number;
+  expect(until + 20_000).toBeLessThanOrEqual(start + maxDuration * 1000 + 1_000);
+});
+
+test("leads that can't be retried are no success, and the owner can still be told", async () => {
+  retryDueLeads.mockRejectedValueOnce(Object.assign(new Error("testy@example.com"), { code: "P2024" }));
+  const output = await consoleOf(async () => {
+    const response = await call("Bearer s3cret-value");
+    expect(response.status).toBe(500);
+  });
+  expect(order).toEqual(["leads", "held", "check", "send"]);
+  expect(checkForTrouble).toHaveBeenCalledWith({});
+  expect(output).toContain("P2024");
+  expect(output).not.toContain("testy");
+});
+
+test("a check that fails is no success either: else nobody would learn that nobody is watching", async () => {
+  checkForTrouble.mockResolvedValueOnce(false);
+  expect((await call("Bearer s3cret-value")).status).toBe(500);
+  expect(recordSuccess).not.toHaveBeenCalled();
+  expect(sendDueNotices).toHaveBeenCalled();
 });
 
 test("a failure to forget visitors stops nothing and logs a code", async () => {
@@ -39,7 +76,7 @@ test("a failure to forget visitors stops nothing and logs a code", async () => {
   const output = await consoleOf(async () => {
     const response = await call("Bearer s3cret-value");
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ leads: 3, heldNotices: 1, visitorKeys: null });
+    expect(await response.json()).toEqual({ leads: 3, notices: 1, visitorKeys: null });
   });
   expect(output).toContain("P1001");
   expect(output).not.toContain("203.0.113");

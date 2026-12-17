@@ -11,6 +11,7 @@ import { PAGE_TITLE, SECTION_TITLE, Shell } from "@/components/portal/Shell";
 import { Status } from "@/components/portal/Status";
 import { getDealer } from "@/dealers";
 import { telHref } from "@/dealers/format";
+import type { Lead } from "@/generated/prisma/client";
 import { formatMiles, formatPrice, vehicleTitle } from "@/inventory/format";
 import { messageForDealer, oneLine, tradeDetails } from "@/leads/details";
 import { formatDay, formatTime, LEAD_TYPES } from "@/portal/format";
@@ -28,6 +29,11 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
       {children}
     </section>
   );
+}
+
+function replyTitle({ replyStatus, replyProblem }: Pick<Lead, "replyStatus" | "replyProblem">): string {
+  if (replyProblem && replyProblem !== "COMPLAINED") return "The reply that didn't arrive";
+  return replyStatus === "SENT" ? "The reply we sent" : "The reply they may have received";
 }
 
 export default async function LeadPage({ params }: { params: Promise<{ id: string }> }) {
@@ -139,7 +145,7 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
             </Section>
           )}
           {lead.replyText && (lead.replyStatus === "SENT" || lead.replyUnclear) && (
-            <Section title={lead.replyStatus === "SENT" ? "The reply we sent" : "The reply they may have received"}>
+            <Section title={replyTitle(lead)}>
               {lead.replySentAt && <p className="mt-1 text-ink-2">{formatTime(lead.replySentAt, timeZone, now)}</p>}
               <div className="mt-3 rounded-lg bg-well p-4 sm:p-5">
                 <p className="font-medium wrap-anywhere">{lead.replySubject}</p>

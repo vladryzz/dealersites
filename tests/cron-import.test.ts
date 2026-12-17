@@ -3,7 +3,10 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { prisma } from "@/db/client";
+import { setEmailTransport } from "@/leads/email";
 import { resetDb } from "./helpers/db";
+import { FakeProvider } from "./helpers/email";
+import { consoleOf } from "./helpers/request";
 
 const getObjectText = vi.fn();
 vi.mock("@/storage/bucket", () => ({ getObjectText: (key: string) => getObjectText(key) }));
@@ -19,7 +22,10 @@ beforeEach(async () => {
   getObjectText.mockReset();
   vi.stubEnv("CRON_SECRET", "s3cret-value");
 });
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+});
 
 describe("GET /api/cron/import-inventory", () => {
   test("refuses a request without the bearer secret", async () => {
@@ -47,6 +53,54 @@ describe("GET /api/cron/import-inventory", () => {
       expect.objectContaining({ dealer: "aamotorpdx", ok: true, added: 12, updated: 0, sold: 0, skipped: 0 }),
     ]);
     expect(await prisma.vehicle.count({ where: { status: "LISTED" } })).toBe(12);
+  });
+
+  const lastSuccess = async () => (await prisma.jobRun.findUnique({ where: { name: "import-inventory" } }))?.lastSuccessAt ?? null;
+
+  test("notes that it ran, also if a dealer's feed is broken: that is the dealer's own trouble", async () => {
+    getObjectText.mockRejectedValue(new Error("NoSuchKey"));
+    await call("Bearer s3cret-value");
+    expect(Date.now() - (await lastSuccess())!.getTime()).toBeLessThan(5_000);
+  });
+
+  test("a run whose result couldn't be recorded is no success", async () => {
+    getObjectText.mockRejectedValue(new Error("NoSuchKey"));
+    vi.spyOn(prisma.importRun, "create").mockRejectedValueOnce(Object.assign(new Error("x"), { code: "P1001" }));
+    await call("Bearer s3cret-value");
+    expect(await lastSuccess()).toBeNull();
+  });
+
+  describe("watches the retry job", () => {
+    const provider = new FakeProvider();
+    beforeEach(() => {
+      provider.delivered = [];
+      setEmailTransport(provider.send);
+      vi.stubEnv("OWNER_ALERT_EMAIL", "sam@owner.example.com");
+      vi.stubEnv("PLATFORM_SENDING_DOMAIN", "platform.example.com");
+      getObjectText.mockResolvedValue(sample);
+    });
+    afterEach(() => setEmailTransport(null));
+    const stoppedFor = (minutes: number) =>
+      prisma.jobRun.create({ data: { name: "retry-leads", lastSuccessAt: new Date(Date.now() - minutes * 60_000) } });
+
+    test("a dead one is reported to the owner, although only this job runs", async () => {
+      await stoppedFor(10);
+      await call("Bearer s3cret-value");
+      expect(provider.delivered).toHaveLength(1);
+      expect(provider.delivered[0].text).toContain("sends unfinished emails");
+    });
+
+    test("a live one isn't", async () => {
+      await stoppedFor(1);
+      await call("Bearer s3cret-value");
+      expect(JSON.stringify(provider.delivered)).not.toContain("sends unfinished emails");
+    });
+
+    test("cars are imported whatever happens to the watch", async () => {
+      vi.spyOn(prisma.jobRun, "findMany").mockRejectedValue(Object.assign(new Error("x"), { code: "P1001" }));
+      const output = await consoleOf(async () => expect((await (await call("Bearer s3cret-value")).json()).dealers[0].ok).toBe(true));
+      expect(output).toContain("P1001");
+    });
   });
 
   test("a missing file is recorded as a failed run and still answers", async () => {

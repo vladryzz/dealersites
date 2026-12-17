@@ -20,13 +20,16 @@ export function isPlatformHost(host: string): boolean {
 }
 
 /** The paths that exist only on the platform host. Nothing else exists there. */
-export const isPlatformPath = (pathname: string) => /^\/(?:login|logout|portal|admin)(?:\/|$)/.test(pathname);
+export const isPlatformPath = (pathname: string) => /^\/(?:login|logout|portal|admin|api\/health|api\/webhooks)(?:\/|$)/.test(pathname);
 
 /**
  * Set by the middleware on the platform host only, and removed from every other request: the path and
  * query that was asked for. Without it nobody counts as signed in, whatever cookie they send.
  */
 export const PLATFORM_PATH_HEADER = "x-platform-path";
+
+/** For routes that anybody can call: whether the middleware let this one through on the platform host. */
+export const isPlatformRequest = (request: Request) => request.headers.has(PLATFORM_PATH_HEADER);
 
 /** A POST from one of our own pages. Browsers always send `Origin` with a POST. */
 export function isSameOrigin(request: Request): boolean {

@@ -1,7 +1,8 @@
 import { inspect } from "node:util";
 import { afterAll, afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { prisma } from "@/db/client";
-import { dealerOverview, importState, leadFigures } from "@/portal/figures";
+import { dealerOverview, leadFigures } from "@/portal/figures";
+import { importState } from "@/watch/attention";
 import { formatDuration, formatTime } from "@/portal/format";
 import { stepStates, type StepLead } from "@/portal/status";
 import { resetDb } from "./helpers/db";
@@ -27,6 +28,9 @@ const lead = (age: number, replyAfter: number | null, extra: Partial<StepLead> =
   dealerAlertStatus: "SENT",
   adfUnclear: false,
   alertUnclear: false,
+  replyProblem: null,
+  adfProblem: null,
+  alertProblem: null,
   heldReason: null,
   ...extra,
 });
@@ -72,6 +76,12 @@ describe("lead figures", () => {
   test("every failed step counts", () => {
     const failed = { replyStatus: "FAILED", adfStatus: "FAILED", dealerAlertStatus: "FAILED" } as const;
     expect(leadFigures([lead(9000, null, failed), lead(9000, 9, { adfStatus: "FAILED" })], NOW).failedSteps).toBe(4);
+  });
+
+  test("an email that came back is a failed step, once; the 30 seconds stay about sending", () => {
+    const back = lead(3600, 9, { replyProblem: "BOUNCED", alertProblem: "COMPLAINED" });
+    expect(leadFigures([back, lead(3600, null, { replyStatus: "FAILED", replyProblem: "BOUNCED" })], NOW)).toMatchObject({ failedSteps: 3, withinPercent: 50, medianReplyMs: 9_000 });
+    expect(leadFigures([back], NOW).withinPercent).toBe(100);
   });
 });
 
@@ -119,6 +129,7 @@ describe("what needs attention", () => {
     await resetDb();
     fakeRequest.reset();
     await prisma.importRun.create({ data: { dealerSlug: "aamotorpdx", ok: true, rows: 1, added: 0, updated: 0, sold: 0 } });
+    await prisma.jobRun.createMany({ data: ["retry-leads", "import-inventory", "purge-pii"].map((name) => ({ name, lastSuccessAt: new Date() })) });
   });
   afterEach(() => vi.unstubAllEnvs());
 
@@ -153,6 +164,17 @@ describe("what needs attention", () => {
     expect(await headline()).toContain("running fine");
     await makeLead({ createdAt: before(23.9 * HOUR), ...held });
     expect(await ours()).toMatchObject({ leads: 2, heldLeads: 2, newHeldLeads: 1, lateLeads: 0, failedSteps: 0 });
+    expect(await headline()).toContain("attention");
+  });
+
+  test("steps that failed within 24 hours; older ones only count for 30 days", async () => {
+    await makeLead({ createdAt: before(3 * DAY), replyProblem: "BOUNCED", failedAt: before(24.1 * HOUR) });
+    expect(await ours()).toMatchObject({ failedSteps: 1, newFailedSteps: 0 });
+    expect(await headline()).toContain("running fine");
+    // A late report about an old email.
+    await makeLead({ createdAt: before(2 * DAY), adfProblem: "BOUNCED", failedAt: before(HOUR) });
+    await makeLead({ dealerSlug: "other", adfStatus: "FAILED", failedAt: before(HOUR) });
+    expect(await ours()).toMatchObject({ failedSteps: 2, newFailedSteps: 1, lateLeads: 0 });
     expect(await headline()).toContain("attention");
   });
 
@@ -220,6 +242,22 @@ describe("step states", () => {
     const [reply, unsent] = stepStates(lead(9000, null, failed), NOW);
     expect(reply.detail).toMatch(/email or call/);
     expect(unsent.detail).toMatch(/enter it there yourself/);
+  });
+  test.each(["BOUNCED", "FAILED", "SUPPRESSED"] as const)("an email that was sent and %s didn't arrive, whatever else the row says", (problem) => {
+    const back = lead(9000, 8.2, { replyProblem: problem, adfProblem: problem, alertProblem: problem });
+    expect(states(back)).toEqual([["failed", "Didn't arrive"], ["failed", "Didn't arrive"], ["failed", "Didn't arrive"]]);
+    expect(states({ ...back, replyStatus: "PENDING", replySentAt: null, replyUnclear: true })[0]).toEqual(["failed", "Didn't arrive"]);
+    expect(stepStates(back, NOW)[1].detail).toMatch(/enter it there yourself/);
+    expect(stepStates(back, NOW)[2].detail).toMatch(/alert address/);
+  });
+  test("a reply that didn't arrive says to call, only if there is a number", () => {
+    const back = lead(9000, 9, { replyProblem: "BOUNCED" });
+    expect(stepStates({ ...back, phone: "503-555-0147" }, NOW)[0].detail).toMatch(/Please call them instead/);
+    expect(stepStates({ ...back, phone: null }, NOW)[0].detail).not.toMatch(/call/i);
+  });
+  test("a reply marked as spam isn't called lost", () => {
+    const spam = stepStates(lead(9000, 9, { replyProblem: "COMPLAINED" }), NOW)[0];
+    expect(spam).toMatchObject({ tone: "failed", label: "Marked as spam", detail: expect.stringMatching(/don't email them again/i) });
   });
   test("a held lead is called held, never late or failed", () => {
     expect(states(lead(9000, null, { heldReason: "TOO_FAST", adfStatus: "PENDING", dealerAlertStatus: "PENDING" }))).toEqual([

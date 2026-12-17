@@ -56,6 +56,8 @@ describe("sending through Resend", () => {
       reply_to: "dealer@example.com",
       subject: "About your message",
       text: "Hi there,\n\nThanks.",
+      // Comes back with whatever is reported about this email.
+      tags: [{ name: "email", value: "lead-lead-1-reply" }],
     });
   });
 
