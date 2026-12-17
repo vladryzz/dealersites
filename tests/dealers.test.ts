@@ -103,6 +103,13 @@ describe("the dealer's accent and video", () => {
     expect(withBrand({ accent: "#1f3a5f" }).brand.accent).toBe("#1f3a5f");
     expect(getDealer("aamotorpdx").brand.accent).toBeUndefined();
   });
+  test("an accent that isn't written as #rrggbb gets that one message, and none about its lightness", () => {
+    for (const accent of ["orange", "#FFF", "white", "", "#ffffff80"]) {
+      const brand = { ...structuredClone(getDealer("aamotorpdx").brand), accent };
+      const result = DealerConfigSchema.safeParse({ ...structuredClone(getDealer("aamotorpdx")), brand });
+      expect(result.error?.issues.map(({ message }) => message), accent).toEqual(["accent must be a #rrggbb hex color"]);
+    }
+  });
   test("an accent that a button would vanish in is refused, with the reason", () => {
     for (const accent of ["#ffffff", "#f2f2f2", "#ffe600", "#9fd3ff", "#ff9900"])
       expect(() => withBrand({ accent }), accent).toThrow(/accent is too light.*darker/);

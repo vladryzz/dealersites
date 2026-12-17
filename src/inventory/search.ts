@@ -1,14 +1,22 @@
 import type { BodyType, Vehicle } from "@/generated/prisma/client";
 import { carMake } from "@/leads/car-makes";
 
-/** What a word says about the kind of car, or null for a word that every car answers to: "used cars for sale". */
-const PLAIN_WORDS = new Map<string, BodyType | null>([
-  ...["used", "preowned", "pre", "owned", "for", "sale", "car", "vehicle"].map((word) => [word, null] as const),
-  ...["truck", "pickup"].map((word) => [word, "TRUCK"] as const),
-  ...["suv", "crossover"].map((word) => [word, "SUV"] as const),
-  ...["van", "minivan"].map((word) => [word, "VAN"] as const),
-  ...["sedan", "coupe", "hatchback", "convertible", "wagon"].map((word) => [word, "CAR"] as const),
-]);
+type Kinds = BodyType[] | null;
+
+/** The kinds of car that a word means, or null for a word that every car answers to: "used cars for sale". */
+const KINDS: [words: string, kinds: Kinds][] = [
+  ["used preowned pre owned for sale car vehicle", null],
+  ["truck pickup", ["TRUCK"]],
+  ["suv crossover", ["SUV"]],
+  ["van minivan", ["VAN"]],
+  ["sedan coupe hatchback convertible", ["CAR"]],
+  // Many wagons, like the Outback, are filed as SUVs.
+  ["wagon", ["CAR", "SUV"]],
+];
+const PLAIN_WORDS = new Map(KINDS.flatMap(([words, kinds]) => words.split(" ").map((word): [string, Kinds] => [word, kinds])));
+
+/** The gap in "mini van" and "pick up", which are one word above. "mini" alone can't be there: it is a make. */
+const GAP = /\b(mini(?=\s+vans?\b)|pick(?=\s+ups?\b))\s+/gi;
 
 /** Lower case, without accents, as words of either letters or digits: "F-150" and "F150" are both f and 150. */
 const wordsOf = (text: string) =>
@@ -31,13 +39,14 @@ export function matchesSearch(car: Pick<Vehicle, "year" | "make" | "model" | "tr
 
   const fits = (typed: string) => {
     if (carFrom.some((rest) => rest.startsWith(typed))) return true;
-    const kind = PLAIN_WORDS.get(typed);
-    if (kind !== undefined) return kind === null || kind === car.bodyType;
+    const kinds = PLAIN_WORDS.get(typed);
+    // "Other" is what DealerCenter's body style didn't say, and may be anything.
+    if (kinds !== undefined) return kinds === null || car.bodyType === "OTHER" || kinds.includes(car.bodyType);
     const fullMake = carMake(typed); // "chevy" is "Chevrolet"
     return fullMake !== null && carFrom.some((rest) => rest.startsWith(wordsOf(fullMake).join("")));
   };
 
-  const typed = search.split(/\s+/).map((word) => wordsOf(word).join("")).filter(Boolean);
+  const typed = search.replace(GAP, "$1").split(/\s+/).map((word) => wordsOf(word).join("")).filter(Boolean);
   // "hondas" are also a Honda. A short word with an s is a name of its own: "GLS" isn't a GL.
   return typed.length > 0 && typed.every((word) => fits(word) || (word.length > 3 && word.endsWith("s") && fits(word.slice(0, -1))));
 }

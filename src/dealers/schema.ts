@@ -83,7 +83,7 @@ export const DealerConfigSchema = z
       /** The color of the main buttons. Without it they are black. */
       accent: z
         .string()
-        .regex(/^#[0-9a-fA-F]{6}$/, "accent must be a #rrggbb hex color")
+        .regex(/^#[0-9a-fA-F]{6}$/, { error: "accent must be a #rrggbb hex color", abort: true })
         .refine(isVisibleAccent, "accent is too light: buttons would be hard to see on white and light grey. Choose a darker color (at least 3:1 on #f2f2f2)")
         .optional(),
     }),

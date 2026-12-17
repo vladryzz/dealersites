@@ -57,6 +57,23 @@ describe("matchesSearch", () => {
     misses(civic, "truck", "honda suv", "van");
     misses(f150, "ford sedan", "ford van");
   });
+  test("DealerCenter's own body styles don't hide a car from such a word", () => {
+    // "Passenger" and the like become "Other", and an Outback is filed as an SUV.
+    finds({ ...f150, model: "Transit", trim: null, bodyType: "OTHER" }, "van", "transit van", "transit truck", "used ford vans");
+    misses({ ...f150, model: "Transit", trim: null, bodyType: "OTHER" }, "honda van", "transit 250");
+    finds({ ...crv, make: "Subaru", model: "Outback" }, "outback wagon", "wagon", "wagons", "suv");
+    misses(crv, "sedan", "coupe", "honda hatchback");
+  });
+  test("minivan and pickup as two words", () => {
+    const odyssey = { ...civic, model: "Odyssey", bodyType: "VAN" as BodyType };
+    finds(odyssey, "mini van", "Mini Vans", "honda mini  van", "mini-van", "used mini van for sale");
+    finds(f150, "pick up", "ford pick ups", "pick up truck", "PICK UP");
+    misses(civic, "mini van", "pick up");
+    // "mini" alone is the make.
+    misses(odyssey, "mini", "mini cooper", "mini honda");
+    misses(f150, "pick", "up");
+    finds({ ...civic, make: "MINI", model: "Cooper" }, "mini", "mini cooper", "used mini");
+  });
   test("such a word never hides a car that has it in its name", () => {
     finds({ ...civic, make: "Lincoln", model: "Town Car", trim: null }, "town car", "lincoln town car", "car");
     finds({ ...crv, make: "Mercedes-Benz", model: "GLE Coupe" }, "coupe", "gle coupe");
