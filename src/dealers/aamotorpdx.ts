@@ -62,6 +62,8 @@ export const aamotorpdx: DealerConfig = {
     { q: "How can I reach you?", a: "Call us at (503) 386-2867." },
   ],
   redirects: {},
+  // Set only after a lawyer and A&A have approved the texts: docs/onboarding/lawyer-questions.md.
+  legalApprovedOn: PLACEHOLDER,
   // OWNER REVIEW. No price, financing terms or availability promise belongs here.
   // {vehicle} is a whole phrase: "the 2020 Honda Civic EX", "your 2015 Ford", "your message"
   // or "your credit application". A line about a sold car is added after the paragraph that has it.

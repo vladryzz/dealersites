@@ -28,11 +28,11 @@ function isTimeZone(name: string): boolean {
   }
 }
 
-function containsPlaceholder(value: unknown): boolean {
-  if (typeof value === "string") return value.includes(PLACEHOLDER);
-  if (Array.isArray(value)) return value.some(containsPlaceholder);
-  if (value && typeof value === "object") return Object.values(value).some(containsPlaceholder);
-  return false;
+/** Where the placeholder still stands, like "dealercenter.leadEmail". */
+function placeholderPaths(value: unknown, path = ""): string[] {
+  if (typeof value === "string") return value.includes(PLACEHOLDER) ? [path] : [];
+  if (!value || typeof value !== "object") return [];
+  return Object.entries(value).flatMap(([key, inner]) => placeholderPaths(inner, path ? `${path}.${key}` : key));
 }
 
 export const DealerConfigSchema = z
@@ -63,7 +63,15 @@ export const DealerConfigSchema = z
     about: nonEmpty,
     faq: z.array(z.object({ q: nonEmpty, a: nonEmpty })),
     sendingDomain: z.string().optional(),
+    /** Old address to ours, both as paths: { "/inventory.aspx": "/" }. See `redirectTarget`. */
     redirects: z.record(z.string(), z.string()),
+    /**
+     * The day a lawyer and the dealer had approved /privacy, /texting-terms and the authorization on the credit
+     * application, as YYYY-MM-DD. Until then it is the placeholder, and production refuses the dealer.
+     */
+    legalApprovedOn: z.union([z.literal(PLACEHOLDER), z.iso.date()], {
+      error: `legalApprovedOn must be a date like 2027-01-31, or ${PLACEHOLDER} until the legal texts are approved`,
+    }),
     replyTemplate: z.object({ subject: templateText, body: templateText }),
     smsEnabled: z.literal(false),
   })
@@ -71,10 +79,11 @@ export const DealerConfigSchema = z
     // `next build` sets NODE_ENV=production, so local/CI builds of the
     // placeholder config need ALLOW_PLACEHOLDER_CONFIG=1. Never set it on the host.
     const strict = process.env.NODE_ENV === "production" && process.env.ALLOW_PLACEHOLDER_CONFIG !== "1";
-    if (strict && containsPlaceholder(config)) {
+    const open = strict ? placeholderPaths(config) : [];
+    if (open.length > 0) {
       ctx.addIssue({
         code: "custom",
-        message: `Dealer "${config.slug}" still has ${PLACEHOLDER} values; fill them in before deploying`,
+        message: `Dealer "${config.slug}" still has ${PLACEHOLDER} values (${open.join(", ")}); fill them in before deploying`,
       });
     }
   });

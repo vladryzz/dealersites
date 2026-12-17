@@ -105,12 +105,28 @@ describe("TODO_FROM_OWNER placeholders", () => {
     vi.stubEnv("ALLOW_PLACEHOLDER_CONFIG", "1");
     expect(() => DealerConfigSchema.parse(dealer())).not.toThrow();
   });
-  test("a fully filled config passes in production", () => {
-    vi.stubEnv("NODE_ENV", "production");
+  /** Everything filled in, with the legal approval still to come. */
+  const filled = () => {
     const d = structuredClone(dealer());
     d.dealercenter = { companyId: "123", leadEmail: "leads@example.com", feedPath: "feeds/a.csv", fieldMap: { vin: "VIN" } };
     d.notifyEmails = ["owner@example.com"];
-    expect(() => DealerConfigSchema.parse(d)).not.toThrow();
+    d.legalApprovedOn = "TODO_FROM_OWNER";
+    return d;
+  };
+  test("a fully filled config passes in production", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    expect(() => DealerConfigSchema.parse({ ...filled(), legalApprovedOn: "2027-01-15" })).not.toThrow();
+  });
+  test("production refuses a dealer whose legal texts nobody approved", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    expect(() => DealerConfigSchema.parse(filled())).toThrow(/legalApprovedOn/);
+    vi.stubEnv("ALLOW_PLACEHOLDER_CONFIG", "1");
+    expect(() => DealerConfigSchema.parse(filled())).not.toThrow();
+  });
+  test("legalApprovedOn is a real date or still open, never missing or a word", () => {
+    for (const value of [undefined, "", "yes", "01/15/2027", "2027-02-30"]) {
+      expect(() => DealerConfigSchema.parse({ ...filled(), legalApprovedOn: value }), String(value)).toThrow(/legalApprovedOn/);
+    }
   });
 });
 
@@ -153,16 +169,41 @@ describe("middleware", () => {
       expect(middleware(req("evil.example.com", path)).status, path).toBe(404);
     }
   });
-  test("301-redirects a path listed in dealer.redirects", () => {
-    const d = getDealer("aamotorpdx");
-    d.redirects["/old-page"] = "/inventory";
-    try {
-      const res = middleware(req("aamotorpdx.localhost:3000", "/old-page"));
-      expect(res.status).toBe(301);
-      expect(res.headers.get("location")).toBe("http://aamotorpdx.localhost:3000/inventory");
-    } finally {
-      delete d.redirects["/old-page"];
-    }
+  describe("redirects from the dealer's old site", () => {
+    const { redirects } = getDealer("aamotorpdx");
+    const HOST = "aamotorpdx.localhost:3000";
+    const OLD = { "/old-page": "/visit", "/Used-Cars/Index.aspx": "/", "/with-slash/": "/sell", "/About": "/about" };
+    beforeEach(() => void Object.assign(redirects, OLD));
+    afterEach(() => Object.keys(OLD).forEach((path) => delete redirects[path]));
+
+    const target = (path: string) => {
+      const res = middleware(req(HOST, path));
+      return res.status === 301 ? res.headers.get("location") : res.status;
+    };
+
+    test("301-redirects a path listed in dealer.redirects", () => {
+      expect(target("/old-page")).toBe(`http://${HOST}/visit`);
+      expect(target("/old-page?utm_source=x")).toBe(`http://${HOST}/visit`);
+    });
+    test("with and without a slash at the end, however the path is listed", () => {
+      expect(target("/old-page/")).toBe(`http://${HOST}/visit`);
+      expect(target("/with-slash")).toBe(`http://${HOST}/sell`);
+      expect(target("/with-slash/")).toBe(`http://${HOST}/sell`);
+    });
+    test("in upper or lower case, however the path is listed", () => {
+      for (const path of ["/Used-Cars/Index.aspx", "/used-cars/index.aspx", "/USED-CARS/INDEX.ASPX/"]) {
+        expect(target(path), path).toBe(`http://${HOST}/`);
+      }
+      expect(target("/OLD-PAGE")).toBe(`http://${HOST}/visit`);
+    });
+    test("an old path that differs from ours only in its letters doesn't go round in circles", () => {
+      expect(target("/About")).toBe(`http://${HOST}/about`);
+      expect(target("/about")).toBe(200);
+    });
+    test("leaves paths that only start the same alone", () => {
+      expect(target("/old-page-2")).toBe(200);
+      expect(target("/")).toBe(200);
+    });
   });
 });
 

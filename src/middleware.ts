@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { isPlatformHost, isPlatformPath, PLATFORM_PATH_HEADER } from "@/auth/platform";
 import { resolveDealer } from "@/dealers";
+import { redirectTarget } from "@/dealers/redirect";
 
 const notFound = () => new NextResponse("Not found", { status: 404 });
 
@@ -29,8 +30,8 @@ export function middleware(request: NextRequest) {
   const dealer = resolveDealer(host);
   if (!dealer || isPlatformPath(pathname)) return notFound();
 
-  const target = dealer.redirects[pathname];
-  if (target) return NextResponse.redirect(new URL(target, request.url), 301);
+  const target = redirectTarget(dealer, request.url);
+  if (target) return NextResponse.redirect(target, 301);
   return pass(request, { "x-dealer-slug": dealer.slug });
 }
 
