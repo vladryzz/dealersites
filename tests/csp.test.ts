@@ -1,7 +1,10 @@
 import { NextRequest } from "next/server";
-import { describe, expect, test, vi } from "vitest";
+import { beforeAll, describe, expect, test, vi } from "vitest";
 import { hasStrictPolicy, OTHER_PATHS } from "@/csp";
 import { middleware } from "@/middleware";
+import { resetDb } from "./helpers/db";
+
+beforeAll(() => resetDb()); // the middleware asks whether the dealer is paused
 
 const SITE = "http://aamotorpdx.localhost:3000";
 const ask = (url: string, headers: Record<string, string> = {}) => middleware(new NextRequest(url, { headers: { host: new URL(url).host, ...headers } }));

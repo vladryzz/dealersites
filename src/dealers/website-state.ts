@@ -1,4 +1,3 @@
-import { prisma } from "@/db/client";
 import { errorCode } from "@/credit/error-code";
 import type { WebsiteState } from "@/generated/prisma/client";
 
@@ -11,6 +10,8 @@ const RETRY_AFTER_MS = 5_000;
 
 /** For the owner's and the dealer's pages. Always asks the database; a dealer without a row is active. */
 export async function readAccount(slug: string): Promise<{ state: WebsiteState; since: Date | null }> {
+  // Loaded only now: without DATABASE_URL it throws, and then the middleware couldn't answer for any address.
+  const { prisma } = await import("@/db/client");
   const row = await prisma.dealerAccount.findUnique({ where: { dealerSlug: slug } });
   return row ? { state: row.websiteState, since: row.since } : { state: "ACTIVE", since: null };
 }

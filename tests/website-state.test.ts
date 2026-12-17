@@ -171,3 +171,27 @@ describe("isPaused", () => {
     expect(ask).toHaveBeenCalledTimes(2);
   });
 });
+
+describe("without DATABASE_URL", () => {
+  beforeEach(() => {
+    vi.resetModules();
+    vi.stubGlobal("prisma", undefined);
+    vi.stubEnv("DATABASE_URL", "");
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  });
+
+  test("the database can't be asked, so websites are open, and no other address needs it", async () => {
+    const { NextRequest } = await import("next/server");
+    const { middleware } = await import("@/middleware");
+    const ask = async (host: string, path = "/") => (await middleware(new NextRequest(`http://${host}${path}`, { headers: { host } }))).status;
+    expect(await ask("unknown.localhost:3000")).toBe(404);
+    expect(await ask("app.localhost:3000", "/api/health")).toBe(200);
+    expect(logged).not.toHaveBeenCalled();
+    expect(await ask("aamotorpdx.localhost:3000")).toBe(200);
+    expect(logged).toHaveBeenCalledExactlyOnceWith("Website state not read", { code: "Error" });
+  });
+});

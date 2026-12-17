@@ -135,7 +135,10 @@ describe("from start to end", () => {
     await watch();
     expect(last().subject).toBe("A&A MOTOR PDX: a lead didn't reach DealerCenter");
     for (const part of ["A&A MOTOR PDX", "1 lead", "DealerCenter", "Dec 16, 10:00 AM", "https://app.platform.example.com/admin", "What to do:"]) expect(last().text).toContain(part);
-    expect(JSON.stringify(provider.delivered)).not.toMatch(/leaky|0147|NoSuchKey/i);
+    // The notice's random id may hold these digits by chance, so it is checked by itself.
+    const { id } = await prisma.notice.findFirstOrThrow({ where: NOT_OLD });
+    expect(provider.delivered.map(({ idempotencyKey }) => idempotencyKey)).toEqual([`owner/${id}/notice`]);
+    expect(JSON.stringify(provider.delivered).replaceAll(id, "<id>")).not.toMatch(/leaky|0147|NoSuchKey/i);
   });
 
   test("one that comes and goes sends at most one email an hour", async () => {

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { DealerConfigSchema } from "@/dealers/schema";
 import { chooseHero } from "@/dealers/hero";
@@ -8,7 +8,9 @@ import { aamotorpdx } from "@/dealers/aamotorpdx";
 import { withFacts } from "@/dealers/format";
 import { config, middleware } from "@/middleware";
 import { unstable_doesMiddlewareMatch } from "next/experimental/testing/server";
+import { resetDb } from "./helpers/db";
 
+beforeAll(() => resetDb()); // the middleware asks whether the dealer is paused
 afterEach(() => vi.unstubAllEnvs());
 
 describe("resolveDealer", () => {
