@@ -14,7 +14,7 @@ function HeroCaption({ vehicle, dealer }: { vehicle: PublicVehicle; dealer: Deal
       {/* The link's ::after covers the caption, so all of it is clickable. */}
       <Link
         href={`/cars/${vehicle.slug}`}
-        className="font-semibold after:absolute after:inset-0 after:rounded-xl focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:outline-offset-4 focus-visible:after:outline-ink"
+        className="font-semibold wrap-anywhere after:absolute after:inset-0 after:rounded-xl focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:outline-offset-4 focus-visible:after:outline-ink"
       >
         {vehicleTitle(vehicle)}
       </Link>

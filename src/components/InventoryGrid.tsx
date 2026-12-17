@@ -84,7 +84,7 @@ export function InventoryGrid({
           <ul className="mt-10 grid gap-x-6 gap-y-12 sm:grid-cols-2 lg:grid-cols-3">
             {vehicles.map((vehicle) => (
               <li key={vehicle.id}>
-                <VehicleCard vehicle={vehicle} dealer={dealer} />
+                <VehicleCard vehicle={vehicle} dealer={dealer} filter={filter} />
               </li>
             ))}
           </ul>

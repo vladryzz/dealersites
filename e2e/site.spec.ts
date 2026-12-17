@@ -1,9 +1,11 @@
 import { expect, test, type Page } from "@playwright/test";
 import { prisma } from "@/db/client";
-import { aamotorpdx } from "@/dealers/aamotorpdx";
+import { aamotorpdx as config } from "@/dealers/aamotorpdx";
+import { withFacts } from "@/dealers/format";
 import { resetDb } from "../tests/helpers/db";
 import { byVin, collectErrors, seedInventory } from "./helpers";
 
+const aamotorpdx = withFacts(config);
 const DAY = 24 * 60 * 60 * 1000;
 
 /** The sample's photo host does not exist. Answer for it: a drawn image, or a failure. */
@@ -187,6 +189,19 @@ test("the phone menu closes on Escape and returns focus to its button", async ({
   await expect(button).toBeFocused();
 });
 
+test("the phone menu closes on a tap elsewhere", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto("/");
+  const link = page.getByRole("banner").getByRole("link", { name: "Financing" });
+  await page.locator("summary").click();
+  await expect(link).toBeVisible();
+  await page.mouse.click(180, 780);
+  await expect(link).toBeHidden();
+  await page.locator("summary").click();
+  await link.click(); // a tap on it still works
+  await expect(page).toHaveURL("/finance");
+});
+
 test("the theme follows the visitor's system setting", async ({ page }) => {
   const ground = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
   await page.emulateMedia({ colorScheme: "light" });
@@ -212,6 +227,83 @@ test("sold cars appear only in the Sold tab, for 14 days", async ({ page }) => {
   await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", /noindex/);
   expect((await page.goto("/cars/2019-toyota-tacoma-000002"))?.status()).toBe(404);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("This vehicle is no longer listed");
+  await expect(page).toHaveTitle("This vehicle is no longer listed | A&A MOTOR PDX");
+  await expect(page.locator("main").getByRole("link", { name: "See what is for sale" })).toHaveAttribute("href", "/#cars");
+  await expect(page.locator(`main a[href="${TEL}"]`)).toBeVisible();
+});
+
+test("an address that doesn't exist says so, with the cars and the phone number", async ({ page, request }) => {
+  for (const url of ["/nope", "/cars", "/old/inventory.aspx?id=3", "/wp-login.php"]) {
+    expect((await page.goto(url))?.status(), url).toBe(404);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("We can't find that page");
+    await expect(page).toHaveTitle("Page not found | A&A MOTOR PDX");
+    await expect(page.locator('meta[name="robots"]').first()).toHaveAttribute("content", /noindex/);
+    await expect(page.getByRole("banner").getByRole("link", { name: "A&A MOTOR PDX" })).toBeVisible();
+    await expect(page.locator("main").getByRole("link", { name: "See what is for sale" })).toHaveAttribute("href", "/#cars");
+    await expect(page.locator(`main a[href="${TEL}"]`)).toBeVisible();
+  }
+  const unknown = await request.get("http://unknown.localhost:3100/nope");
+  expect([unknown.status(), await unknown.text()]).toEqual([404, "Not found"]);
+  // The portal's host has no page of any dealer either.
+  const portal = await request.get("http://app.localhost:3100/login/nope");
+  expect(portal.status()).toBe(404);
+  expect(await portal.text()).not.toContain("A&amp;A MOTOR PDX");
+});
+
+test("a page that fails shows the phone number", async ({ page }) => {
+  await prisma.$executeRawUnsafe('ALTER TABLE "Vehicle" RENAME TO "VehicleAway"');
+  try {
+    expect((await page.goto("/"))?.status()).toBe(500);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("This page isn't working right now");
+    await expect(page.locator(`main a[href="${TEL}"]`)).toBeVisible();
+  } finally {
+    await prisma.$executeRawUnsafe('ALTER TABLE "VehicleAway" RENAME TO "Vehicle"');
+  }
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(cards(page)).toHaveCount(12);
+});
+
+test("the tab's icon is the dealer's own, and an unknown host has none", async ({ page, request }) => {
+  await page.goto("/");
+  await expect(page.locator('link[rel="icon"]')).toHaveAttribute("href", /\/dealer-icon$/);
+  const bytes = async (url: string) => {
+    const answer = await request.get(url);
+    expect([answer.status(), answer.headers()["content-type"]], url).toEqual([200, "image/png"]);
+    return answer.body();
+  };
+  const ours = await bytes("/favicon.ico");
+  expect(ours.equals(await bytes("/dealer-icon"))).toBe(true);
+  expect(ours.equals(await bytes("http://app.localhost:3100/favicon.ico"))).toBe(false);
+  for (const path of ["/favicon.ico", "/dealer-icon"]) {
+    const unknown = await request.get(`http://unknown.localhost:3100${path}`, { headers: { "x-dealer-slug": "aamotorpdx" } });
+    expect(unknown.status(), path).toBe(404);
+  }
+});
+
+test("the way back from a car leads to the list it came from", async ({ page }) => {
+  await page.goto("/?type=suv&sort=price");
+  await cards(page).getByRole("link", { name: "2018 Ford Explorer XLT" }).click();
+  await expect(page).toHaveURL(/\/cars\/2018-ford-explorer-\d{6}\?type=suv&sort=price$/);
+  await page.getByRole("link", { name: "All vehicles" }).click();
+  await expect(page).toHaveURL("/?type=suv&sort=price#cars");
+  await expect(cards(page)).toHaveCount(3);
+});
+
+test("a very long model name stays inside a phone's screen", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await prisma.vehicle.update({ where: byVin("01"), data: { model: "Civicsedanhatchbackcoupetouringsportedition" } });
+  const { slug } = { slug: "2020-honda-civicsedanhatchbackcoupetouringsportedition-000001" };
+  for (const url of ["/", `/cars/${slug}`, `/finance?car=${slug}`]) {
+    await page.goto(url);
+    const name = page.locator("main").getByText(/Civicsedan/).first();
+    await expect(name).toBeVisible();
+    expect(await name.evaluate((el) => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      return range.getBoundingClientRect().right;
+    }), url).toBeLessThanOrEqual(375);
+    expect(await page.evaluate(() => document.querySelector("main")!.scrollWidth), url).toBe(375);
+  }
 });
 
 test("an old slug redirects to the current one", async ({ page }) => {

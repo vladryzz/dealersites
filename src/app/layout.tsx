@@ -7,16 +7,19 @@ import "./globals.css";
 
 const geist = Geist({ variable: "--font-geist-sans", subsets: ["latin"] });
 
+const icons = { icon: "/dealer-icon", apple: "/dealer-icon" };
+
 /** For the platform's own pages, which belong to no dealer's site. */
 const PLATFORM_ACCENT = "#e8590c";
 
 export async function generateMetadata(): Promise<Metadata> {
   const dealer = await siteDealer();
-  if (!dealer) return { title: { default: "Dealer portal", template: "%s | Dealer portal" }, robots: { index: false } };
+  if (!dealer) return { title: { default: "Dealer portal", template: "%s | Dealer portal" }, icons, robots: { index: false } };
   return {
     metadataBase: new URL(siteUrl(dealer)),
     title: { default: dealer.name, template: `%s | ${dealer.name}` },
     description: dealer.tagline,
+    icons,
   };
 }
 

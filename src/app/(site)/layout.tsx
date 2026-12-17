@@ -1,3 +1,4 @@
+import { DealerPhoneProvider } from "@/components/DealerPhone";
 import { Footer } from "@/components/Footer";
 import { Header } from "@/components/Header";
 import { JsonLd } from "@/components/JsonLd";
@@ -21,7 +22,9 @@ export default async function SiteLayout({ children }: Readonly<{ children: Reac
         Skip to content
       </a>
       <Header dealer={dealer} />
-      <main id="content" className="grow overflow-x-clip">{children}</main>
+      <main id="content" className="grow overflow-x-clip">
+        <DealerPhoneProvider phone={dealer.phone}>{children}</DealerPhoneProvider>
+      </main>
       <Footer dealer={dealer} />
       <JsonLd data={dealerJsonLd(dealer)} />
     </div>
