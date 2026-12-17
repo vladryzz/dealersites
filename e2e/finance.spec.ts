@@ -12,8 +12,11 @@ const CONFIRMATION = "Thanks, Testy. We received your application and we're send
 const AUTHORIZATION = "I authorize A&A MOTOR PDX and its lenders to check my credit and verify my employment, and accept the Privacy Policy.";
 /** Published by the Social Security Administration as a specimen. */
 const SSN = "219-09-9999";
-/** Whatever of the application must never leave it, in the forms it is typed and stored in. */
-const SECRETS = /219-?09-?9999|1984|Zephyrquarry|ZQ4471902|Fakecorp|43,?217|12,?389|Outbackish/;
+/**
+ * Whatever of the application must never leave it, in the forms it is typed and stored in. The short numbers only where
+ * they stand alone: the names of the app's own files hold long ones, such as 7856-6594051984040848.js.
+ */
+const SECRETS = /219-?09-?9999|07231984|19840723|(?<!\w)(?:1984|43,?217|12,?389)(?!\w)|Zephyrquarry|ZQ4471902|Fakecorp|Outbackish/;
 const SCANS = path.join(import.meta.dirname, "../.id-scans-e2e");
 
 const main = (page: Page) => page.locator("main");
