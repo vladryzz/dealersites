@@ -75,7 +75,7 @@ const LOOKS_LIKE_VIN = /^(?=.*\d)(?=.*[A-Z])[A-Z\d]{17}$/;
 const MAX_VIN = 30;
 
 /** "18,500" without quotes around it is two cells, "18" and "500". Then everything after it has shifted. */
-const NUMBER_START = /^(?:US\s?\$|USD\s*\$?|\$)?\s?\d{1,3}$/i;
+const NUMBER_START = /^(?:US\s?\$|USD\s*\$?|\$)?\s?[1-9]\d{0,2}$/i;
 const NUMBER_REST = /^\d{3}(?:\.\d{1,2})?(?:\s?(?:mi\.?|miles?|USD|dollars))?$/i;
 
 /** Whether a skipped row says which car it is about, be it one that we have or a new one. */
