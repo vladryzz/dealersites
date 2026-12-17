@@ -9,23 +9,23 @@ import { BODY, CELL, CELL_LABEL, HEAD, HEAD_CELL, ROW_LINK, TABLE } from "@/comp
 import { Warning } from "@/components/portal/Warning";
 import { webhookKey } from "@/leads/webhook";
 import { dealerOverview, FIGURE_DAYS } from "@/portal/figures";
-import { formatDuration, formatTime } from "@/portal/format";
+import { formatDuration, formatTimeWithin } from "@/portal/format";
 import { jobStates, type JobState } from "@/watch/jobs";
-import { recentEvents } from "@/watch/last-time";
+import { lastTimes } from "@/watch/last-time";
 import { ownerAddresses } from "@/watch/owner-address";
 import { JOB_WORDS } from "@/watch/troubles";
 import { undelivered, undeliveredWords } from "@/watch/undelivered";
 
 export const metadata: Metadata = { title: "Dealers" };
 
+const DAY_MS = 24 * 60 * 60_000;
 const NO_DATA = <span className="text-ink-2">No data</span>;
 
-/** `forAll`: how many things are wrong that concern every dealer. `isNew`: a job has yet to run for the first time. */
+/** Short, as it is large on a phone too. `forAll`: how many things are wrong that concern every dealer. `isNew`: a job has yet to run for the first time. */
 function headline(dealers: number, forAll: number, isNew: boolean): string {
-  const things = `${forAll} ${forAll === 1 ? "thing" : "things"}`;
   if (dealers === 0 && forAll === 0) return isNew ? "Not everything has started yet" : "All dealers are running fine";
-  if (dealers === 0) return `${things} for all dealers ${forAll === 1 ? "needs" : "need"} attention`;
-  return `${dealers} ${dealers === 1 ? "dealer needs" : "dealers need"} attention${forAll > 0 ? `, and ${things} for all dealers` : ""}`;
+  const all = dealers + forAll;
+  return `${all} ${forAll > 0 ? "thing" : "dealer"}${all === 1 ? " needs" : "s need"} attention`;
 }
 
 /** "3, 1 in last 24 h", or only the second part if that is all of them. */
@@ -37,7 +37,7 @@ type Card = ComponentProps<typeof Warning>;
 async function warningsFor(now: Date, jobs: JobState[], timeZone: string): Promise<{ urgent: Card[]; quiet: Card[] }> {
   const urgent: Card[] = [];
   const quiet: Card[] = [];
-  const time = (date: Date) => formatTime(date, timeZone, now).replace(/^(Today|Yesterday)/, (day) => day.toLowerCase());
+  const time = (date: Date) => formatTimeWithin(date, timeZone, now);
   const isLive = process.env.NODE_ENV === "production";
   const owners = ownerAddresses();
   if (isLive && owners.length === 0) {
@@ -48,7 +48,7 @@ async function warningsFor(now: Date, jobs: JobState[], timeZone: string): Promi
     });
   }
   const problem = owners.length > 0 ? await undelivered("owner", now) : null;
-  if (problem) urgent.push(undeliveredWords(problem, "owner", owners.length));
+  if (problem) urgent.push({ note: `Since ${time(problem.since)}`, ...undeliveredWords(problem.problem, "owner", owners.length) });
   if (isLive && !webhookKey()) {
     urgent.push({
       label: "Reports are off",
@@ -56,8 +56,10 @@ async function warningsFor(now: Date, jobs: JobState[], timeZone: string): Promi
       todo: "Ask whoever looks after the website to enter the webhook's signing secret from your Resend account as RESEND_WEBHOOK_SECRET.",
     });
   } else if (isLive) {
-    const events = await recentEvents(now);
-    if (events.has("report-refused")) quiet.push(events.has("report-accepted") ? STRANGER : MAYBE_WRONG_SECRET);
+    const times = await lastTimes();
+    const refused = times.get("report-refused");
+    const real = times.get("report-accepted");
+    if (refused && now.getTime() - refused.getTime() < DAY_MS) quiet.push(real && real > refused ? STRANGER : maybeWrongSecret(real && time(real)));
   }
   for (const { name, state, lastSuccess } of jobs) {
     if (state !== "stopped") continue;
@@ -81,14 +83,17 @@ const STRANGER: Card = {
   label: "Reports refused",
   tone: "none",
   what: REFUSED,
-  todo: "There is nothing to do: the real reports from Resend arrive. Somebody else is trying the address, and can't do any harm.",
+  todo: "There is nothing to do: a real report from Resend has arrived since. Somebody else is trying the address, and can't do any harm.",
 };
-const MAYBE_WRONG_SECRET: Card = {
+/** `lastReal`: when one with the right signature last came. */
+const maybeWrongSecret = (lastReal?: string): Card => ({
   label: "Reports refused",
   tone: "held",
   what: REFUSED,
-  todo: "It can be a stranger, who can't do any harm. But no real report from Resend came in either. Ask whoever looks after the website to compare the signing secret here with the one in your Resend account.",
-};
+  todo:
+    `It can be a stranger, who can't do any harm. ${lastReal ? `The last real report came ${lastReal}, and none since` : "No real report has come in so far"}. ` +
+    "That is normal when no email came back. If one did, ask whoever looks after the website to compare the signing secret here with the one in your Resend account.",
+});
 
 export default async function AdminPage() {
   const user = await requireUser("OWNER");
@@ -129,7 +134,7 @@ export default async function AdminPage() {
                 <Link href={`/admin/dealers/${row.dealer.slug}`} prefetch={false} className={ROW_LINK}>{row.dealer.name}</Link>
                 {row.noticeProblem && (
                   <span className="mt-1 block font-normal">
-                    <Status tone="failed" label={undeliveredWords(row.noticeProblem, "dealer", 1).label} />
+                    <Status tone="failed" label={undeliveredWords(row.noticeProblem.problem, "dealer", 1).label} />
                   </span>
                 )}
                 {row.overdueDeletions > 0 && (

@@ -227,6 +227,8 @@ model Notice {
   problem       DeliveryProblem?
   /// When it was given up, or a problem was reported.
   failedAt      DateTime?
+  /// Only for the owner's: a few characters of a hash of the addresses at the last try, to see when they change.
+  sentTo        String?
   /// The held leads it tells about.
   leads         Lead[]     @relation("held")
   lead          Lead?      @relation("about", fields: [leadId], references: [id], onDelete: Cascade)

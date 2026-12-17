@@ -181,10 +181,28 @@ describe("refused reports on the owner's page", () => {
     vi.setSystemTime(Date.now() + 24.1 * 60 * 60_000);
     expect(await page()).not.toMatch(/signing secret/);
   });
-  test("if good ones arrive as well, the page says that it is most likely a stranger", async () => {
-    await consoleOf(() => arrives(event("email.bounced", "r-1"), { secret: other }));
-    await arrives(event("email.delivered", "r-1"));
+  test("a real one after the last refused one proves the secret, one before it doesn't", async () => {
+    const refused = () => consoleOf(() => arrives(event("email.bounced", "r-1"), { secret: other }));
+    const real = () => arrives(event("email.delivered", "r-1"));
+    const later = (ms: number) => vi.setSystemTime(Date.now() + ms);
+    await refused();
+    expect(await page()).toMatch(/No real report has come in so far\. That is normal when no email came back/);
+    later(1000);
+    await real();
     expect(await page()).toMatch(/nothing to do/i);
+    later(61_000);
+    await refused();
+    expect(await page()).not.toMatch(/nothing to do/i);
+    expect(await page()).toMatch(/The last real report came today/);
+    expect(await page()).toMatch(/signing secret/);
+    // Also within the minute in which the same isn't written down again.
+    later(1000);
+    await real();
+    expect(await page()).toMatch(/nothing to do/i);
+    later(23 * 60 * 60_000);
+    await refused();
+    later(2 * 60 * 60_000);
+    expect(await page()).toMatch(/The last real report came/);
   });
   test("a request that isn't a report at all isn't worth a word", async () => {
     await arrives(event("email.bounced", "r-1"), { headers: { "svix-signature": null } });

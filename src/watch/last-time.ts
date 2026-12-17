@@ -13,6 +13,8 @@ export function isDue(what: Event): boolean {
   const now = Date.now();
   if (now - (noted.get(what) ?? -Infinity) < NOTE_EVERY_MS) return false;
   noted.set(what, now);
+  // The next real one is written down at once, as it matters which came last.
+  if (what === "report-refused") noted.delete("report-accepted");
   return true;
 }
 
@@ -26,8 +28,7 @@ export async function noteTime(what: Event): Promise<void> {
   }
 }
 
-/** Those of the last 24 hours. */
-export async function recentEvents(now: Date): Promise<Set<Event>> {
-  const rows = await prisma.lastTime.findMany({ where: { at: { gte: new Date(now.getTime() - 24 * 60 * 60_000) } } });
-  return new Set(rows.map(({ what }) => what as Event));
+export async function lastTimes(): Promise<Map<Event, Date>> {
+  const rows = await prisma.lastTime.findMany();
+  return new Map(rows.map(({ what, at }) => [what as Event, at]));
 }

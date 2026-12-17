@@ -5,6 +5,7 @@ import type { ImportRun } from "@/generated/prisma/client";
 import { STEP_FIELDS, type StepName } from "@/leads/delivery";
 import { NOT_HELD } from "@/leads/process";
 import { JOB_LIMITS_MS } from "./jobs";
+import { FAILURE_TIMES, worksAgain } from "./proof";
 
 // What makes a dealer need attention. /admin and the emails to the owner both ask here, so they always agree.
 
@@ -19,8 +20,6 @@ const DAY_MS = 24 * HOUR_MS;
 const LATE_MS = 3 * 60_000;
 /** The purge runs once a day, at times a little later than the day before. Whatever is this much over its time was missed by it. */
 const DELETION_OVERDUE_MS = JOB_LIMITS_MS["purge-pii"];
-/** After an email went out, a problem with it is reported within this time, if ever. Mostly it takes seconds. */
-const PROVEN_AFTER_MS = HOUR_MS;
 /** So many refused forms in an hour are more than a shopper or two who sent too many. */
 export const MANY_REFUSALS = 20;
 
@@ -46,24 +45,15 @@ async function countOverdueDeletions(dealerSlug: string, now: Date): Promise<num
   return applications + strays;
 }
 
-const FAILURE_TIMES = { replyFailedAt: true, adfFailedAt: true, alertFailedAt: true } as const;
-
-/**
- * The emails of one step that failed within a day, by when they failed: a bounce can be reported long after the
- * lead came in. `worksAgain`: a later one was sent, and nothing bad was reported about it for an hour.
- */
+/** The emails of one step that failed within a day, by when they failed: a bounce can be reported long after the lead came in. */
 async function failuresOf(step: StepName, dealerSlug: string, now: Date) {
-  const { status, problem, sentAt, failedAt } = STEP_FIELDS[step];
-  const ofStep = { dealerSlug, ...NOT_HELD };
-  const dayAgo = new Date(now.getTime() - DAY_MS);
-  const failed = await prisma.lead.findMany({ where: { ...ofStep, [failedAt]: { gte: dayAgo } }, select: FAILURE_TIMES, orderBy: { [failedAt]: "asc" } });
-  // However long ago, as a trouble can end long after it.
-  const last = await prisma.lead.findFirst({ where: { ...ofStep, [failedAt]: { not: null } }, select: FAILURE_TIMES, orderBy: { [failedAt]: "desc" } });
-  const proof = last && (await prisma.lead.findFirst({
-    where: { ...ofStep, [status]: "SENT", [problem]: null, [sentAt]: { gt: last[failedAt]!, lte: new Date(now.getTime() - PROVEN_AFTER_MS) } },
-    select: { id: true },
-  }));
-  return { count: failed.length, since: failed[0]?.[failedAt] ?? null, worksAgain: Boolean(proof) };
+  const { failedAt } = STEP_FIELDS[step];
+  const failed = await prisma.lead.findMany({
+    where: { dealerSlug, ...NOT_HELD, [failedAt]: { gte: new Date(now.getTime() - DAY_MS) } },
+    select: FAILURE_TIMES,
+    orderBy: { [failedAt]: "asc" },
+  });
+  return { count: failed.length, since: failed[0]?.[failedAt] ?? null, worksAgain: await worksAgain(step, dealerSlug, null, now) };
 }
 
 /** How one dealer is doing right now. */
@@ -87,6 +77,8 @@ export async function attentionOf({ slug: dealerSlug }: DealerConfig, now: Date)
     adf: await failuresOf("adf", dealerSlug, now),
     alert: await failuresOf("alert", dealerSlug, now),
   };
+  // Failed replies that the owner was told about, or is about to be.
+  const replyTrouble = await prisma.trouble.findUnique({ where: { key: `${dealerSlug}:reply` }, select: { isOn: true, toldOn: true } });
 
   const refusals = await prisma.refusedForms.findMany({ where: { dealerSlug, startsAt: { gt: dayAgo } }, select: { startsAt: true, forms: true } });
   // Counted by ten minutes, so this is the last 50 to 60.
@@ -101,6 +93,7 @@ export async function attentionOf({ slug: dealerSlug }: DealerConfig, now: Date)
     lateLeads: late._count,
     lateSince: late._min.createdAt,
     newFailures,
+    isReplyTroubleKnown: Boolean(replyTrouble?.isOn || replyTrouble?.toldOn),
     newFailedSteps: newFailures.reply.count + newFailures.adf.count + newFailures.alert.count,
     refusedForms: sum(refusals),
     manyRefusals: sum(recentRefusals) >= MANY_REFUSALS

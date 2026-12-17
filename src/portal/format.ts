@@ -26,6 +26,10 @@ export function formatTime(date: Date, timeZone: string, now = new Date()): stri
   return `${formatDay(date, timeZone, day.slice(0, 4) !== today.slice(0, 4))}, ${time}`;
 }
 
+/** The same within a sentence: "today, 9:41 AM". */
+export const formatTimeWithin = (date: Date, timeZone: string, now = new Date()) =>
+  formatTime(date, timeZone, now).replace(/^(Today|Yesterday)/, (day) => day.toLowerCase());
+
 /** "Dec 3, 9:41 AM PST", for an email: it may be read days later and somewhere else. */
 export const formatMoment = (date: Date, timeZone: string) =>
   inZone(date, timeZone, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" });
