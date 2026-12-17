@@ -4,7 +4,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, test, vi } from "vit
 import { ImportStatus } from "@/components/portal/ImportStatus";
 import { ImportTable } from "@/components/portal/ImportTable";
 import { prisma } from "@/db/client";
-import { getDealer } from "@/dealers";
+import { allDealers, getDealer } from "@/dealers";
 import { dealerOverview, leadFigures } from "@/portal/figures";
 import { importState } from "@/watch/attention";
 import { formatDuration, formatTime } from "@/portal/format";
@@ -169,6 +169,26 @@ describe("dealer overview", () => {
     const [ours] = await dealerOverview(now);
     expect(ours).toMatchObject({ leads: 1, medianReplyMs: 9000, withinPercent: 100, failedSteps: 0, importState: "failed", lastGoodImport: good });
     expect(ours.dealer.slug).toBe("aamotorpdx");
+  });
+
+  test("the states of all websites take one question, and without its answer none is known", async () => {
+    await resetDb();
+    const slugs = ["second", "third"];
+    allDealers().push(...slugs.map((slug) => ({ ...getDealer("aamotorpdx"), slug })));
+    const [one, many] = [vi.spyOn(prisma.dealerAccount, "findUnique"), vi.spyOn(prisma.dealerAccount, "findMany")];
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const states = async () => (await dealerOverview()).map(({ websiteState }) => websiteState);
+    try {
+      await prisma.dealerAccount.create({ data: { dealerSlug: "second", websiteState: "PAUSED" } });
+      expect(await states()).toEqual(["ACTIVE", "PAUSED", "ACTIVE"]);
+      expect([one.mock.calls.length, many.mock.calls.length]).toEqual([0, 1]);
+      many.mockRejectedValueOnce(Object.assign(new Error("away"), { code: "P1001" }));
+      expect(await states()).toEqual([null, null, null]);
+      expect(logged.mock.calls).toContainEqual(["Website state not read", { code: "P1001" }]);
+    } finally {
+      allDealers().splice(-slugs.length);
+      for (const spy of [one, many, logged]) spy.mockRestore();
+    }
   });
 });
 

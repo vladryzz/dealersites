@@ -207,6 +207,52 @@ test("when the session has ended, each button says so, and the keyboard keeps it
   expect([await prisma.dealerAccount.count(), await prisma.ownerAction.count()]).toEqual([0, 0]);
 });
 
+/** The state can be changed but not read: whoever reads it without the lock of a change gets an error. */
+async function withUnreadableState(run: () => Promise<void>) {
+  const sql = async (...statements: string[]) => { for (const statement of statements) await prisma.$executeRawUnsafe(statement); };
+  await prisma.dealerAccount.upsert({ where: { dealerSlug }, create: { dealerSlug }, update: {} });
+  await sql(
+    `ALTER TABLE "DealerAccount" RENAME TO "DealerAccountAway"`,
+    `CREATE FUNCTION only_with_lock() RETURNS boolean VOLATILE LANGUAGE plpgsql AS $$ BEGIN
+       IF NOT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND objid::bigint = hashtext('website-state:${dealerSlug}')::bigint & 4294967295) THEN RAISE 'not now'; END IF; RETURN true; END $$`,
+    `CREATE VIEW "DealerAccount" AS SELECT * FROM "DealerAccountAway" WHERE only_with_lock()`,
+  );
+  try {
+    await run();
+  } finally {
+    await sql(`DROP VIEW "DealerAccount"`, `DROP FUNCTION only_with_lock()`, `ALTER TABLE "DealerAccountAway" RENAME TO "DealerAccount"`);
+  }
+}
+
+test("a change that worked says so, also while the state can't be read", async ({ page }) => {
+  await makeLogins();
+  await signIn(page, OWNER);
+  await withUnreadableState(async () => {
+    await page.goto(DEALER_PAGE);
+    await expect(stateNow(page)).toHaveText("Not known");
+    await button(page, "Pause website").click();
+    await button(page, "Pause website").click();
+    await expect(stateNow(page)).toHaveText(/^Not known ?Saved\.$/);
+    await expect(page.getByRole("heading", { name: "Pause this website?" })).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "Website", exact: true })).toBeFocused();
+    expect(await changes()).toEqual(["PAUSED"]);
+    await button(page, "Set to payment due").click();
+    await expect.poll(changes).toEqual(["PAUSED", "PAYMENT_DUE"]);
+    await expect(page.getByRole("heading", { name: "Website", exact: true })).toBeFocused();
+    await expect(stateNow(page)).toHaveText(/^Not known ?Saved\.$/);
+    // One that fails afterwards doesn't look saved.
+    await prisma.user.update({ where: { email: OWNER }, data: { sessionVersion: { increment: 1 } } });
+    await button(page, "Set to active").click();
+    await expect(switchOf(page).getByText("You aren't signed in any more.")).toBeVisible();
+    await expect(stateNow(page)).toHaveText("Not known");
+  });
+  await signIn(page, OWNER);
+  // Once it can be read again, the state itself says it.
+  await page.goto(DEALER_PAGE);
+  await expect(stateNow(page)).toHaveText(/^Payment due/);
+  await expect(stateNow(page)).not.toContainText("Saved.");
+});
+
 test("two owners at once each see what is true afterwards, and a dealer can't use the switch", async ({ page, context, browser, playwright }) => {
   await makeLogins();
   await signIn(page, OWNER);

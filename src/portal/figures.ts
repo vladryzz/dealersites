@@ -1,6 +1,7 @@
 import { prisma } from "@/db/client";
 import { allDealers, type DealerConfig } from "@/dealers";
-import { tryReadAccount } from "@/dealers/website-state";
+import { tryReadStates } from "@/dealers/website-state";
+import type { WebsiteState } from "@/generated/prisma/client";
 import { failedSteps } from "@/leads/delivery";
 import { attentionOf } from "@/watch/attention";
 import { jobStates, type JobState } from "@/watch/jobs";
@@ -43,7 +44,8 @@ export function leadFigures(all: StepLead[], now: Date) {
   };
 }
 
-async function overviewOf(dealer: DealerConfig, importJob: JobState["state"], now: Date) {
+/** `websiteState` is null if it can't be read now. */
+async function overviewOf(dealer: DealerConfig, websiteState: WebsiteState | null, importJob: JobState["state"], now: Date) {
   const leads = await prisma.lead.findMany({
     where: { dealerSlug: dealer.slug, createdAt: { gt: new Date(now.getTime() - FIGURE_DAYS * DAY_MS) } },
     select: {
@@ -58,8 +60,7 @@ async function overviewOf(dealer: DealerConfig, importJob: JobState["state"], no
     ...leadFigures(leads, now),
     ...attention,
     noticeProblem,
-    /** Null if it can't be read now. */
-    websiteState: (await tryReadAccount(dealer.slug))?.state ?? null,
+    websiteState,
     templateNote: templateNote(attention),
     /** The owner gets an email about the troubles. Held leads are the dealer's to look at, and emails about our emails could go on forever. */
     needsAttention: attention.newHeldLeads > 0 || noticeProblem !== null || dealerTroubles(dealer, attention, importJob, now).length > 0,
@@ -72,7 +73,8 @@ export type DealerOverview = Awaited<ReturnType<typeof overviewOf>>;
 export async function dealerOverview(now = new Date(), jobs?: JobState[]): Promise<DealerOverview[]> {
   const importJob = (jobs ?? (await jobStates(now))).find(({ name }) => name === "import-inventory")!.state;
   const overviews: DealerOverview[] = [];
-  for (const dealer of allDealers()) overviews.push(await overviewOf(dealer, importJob, now));
+  const states = await tryReadStates();
+  for (const dealer of allDealers()) overviews.push(await overviewOf(dealer, states && (states.get(dealer.slug) ?? "ACTIVE"), importJob, now));
   return overviews;
 }
 

@@ -90,7 +90,7 @@ within a minute, and `OwnerAction` keeps who made it and when. A dealer without 
 
 `PLATFORM_CONTACT` is the address or phone number in the notice. During a pause only new leads stop: leads from before
 are still answered and retried, DealerCenter's file is still read, and credit applications are still deleted after 90
-days. If the database can't say within a second whether a website is paused, the last known state counts, and otherwise
+days. If the database can't say within a second (3 for a form that meets a server without any answer yet) whether a website is paused, the last known state counts, and otherwise
 the website is open (`src/dealers/website-state.ts`), so a fault of ours never closes a paying dealer's website. The
 dealer's pages then open without the notice, and the owner's say "Not known".
 
@@ -210,6 +210,7 @@ until `/admin` shows 0 under "Not finished", or those emails can be given up.
 
 **Migrations on a live site.** The old version still runs while a migration is applied. So dropping or renaming a column
 takes two deployments: first a version that no longer uses the old column, then the migration that removes it.
+A version from before the switch for dealers' websites knows no pause: going back to one opens every paused website again.
 
 ### Reading emails locally
 

@@ -7,8 +7,22 @@ import { SubmitButton } from "./SubmitButton";
 /** Unless there is a problem, the page is shown anew, or another one. */
 export type ConfirmState = { problem?: string };
 
+const UNSENT: ConfirmState = {};
+
+/**
+ * useActionState for such an action. `onResult` hears after each time whether it worked, if the button is still there
+ * then. It has to stay the same function.
+ */
+export function useConfirmState(action: (previous: ConfirmState) => Promise<ConfirmState>, onResult?: (hasWorked: boolean) => void) {
+  const [state, run] = useActionState(action, UNSENT);
+  useEffect(() => {
+    if (state !== UNSENT) onResult?.(!state.problem);
+  }, [state, onResult]);
+  return [state, run] as const;
+}
+
 /** A button for something that can't be undone, or that hurts while it lasts. It first says what will happen, and only the second button does it. */
-export function Confirm({ action, label, title, children, yes, busy, no }: {
+export function Confirm({ action, label, title, children, yes, busy, no, onResult }: {
   action: (previous: ConfirmState) => Promise<ConfirmState>;
   label: string;
   title: string;
@@ -16,9 +30,10 @@ export function Confirm({ action, label, title, children, yes, busy, no }: {
   yes: string;
   busy: string;
   no: string;
+  onResult?: (hasWorked: boolean) => void;
 }) {
   const [isAsking, setIsAsking] = useState(false);
-  const [state, run] = useActionState(action, {});
+  const [state, run] = useConfirmState(action, onResult);
   const heading = useRef<HTMLHeadingElement>(null);
   const opener = useRef<HTMLButtonElement>(null);
   const wasAsking = useRef(false);

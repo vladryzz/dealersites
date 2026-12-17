@@ -125,7 +125,7 @@ test("payment due changes nothing for shoppers", async () => {
   expect(active.map(([, status]) => status)).toEqual([200, 200, 200, 301, 200, 200]);
   await set("PAYMENT_DUE");
   expect(await answers()).toEqual(active);
-  expect(isPaused).toHaveBeenCalledWith(dealer.slug);
+  expect(isPaused).toHaveBeenCalledWith(dealer.slug, expect.any(Number), false);
 });
 
 describe("the plain page", () => {

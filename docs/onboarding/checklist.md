@@ -180,12 +180,18 @@ Then check:
   without a word. **If one is missing there, don't do step 15** before DealerCenter has said what to send instead.
 - ☐ The dealer can open the credit application at `app.`, with its photo.
 - ☐ On the iPhone the menu, the photos of a car and the phone number all work.
-- ☐ Last, pause the website: at `app.` click the dealer's name, then "Pause website". Within a minute your phone shows
-  one plain page that says the website is unavailable.
-- ☐ While it is paused, ask Claude to check two things. `/` and `/finance` each answer 503, with one `Cache-Control` and
-  one `Content-Security-Policy`. And right after a new release, when the server has just started, the website is still
+
+Last, try the switch. Don't rely on a pause before these lines are ticked:
+
+- ☐ At `app.` click the dealer's name, then "Pause website", and once more "Pause website" to confirm. Within a minute
+  your phone shows one plain page that says the website is unavailable.
+- ☐ The dealer, signed in at `app.`, sees a notice that the website is paused, with the right address or phone number of
+  yours in it.
+- ☐ While it is paused, Claude checks that `/` and `/finance` each answer 503, with one `Cache-Control` and one
+  `Content-Security-Policy`.
+- ☐ Still paused, Claude makes a new release. Right after it, when the server has just started, the website is still
   paused.
-- ☐ Press "Turn back on". Within a minute the cars are there again.
+- ☐ Press "Turn back on". Within a minute the cars are there again, and the dealer's notice is gone.
 
 The three leads that didn't arrive make your page at `app.` show a problem, for up to a day. That is expected.
 

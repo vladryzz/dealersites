@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { prisma } from "@/db/client";
 import type { WebsiteState } from "@/generated/prisma/client";
-import { isPaused, readAccount, tryReadAccount } from "@/dealers/website-state";
+import { isPaused, readAccount, tryReadAccount, tryReadStates } from "@/dealers/website-state";
 import { resetDb } from "./helpers/db";
 
 // What a dealer's website state is, and how the middleware reads it without ever holding a page up.
@@ -17,7 +17,30 @@ beforeEach(async () => {
   await resetDb();
   logged = vi.spyOn(console, "error").mockImplementation(() => {});
 });
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+/** Time passes only with vi.advanceTimersByTimeAsync. */
+const holdTime = () => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+/** What a promise came to so far, or "waiting". */
+function watch<T>(promise: Promise<T>) {
+  const seen: { now: T | "waiting" } = { now: "waiting" };
+  void promise.then((value) => (seen.now = value));
+  return seen;
+}
+/** The database's next answer, which comes when the test says so. */
+function nextAnswer() {
+  let answer!: (websiteState: WebsiteState) => void;
+  let fail!: (error: Error) => void;
+  const promise = new Promise((resolve, reject) => {
+    answer = (websiteState) => resolve({ websiteState });
+    fail = reject;
+  });
+  const ask = vi.spyOn(prisma.dealerAccount, "findUnique").mockReturnValueOnce(promise as never);
+  return { ask, answer, fail };
+}
 
 describe("readAccount", () => {
   test("a dealer without a row is active", async () => {
@@ -48,16 +71,44 @@ describe("tryReadAccount", () => {
   test("waits a second at most, and what comes later does no harm", async () => {
     const unhandled = vi.fn();
     process.on("unhandledRejection", unhandled);
-    let fail!: (error: Error) => void;
-    vi.spyOn(prisma.dealerAccount, "findUnique").mockReturnValueOnce(new Promise((_, reject) => (fail = reject)) as never);
-    const start = performance.now();
-    expect(await tryReadAccount(slugs())).toBeNull();
-    expect(performance.now() - start).toBeGreaterThan(900);
+    const { fail } = nextAnswer();
+    holdTime();
+    const account = watch(tryReadAccount(slugs()));
+    await vi.advanceTimersByTimeAsync(999);
+    expect(account.now).toBe("waiting");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(account.now).toBeNull();
+    vi.useRealTimers();
     expect(logged.mock.calls).toEqual([["Website state not read", { code: "timeout" }]]);
     fail(new Error("late"));
     await new Promise((resolve) => setTimeout(resolve, 20));
     process.off("unhandledRejection", unhandled);
     expect(unhandled).not.toHaveBeenCalled();
+  });
+});
+
+describe("tryReadStates", () => {
+  test("says every state with one question; a dealer without a row isn't in it", async () => {
+    const [due, paused] = [slugs(), slugs()];
+    await set(due, "PAYMENT_DUE");
+    await set(paused, "PAUSED");
+    const ask = vi.spyOn(prisma.dealerAccount, "findMany");
+    expect(await tryReadStates()).toEqual(new Map([[due, "PAYMENT_DUE"], [paused, "PAUSED"]]));
+    expect(ask).toHaveBeenCalledTimes(1);
+  });
+
+  test("is null when the database refuses or takes longer than a second", async () => {
+    const ask = vi.spyOn(prisma.dealerAccount, "findMany");
+    ask.mockRejectedValueOnce(Object.assign(new Error("secret words"), { code: "P2021" }));
+    expect(await tryReadStates()).toBeNull();
+    ask.mockReturnValueOnce(new Promise(() => {}) as never);
+    holdTime();
+    const states = watch(tryReadStates());
+    await vi.advanceTimersByTimeAsync(999);
+    expect(states.now).toBe("waiting");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(states.now).toBeNull();
+    expect(logged.mock.calls).toEqual([["Website state not read", { code: "P2021" }], ["Website state not read", { code: "timeout" }]]);
   });
 });
 
@@ -199,6 +250,119 @@ describe("isPaused", () => {
     await new Promise((resolve) => setTimeout(resolve, 10));
     await isPaused(slug, T0 + 6_200);
     expect(ask).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("a form that meets a server without a known answer", () => {
+  const page = (slug: string, now = T0) => watch(isPaused(slug, now));
+  const form = (slug: string, now = T0) => watch(isPaused(slug, now, true));
+
+  test.each(["page first", "form first"])("waits longer than a page, for the same question (%s)", async (order) => {
+    const slug = slugs();
+    const { ask, answer } = nextAnswer();
+    holdTime();
+    const waiters = order === "page first" ? [page(slug), form(slug)] : [form(slug), page(slug)];
+    const [p, f] = order === "page first" ? waiters : waiters.toReversed();
+    await vi.advanceTimersByTimeAsync(999);
+    expect([p.now, f.now]).toEqual(["waiting", "waiting"]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect([p.now, f.now]).toEqual([false, "waiting"]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    answer("PAUSED");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(f.now).toBe(true);
+    expect(await isPaused(slug, T0 + 2_000)).toBe(true);
+    expect(ask).toHaveBeenCalledTimes(1);
+  });
+
+  test("also when a page has given up on the question before", async () => {
+    const slug = slugs();
+    const { ask, answer } = nextAnswer();
+    holdTime();
+    const p = page(slug);
+    await vi.advanceTimersByTimeAsync(1_500);
+    expect(p.now).toBe(false);
+    const f = form(slug, T0 + 1_500);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(f.now).toBe("waiting");
+    answer("PAUSED");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(f.now).toBe(true);
+    expect(ask).toHaveBeenCalledTimes(1);
+  });
+
+  test("a page that comes while a form waits has its own second", async () => {
+    const slug = slugs();
+    const { ask } = nextAnswer();
+    holdTime();
+    const f = form(slug);
+    await vi.advanceTimersByTimeAsync(1_500);
+    const p = page(slug, T0 + 1_500);
+    await vi.advanceTimersByTimeAsync(999);
+    expect(p.now).toBe("waiting");
+    await vi.advanceTimersByTimeAsync(1);
+    expect([p.now, f.now]).toEqual([false, "waiting"]);
+    expect(ask).toHaveBeenCalledTimes(1);
+  });
+
+  test("never waits longer than 3 seconds, then the website is open, and a late failure does no harm", async () => {
+    const unhandled = vi.fn();
+    process.on("unhandledRejection", unhandled);
+    const slug = slugs();
+    const { ask, fail } = nextAnswer();
+    holdTime();
+    const [p, f] = [page(slug), form(slug)];
+    await vi.advanceTimersByTimeAsync(2_999);
+    expect([p.now, f.now]).toEqual([false, "waiting"]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(f.now).toBe(false);
+    // One question, so one line about it, however many waited.
+    expect(logged.mock.calls).toEqual([["Website state not read", { code: "timeout" }]]);
+    expect(ask).toHaveBeenCalledTimes(1);
+    vi.useRealTimers();
+    fail(new Error("late"));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    process.off("unhandledRejection", unhandled);
+    expect(unhandled).not.toHaveBeenCalled();
+  });
+
+  test("hears at once that the database refuses, and doesn't ask again for 5 seconds either", async () => {
+    const slug = slugs();
+    const ask = vi.spyOn(prisma.dealerAccount, "findUnique").mockRejectedValue(new Error("away"));
+    expect(await isPaused(slug, T0, true)).toBe(false);
+    expect(await isPaused(slug, T0 + 4_900, true)).toBe(false);
+    expect(ask).toHaveBeenCalledTimes(1);
+  });
+
+  test("with a known answer it waits no longer than a page", async () => {
+    const slug = slugs();
+    await set(slug, "PAUSED");
+    expect(await isPaused(slug, T0)).toBe(true);
+    nextAnswer();
+    holdTime();
+    const f = form(slug, T0 + 20_000);
+    await vi.advanceTimersByTimeAsync(999);
+    expect(f.now).toBe("waiting");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(f.now).toBe(true);
+  });
+
+  test("through the middleware: PAUSED after 2 seconds stops every POST, and no GET", async () => {
+    vi.resetModules();
+    const { NextRequest } = await import("next/server");
+    const { middleware } = await import("@/middleware");
+    const { ask, answer } = nextAnswer();
+    holdTime();
+    const host = "aamotorpdx.localhost:3000";
+    const status = (path: string, method: string) =>
+      watch(middleware(new NextRequest(`http://${host}${path}`, { method, headers: { host } })).then((response) => response.status));
+    const [get, post, other] = [status("/contact", "GET"), status("/contact", "POST"), status("/finance", "POST")];
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect([get.now, post.now, other.now]).toEqual([200, "waiting", "waiting"]);
+    answer("PAUSED");
+    await vi.advanceTimersByTimeAsync(0);
+    expect([post.now, other.now]).toEqual([503, 503]);
+    expect(ask).toHaveBeenCalledTimes(1);
   });
 });
 

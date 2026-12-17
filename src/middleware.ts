@@ -86,7 +86,7 @@ export async function middleware(request: NextRequest) {
 
   // Before anything of the website, so that no page or form has to know. A soft visit gets this too, and as it is no
   // page data the browser loads the page itself.
-  if (!isOpenInPause(pathname) && (await isPaused(dealer.slug))) return paused(dealer);
+  if (!isOpenInPause(pathname) && (await isPaused(dealer.slug, Date.now(), request.method === "POST"))) return paused(dealer);
 
   const target = redirectTarget(dealer, request.url);
   if (target) return NextResponse.redirect(target, 301);
