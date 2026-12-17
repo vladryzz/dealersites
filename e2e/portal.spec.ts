@@ -656,6 +656,7 @@ test("the owner deletes an application, then the whole lead, each after a confir
   await signIn(page, OWNER);
   await page.goto(`${APP}/portal/leads/${lead.id}`);
   await button(page, "Delete the credit application").click();
+  await expect(page.getByText("the car that was chosen for it, if any, stay")).toBeVisible();
   await button(page, "Keep it").click();
   expect((await prisma.creditApp.findFirstOrThrow()).encrypted).not.toBe("");
   await button(page, "Delete the credit application").click();

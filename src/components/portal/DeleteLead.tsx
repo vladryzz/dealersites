@@ -23,7 +23,7 @@ export function DeleteLead({ leadId, hasApplication }: { leadId: string; hasAppl
             busy="Deleting…"
             no="Keep it"
           >
-            <p>The details, the Social Security number and the ID scan are deleted now. Name, email and phone stay. This can&apos;t be undone.</p>
+            <p>The details, the Social Security number and the ID scan are deleted now. Name, email, phone and the car that was chosen for it, if any, stay. This can&apos;t be undone.</p>
           </Confirm>
         )}
         <Confirm
