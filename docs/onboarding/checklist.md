@@ -61,7 +61,9 @@ through the table in T3 line by line. It also says where you create the database
 
 > **One key must never get lost: `PII_ENCRYPTION_KEY`.** Without it nobody can ever read the credit applications, not even
 > the host, and nobody can finish signing in. Before you go on, save it in your password manager **and** in a second safe
-> place that isn't this computer. It can be changed, but only [step by step](../../README.md#credit-applications).
+> place that isn't this computer, and look once a year whether both are still there. It can be changed, but only
+> [step by step](../../README.md#credit-applications). If both copies are ever gone, the same page says what to do under
+> "When the key is lost": the stored applications are lost then, and everybody sets up their login again.
 
 **8. Connect DealerCenter's file** (Claude, with you for any new account). How depends on DealerCenter's answer (T6).
 *It worked when* Claude has read a real file of theirs from the storage. *Waiting for it:* step 10.

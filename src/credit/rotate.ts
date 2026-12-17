@@ -1,26 +1,32 @@
+import { randomBytes } from "node:crypto";
 import { prisma } from "@/db/client";
-import { currentKeyId, decryptPII, encryptPII, keyIdOf, type PiiContext } from "./crypto";
+import { currentKeyId, decryptPII, DecryptError, encryptPII, keyIdOf, type PiiContext } from "./crypto";
 import { errorCode } from "./error-code";
 import { isExpired } from "./expired";
 import { keyCheck } from "./key-check";
 import { discardUpload, readIdScan, storeIdScan } from "./storage";
 
 // Encrypts everything again with the key in PII_ENCRYPTION_KEY, while the site runs. The key before it has to be in
-// PII_ENCRYPTION_KEY_OLD meanwhile, also on the host. It can be stopped and run again at any time.
+// PII_ENCRYPTION_KEY_OLD meanwhile, also on the host. It can be stopped and run again at any time. The command lets only
+// one run at a time start, and two at once would do no harm: each change is made only if nothing else has changed it.
 
 const isCurrent = (payload: string) => keyIdOf(payload) === currentKeyId();
 const again = (payload: string, context: PiiContext) => encryptPII(decryptPII<unknown>(payload, context), context);
 
-export type Rotation = { applications: number; scans: number; apps: number; failed: number };
+/** `unreadable`: encrypted with a key that is neither of the two, so there is nothing to be done about them. */
+export type Rotation = { applications: number; scans: number; apps: number; failed: number; unreadable: number };
 
 export async function rotateKey(): Promise<Rotation> {
-  const done: Rotation = { applications: 0, scans: 0, apps: 0, failed: 0 };
-  const attempt = async (what: string, id: string, work: () => Promise<boolean>, count: "applications" | "scans" | "apps") => {
+  const done: Rotation = { applications: 0, scans: 0, apps: 0, failed: 0, unreadable: 0 };
+  const attempt = async (what: string, id: string, work: () => Promise<boolean>, count: "applications" | "scans" | "apps"): Promise<{ isUnreadable: boolean }> => {
     try {
       if (await work()) done[count]++;
+      return { isUnreadable: false };
     } catch (error) {
-      done.failed++;
+      const isUnreadable = error instanceof DecryptError && error.code === "unknown_key";
+      done[isUnreadable ? "unreadable" : "failed"]++;
       console.error(`${what} not encrypted again`, { id, code: errorCode(error) });
+      return { isUnreadable };
     }
   };
 
@@ -41,11 +47,12 @@ export async function rotateKey(): Promise<Rotation> {
     if (!lead || isExpired({ encrypted, purgeAfter })) continue;
     const owner = { dealerSlug: lead.dealerSlug, creditAppId: id };
     if (!isCurrent(encrypted)) {
-      await attempt("Credit application", id, async () => {
+      const { isUnreadable } = await attempt("Credit application", id, async () => {
         const data = { encrypted: again(encrypted, { kind: "credit-app", ...owner }) };
         // Only if it is still the same: the purge or the owner may have deleted it.
         return (await prisma.creditApp.updateMany({ where: { id, encrypted }, data })).count === 1;
       }, "applications");
+      if (isUnreadable) continue; // and so is its scan
     }
     // A scan that was moved has the key's id in its name, so it need not be loaded again. A new one is moved once for nothing.
     if (idScanKey && !idScanKey.endsWith(`.${currentKeyId()}`)) await attempt("ID scan", id, () => moveScan(idScanKey, owner), "scans");
@@ -62,9 +69,8 @@ export async function rotateKey(): Promise<Rotation> {
  * application holds it, so the purge deletes what a crash leaves behind.
  */
 async function moveScan(from: string, owner: { dealerSlug: string; creditAppId: string }): Promise<boolean> {
-  const to = `id-scans/${owner.dealerSlug}/${owner.creditAppId}.${currentKeyId()}`;
-  // Left from a run that was cut off.
-  await discardUpload(to);
+  // A new name each time, so that no other run can take this one for its own and delete it.
+  const to = `id-scans/${owner.dealerSlug}/${owner.creditAppId}.${randomBytes(8).toString("hex")}.${currentKeyId()}`;
   const { data, contentType } = await readIdScan(from, owner);
   await storeIdScan(to, owner, data, contentType);
   const isMoved = await prisma.$transaction(async (tx) => {

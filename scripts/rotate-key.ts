@@ -14,13 +14,15 @@ async function main() {
 
   const { isPiiKeyReady } = await import("@/credit/crypto");
   const { prisma } = await import("@/db/client");
+  const { oneRunAtATime } = await import("@/db/run-lock");
   const { keyState } = await import("@/credit/key-check");
   const { rotateKey } = await import("@/credit/rotate");
   try {
     if (!isPiiKeyReady()) throw new Error("PII_ENCRYPTION_KEY is missing or not a valid key. Nothing was changed.");
-    if ((await keyState()) === "wrong") throw new Error("Neither PII_ENCRYPTION_KEY nor PII_ENCRYPTION_KEY_OLD is the key that was used until now. Nothing was changed.");
-    const { applications, scans, apps, failed } = await rotateKey();
+    if ((await keyState()) === "wrong") throw new Error("Neither PII_ENCRYPTION_KEY nor PII_ENCRYPTION_KEY_OLD is the key that was used until now. Nothing was changed. If every copy of it is lost, see \"When the key is lost\" in the README.");
+    const { applications, scans, apps, failed, unreadable } = await oneRunAtATime("rotate-key", rotateKey);
     console.log(`Encrypted again: ${applications} applications, ${scans} ID scans, ${apps} authenticator apps.`);
+    if (unreadable > 0) console.log(`${unreadable} can't be read with either key. If you know a third one, add it to PII_ENCRYPTION_KEY_OLD and run this again.`);
     if (failed > 0) throw new Error(`${failed} failed, see above. Keep PII_ENCRYPTION_KEY_OLD and run this again.`);
     console.log("Run it once more 10 minutes after the new key went live. If that works too, remove PII_ENCRYPTION_KEY_OLD.");
   } finally {

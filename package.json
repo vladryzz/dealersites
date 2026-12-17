@@ -20,6 +20,7 @@
     "user": "tsx scripts/create-user.ts",
     "reset-code": "tsx scripts/reset-code.ts",
     "rotate-key": "tsx scripts/rotate-key.ts",
+    "accept-lost-key": "tsx scripts/accept-lost-key.ts",
     "db:start": "prisma dev -n dealersites-dev -d && prisma dev -n dealersites-test -d && node scripts/db-identity.mjs env",
     "db:seed": "tsx scripts/seed-dev.ts",
     "db:code": "tsx scripts/sample-code.ts",
