@@ -403,7 +403,7 @@ describe("what only the owner can do", () => {
     expect((await prisma.lead.findUniqueOrThrow({ where: { id: lead.id } })).idempotencyKey).toBe(`purged:${lead.id}`);
     expect(await accesses()).toHaveLength(1);
     expect(await actions()).toEqual([
-      { id: expect.any(String), kind: "DELETED_APPLICATION", byUserId: owner.id, dealerSlug: "aamotorpdx", leadId: lead.id, targetUserId: null, at: expect.any(Date) },
+      { id: expect.any(String), kind: "DELETED_APPLICATION", byUserId: owner.id, dealerSlug: "aamotorpdx", leadId: lead.id, targetUserId: null, websiteState: null, at: expect.any(Date) },
     ]);
     expect(inspect(await openLeadPage(lead.id), { depth: null })).toContain("before the 90 days were over");
     expect(await viewCreditApp(lead.id)).toEqual({ state: "deleted" });

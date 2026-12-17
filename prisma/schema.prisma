@@ -112,6 +112,22 @@ enum OwnerActionKind {
   DELETED_APPLICATION
   DELETED_LEAD
   RESET_SECOND_STEP
+  SET_WEBSITE_STATE
+}
+
+/// Whether a dealer's website is open to shoppers. Only PAUSED closes it.
+enum WebsiteState {
+  ACTIVE
+  PAYMENT_DUE
+  PAUSED
+}
+
+/// One row per dealer, made when the owner first sets a state. A dealer without a row is ACTIVE.
+model DealerAccount {
+  dealerSlug   String       @id
+  websiteState WebsiteState @default(ACTIVE)
+  /// When the state last changed.
+  since        DateTime     @default(now())
 }
 
 model Vehicle {
@@ -402,6 +418,8 @@ model OwnerAction {
   dealerSlug   String?
   leadId       String?
   targetUserId String?
+  /// For SET_WEBSITE_STATE: the state it was set to.
+  websiteState WebsiteState?
   at           DateTime        @default(now())
 
   @@index([at])
