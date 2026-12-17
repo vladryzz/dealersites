@@ -3,20 +3,21 @@ import { NextRequest } from "next/server";
 import vercel from "../vercel.json";
 import { consoleOf } from "./helpers/request";
 
-const retryDueLeads = vi.fn(async () => 3);
+const retryDueLeads = vi.fn<(...args: unknown[]) => Promise<number>>(async () => 3);
 const order: string[] = [];
 const step = <T>(name: string, answer: T) => vi.fn<(...args: unknown[]) => Promise<T>>(async () => (order.push(name), answer));
 const queueHeldNotices = step("held", undefined);
 const checkForTrouble = step("check", true);
 const recordSuccess = step("success", undefined);
+const noteProgress = vi.fn(async () => {});
 const sendDueNotices = step("send", 1);
-vi.mock("@/leads/retry", () => ({ retryDueLeads: () => (order.push("leads"), retryDueLeads()) }));
+vi.mock("@/leads/retry", () => ({ retryDueLeads: (...args: unknown[]) => (order.push("leads"), retryDueLeads(...args)) }));
 const forgetVisitors = vi.fn(async () => 7);
 vi.mock("@/visitor/forget", () => ({ forgetVisitors }));
 vi.mock("@/leads/held-notice", () => ({ queueHeldNotices }));
 vi.mock("@/leads/notice", () => ({ sendDueNotices }));
 vi.mock("@/watch/owner-alert", () => ({ checkForTrouble }));
-vi.mock("@/watch/jobs", () => ({ recordSuccess }));
+vi.mock("@/watch/jobs", () => ({ recordSuccess, noteProgress }));
 const { GET, maxDuration } = await import("@/app/api/cron/retry-leads/route");
 
 const call = (auth?: string) =>
@@ -43,6 +44,14 @@ test("retries the due leads first, then looks for trouble and notes its success,
   expect(order).toEqual(["leads", "held", "check", "success", "send"]);
   expect(checkForTrouble).toHaveBeenCalledWith({ ranNow: "retry-leads" });
   expect(recordSuccess).toHaveBeenCalledWith("retry-leads");
+});
+
+test("a long run notes after each lead and each email that it is still working", async () => {
+  await call("Bearer s3cret-value");
+  const [onLead, onEmail] = [retryDueLeads.mock.calls[0][0], sendDueNotices.mock.calls[0][1]] as (() => Promise<void>)[];
+  await onLead();
+  await onEmail();
+  expect(noteProgress.mock.calls).toEqual([["retry-leads"], ["retry-leads"]]);
 });
 
 test("no email is started so late that the host would stop the run in the middle", async () => {

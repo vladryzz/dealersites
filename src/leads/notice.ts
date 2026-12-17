@@ -17,17 +17,24 @@ const KEY_PREFIX: Record<NoticeKind, string> = { HELD: "held", REPLY_PROBLEM: "r
 export const newNotice = (now: Date, text: { subject: string; text: string }) => ({ ...text, lastTriedAt: now, nextAttemptAt: now });
 
 /**
- * Sends the notices that are due, oldest first, and says how many went out. Starts none after `until`.
- * Never throws, and one that fails doesn't stop the others.
+ * Sends the notices that are due, the owner's first and then the oldest, and says how many went out. Starts
+ * none after `until`. Never throws, and one that fails doesn't stop the others.
  */
-export async function sendDueNotices(until = Infinity): Promise<number> {
+export async function sendDueNotices(until = Infinity, onProgress: () => Promise<void> = async () => {}): Promise<number> {
   let sent = 0;
   try {
-    const due = await prisma.notice.findMany({ where: { nextAttemptAt: { lte: new Date() } }, orderBy: { nextAttemptAt: "asc" }, take: 50, select: { id: true } });
+    const due = await prisma.notice.findMany({
+      where: { nextAttemptAt: { lte: new Date() } },
+      // OWNER is the last of the enum.
+      orderBy: [{ kind: "desc" }, { nextAttemptAt: "asc" }],
+      take: 50,
+      select: { id: true },
+    });
     for (const { id } of due) {
       if (Date.now() >= until) break;
       const notice = await claim(id);
       if (notice && (await send(notice))) sent++;
+      await onProgress();
     }
   } catch (error) {
     console.error("Notices stopped", { code: errorCode(error) });
@@ -72,6 +79,7 @@ async function send(notice: Notice): Promise<boolean> {
           lastTriedAt: now,
           emailId,
           sentAt: problem === null ? now : null,
+          ...(givenUp && { failedAt: now }),
           nextAttemptAt: problem === null || givenUp ? null : new Date(now.getTime() + RETRY_DELAYS_MINUTES[attempts - 1] * 60_000),
         },
       }),
@@ -84,11 +92,12 @@ async function send(notice: Notice): Promise<boolean> {
   return problem === null;
 }
 
-/** What the owner knows now. */
-const whenSent = (noticeId: string, now: Date): Prisma.PrismaPromise<unknown>[] =>
-  [true, false].map((isOn) =>
-    prisma.trouble.updateMany({ where: { noticeId, isOn }, data: { toldOn: isOn, toldAt: now, noticeId: null } }),
-  );
+/** What the owner knows now. As text with a cast, so that the session's time zone plays no part. */
+const whenSent = (noticeId: string, now: Date): Prisma.PrismaPromise<unknown>[] => [
+  prisma.$executeRaw`
+    UPDATE "Trouble" SET "toldOn" = "isOn", "toldCount" = "count", "toldAt" = CAST(${now.toISOString()} AS timestamp), "noticeId" = NULL
+    WHERE "noticeId" = ${noticeId}`,
+];
 
 /** The next email tells about the same leads and troubles again. */
 const whenGivenUp = (id: string): Prisma.PrismaPromise<unknown>[] => [

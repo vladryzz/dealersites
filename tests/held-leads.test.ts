@@ -634,7 +634,7 @@ describe("a flood", () => {
     expect([bucket.objects.size, await prisma.idScanUpload.count(), await prisma.creditApp.count()]).toEqual([0, 0, 0]);
   }, 20_000);
 
-  test("refusals that can't be written are kept for the next time, in their own hour", async () => {
+  test("refusals that can't be written are kept for the next time, in their own ten minutes", async () => {
     await startCounting(20 * MINUTE);
     const upsert = vi.spyOn(prisma.refusedForms, "upsert").mockRejectedValue(Object.assign(new Error("x"), { code: "P1001" }));
     const output = await consoleOf(async () => {
@@ -647,9 +647,9 @@ describe("a flood", () => {
       await runAfter();
     });
     expect(output).toContain("P1001");
-    const rows = await prisma.refusedForms.findMany({ orderBy: { hour: "asc" } });
+    const rows = await prisma.refusedForms.findMany({ orderBy: { startsAt: "asc" } });
     expect(rows.map(({ forms }) => forms)).toEqual([3, 1]);
-    expect(rows[1].hour.getTime() - rows[0].hour.getTime()).toBe(HOUR);
+    expect(rows[1].startsAt.getTime() - rows[0].startsAt.getTime()).toBe(HOUR);
   });
 
   test("a database that is gone for long doesn't fill the memory with refusals", async () => {
@@ -665,10 +665,10 @@ describe("a flood", () => {
     });
     // The newest ones: /admin shows the last 24 hours.
     expect(await prisma.refusedForms.count()).toBe(MOST_UNCOUNTED);
-    expect(await prisma.refusedForms.count({ where: { hour: { gt: new Date(Date.now() - HOUR) } } })).toBe(1);
+    expect(await prisma.refusedForms.count({ where: { startsAt: { gt: new Date(Date.now() - HOUR) } } })).toBe(1);
   }, 20_000);
 
-  test("refusals are counted by dealer, hour and rule, and a flood writes one line to the log", async () => {
+  test("refusals are counted by dealer, ten minutes and rule, and a flood writes one line to the log", async () => {
     await startCounting(10 * MINUTE);
     await there(500, { heldReason: "TOO_FAST" });
     await there(20, { email: "testy@example.com" });
@@ -683,10 +683,10 @@ describe("a flood", () => {
     expect(output).not.toMatch(/example\.com|testy|203\.0\.113/i);
     const rows = await prisma.refusedForms.findMany({ orderBy: { forms: "asc" } });
     expect(rows).toEqual([
-      { dealerSlug: DEALER, hour: expect.any(Date), rule: "SAME_EMAIL", forms: 1 },
-      { dealerSlug: DEALER, hour: expect.any(Date), rule: "DEALER_HOUR", forms: 30 },
+      { dealerSlug: DEALER, startsAt: expect.any(Date), rule: "SAME_EMAIL", forms: 1 },
+      { dealerSlug: DEALER, startsAt: expect.any(Date), rule: "DEALER_HOUR", forms: 30 },
     ]);
-    expect(rows[0].hour.getTime() % HOUR).toBe(0);
+    expect(rows[0].startsAt.getTime() % (10 * MINUTE)).toBe(0);
   });
 });
 
@@ -702,9 +702,9 @@ describe("the purge", () => {
   test("deletes the counts of refused forms after 30 days", async () => {
     const hour = (daysAgo: number) => new Date(Math.floor((Date.now() - daysAgo * 24 * HOUR) / HOUR) * HOUR);
     const row = { dealerSlug: DEALER, rule: "BUSY" as const, forms: 1 };
-    await prisma.refusedForms.createMany({ data: [{ ...row, hour: hour(31) }, { ...row, hour: hour(29) }] });
+    await prisma.refusedForms.createMany({ data: [{ ...row, startsAt: hour(31) }, { ...row, startsAt: hour(29) }] });
     expect(await purgeCreditApps()).toMatchObject({ refusalCounts: 1, failed: 0 });
-    expect(await prisma.refusedForms.findMany()).toEqual([{ ...row, hour: hour(29) }]);
+    expect(await prisma.refusedForms.findMany()).toEqual([{ ...row, startsAt: hour(29) }]);
   });
 
   test("says so if it can't", async () => {

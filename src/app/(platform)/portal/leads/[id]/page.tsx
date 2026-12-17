@@ -42,10 +42,10 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
   if (!found) notFound();
   const { lead, application } = found;
   const { vehicle } = lead;
-  const { timeZone } = getDealer(lead.dealerSlug);
+  const { timeZone, notifyEmails } = getDealer(lead.dealerSlug);
 
   const now = new Date();
-  const steps = stepStates(lead, now);
+  const steps = stepStates(lead, now, notifyEmails.length);
   const columns = "grid gap-x-16 lg:grid-cols-[7fr_4fr]";
   const isHeld = lead.heldReason !== null;
   const isTrouble = steps.some(({ tone }) => tone === "failed" || tone === "late");

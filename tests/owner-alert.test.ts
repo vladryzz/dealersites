@@ -3,13 +3,17 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { prisma } from "@/db/client";
 import { EmailFailure, setEmailTransport } from "@/leads/email";
 import { checkForTrouble } from "@/watch/owner-alert";
+import { noteProblem } from "@/leads/bounce";
 import { sendDueNotices } from "@/leads/notice";
+import { countRefusal } from "@/leads/refusals";
+import { readReport } from "@/leads/webhook";
 import type { JobName } from "@/watch/jobs";
 import { TEST_KEY } from "./helpers/credit";
 import { resetDb } from "./helpers/db";
 import { FakeProvider } from "./helpers/email";
 import { makeApplication, makeLead } from "./helpers/leads";
 import { consoleOf, fakeRequest } from "./helpers/request";
+import { event, WEBHOOK_SECRET } from "./helpers/webhook";
 
 // The emails to the owner: when a trouble starts, goes on and is over.
 
@@ -19,6 +23,7 @@ vi.mock("@/auth/session", async (original) => ({
   requireUser: async () => ({ id: "u", email: "sam@example.com", role: "OWNER", dealerSlug: null }),
 }));
 const { default: AdminPage } = await import("@/app/(platform)/admin/page");
+const { default: DealerPage } = await import("@/app/(platform)/admin/dealers/[slug]/page");
 
 const SLUG = "aamotorpdx";
 const MINUTE = 60_000;
@@ -45,7 +50,19 @@ async function watch({ jobs = true } = {}) {
 const later = (ms: number) => vi.setSystemTime(Date.now() + ms);
 const subjects = () => provider.delivered.map(({ subject }) => subject);
 const last = () => provider.delivered.at(-1)!;
-const failLead = (extra: Parameters<typeof makeLead>[0] = {}) => makeLead({ createdAt: new Date(), adfProblem: "BOUNCED", failedAt: new Date(), ...extra });
+const failLead = (extra: Parameters<typeof makeLead>[0] = {}) => {
+  const now = new Date();
+  const lead = { adfProblem: "BOUNCED" as const, ...extra };
+  return makeLead({
+    createdAt: now,
+    ...(lead.replyProblem && { replyFailedAt: now }),
+    ...((lead.adfProblem || lead.adfStatus === "FAILED") && { adfFailedAt: now }),
+    ...(lead.alertProblem && { alertFailedAt: now }),
+    ...lead,
+  });
+};
+const failReplies = (count: number) => Promise.all(Array.from({ length: count }, () => failLead({ adfProblem: null, replyProblem: "BOUNCED" })));
+const page = async () => inspect(await AdminPage(), { depth: null }).replace(/\s+/g, " ");
 
 let provider: FakeProvider;
 beforeEach(async () => {
@@ -57,6 +74,7 @@ beforeEach(async () => {
   vi.stubEnv("PLATFORM_SENDING_DOMAIN", "platform.example.com");
   vi.stubEnv("OWNER_ALERT_EMAIL", "sam@owner.example.com, kim@owner.example.com");
   vi.stubEnv("PII_ENCRYPTION_KEY", TEST_KEY);
+  vi.stubEnv("RESEND_WEBHOOK_SECRET", WEBHOOK_SECRET);
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -83,7 +101,7 @@ describe("from start to end", () => {
     }
     expect(provider.requests).toHaveLength(1);
     // It goes on: another lead fails.
-    await prisma.lead.update({ where: { id: lead.id }, data: { failedAt: new Date() } });
+    await prisma.lead.update({ where: { id: lead.id }, data: { adfFailedAt: new Date() } });
     later(HOUR);
     await watch();
     await watch();
@@ -92,13 +110,14 @@ describe("from start to end", () => {
     later(22 * HOUR);
     await watch();
     expect(provider.requests).toHaveLength(2);
-    // Over: nothing has failed for 24 hours.
+    // Nothing has failed for 24 hours, but nothing was sent either.
     later(1.1 * HOUR);
     await watch();
     later(5 * DAY);
     await watch();
     expect(provider.requests).toHaveLength(3);
-    expect(last().text).toMatch(/OVER/);
+    expect(last().text).not.toMatch(/OVER|again/);
+    expect(last().text).toMatch(/can't tell whether it is fixed/);
   });
 
   test("the email says which dealer, what, since when, what to look at, and where", async () => {
@@ -111,11 +130,11 @@ describe("from start to end", () => {
   });
 
   test("one that comes and goes sends at most one email an hour", async () => {
-    const lead = await failLead();
     for (let minute = 0; minute < 10 * 60; minute++) {
-      await prisma.lead.update({ where: { id: lead.id }, data: { adfProblem: minute % 4 < 2 ? "BOUNCED" : null } });
-      if (minute % 30 === 0) await allWell();
-      await watch({ jobs: minute % 5 === 0 });
+      if (minute % 5 === 0) await allWell();
+      vi.setSystemTime(Date.now() + 1);
+      await imported(minute % 4 >= 2);
+      await watch({ jobs: false });
       later(MINUTE);
     }
     expect(provider.requests.length).toBeGreaterThan(1);
@@ -123,34 +142,33 @@ describe("from start to end", () => {
   }, 120_000);
 
   test("a short spell is one email at its start and one an hour later", async () => {
-    const lead = await failLead();
-    await watch();
+    await allWell();
     later(MINUTE);
-    await prisma.lead.update({ where: { id: lead.id }, data: { adfProblem: null } });
-    for (let i = 0; i < 58; i += 10) {
-      await watch();
+    await imported(false);
+    await watch({ jobs: false });
+    for (let i = 0; i < 6; i++) {
       later(10 * MINUTE);
+      await watch();
     }
-    await watch();
     later(DAY);
     await watch();
-    expect(subjects()).toEqual(["A&A MOTOR PDX: a lead didn't reach DealerCenter", "Over: leads reach DealerCenter again (A&A MOTOR PDX)"]);
+    expect(subjects()).toEqual(["A&A MOTOR PDX: the inventory import failed", "Over: the inventory import works again (A&A MOTOR PDX)"]);
   });
 
   test("several at once go into one email", async () => {
-    await failLead({ replyProblem: "BOUNCED" });
+    await failLead({ alertProblem: "BOUNCED" });
     await imported(false);
     for (const name of ["retry-leads", "import-inventory", "purge-pii"] as const) await jobRan(name);
     await watch({ jobs: false });
     expect(provider.delivered).toHaveLength(1);
     expect(last().subject).toBe("3 things need your attention");
-    for (const part of [/1 reply/, /1 lead/, /import/]) expect(last().text).toMatch(part);
+    for (const part of [/1 alert/, /1 lead/, /import/]) expect(last().text).toMatch(part);
   });
 });
 
 describe("what counts", () => {
-  const starts = async (part: RegExp) => {
-    await watch();
+  const starts = async (part: RegExp, how?: Parameters<typeof watch>[0]) => {
+    await watch(how);
     expect(provider.delivered).toHaveLength(1);
     expect(last().text).toMatch(part);
     return last();
@@ -165,18 +183,96 @@ describe("what counts", () => {
     expect(last().text).toMatch(/OVER/);
   });
   test.each([
-    ["reply", { replyProblem: "BOUNCED" }, /1 reply/],
-    ["reply that was given up", { replyStatus: "FAILED", replySentAt: null }, /1 reply/],
     ["DealerCenter email", { adfStatus: "FAILED" }, /1 lead didn't reach DealerCenter/],
     ["alert", { alertProblem: "COMPLAINED" }, /1 alert/],
-  ] as const)("a failed %s, for 24 hours", async (_, extra, part) => {
+  ] as const)("the first failed %s, for 24 hours, and nobody is told that it works without a sign of it", async (_, extra, part) => {
     await failLead({ adfProblem: null, ...extra });
     await starts(part);
+    expect(await page()).toContain("needs attention");
     later(24.1 * HOUR);
     await watch();
     expect(provider.delivered).toHaveLength(2);
-    expect(last().text).toMatch(/OVER/);
+    expect(last().text).not.toMatch(/OVER|again/);
+    expect(last().text).toMatch(/can't tell whether it is fixed/);
+    expect(await page()).toContain("running fine");
+    later(3 * DAY);
+    await watch();
+    expect(provider.delivered).toHaveLength(2);
   });
+
+  test("failed replies from the third in 24 hours: one or two are mostly typing mistakes", async () => {
+    await failReplies(2);
+    await watch();
+    expect(provider.requests).toEqual([]);
+    expect(await page()).toContain("running fine");
+    expect(await page()).toMatch(/'2 in last 24 h'/);
+    await failReplies(1);
+    await starts(/3 replies/);
+    expect(await page()).toContain("needs attention");
+  });
+
+  test("a clear rise is told too, at most once an hour", async () => {
+    await failLead();
+    await watch();
+    await failLead();
+    later(2 * HOUR);
+    await watch();
+    expect(provider.delivered).toHaveLength(1); // 2 isn't much more than 1
+    await failLead();
+    await watch();
+    expect(provider.delivered).toHaveLength(2);
+    expect(last().text).toMatch(/3 leads/);
+    expect(last().subject).toMatch(/^Worse: /);
+    for (let i = 0; i < 6; i++) await failLead();
+    later(59 * MINUTE);
+    await watch();
+    expect(provider.delivered).toHaveLength(2);
+    later(2 * MINUTE);
+    await watch();
+    expect(provider.delivered).toHaveLength(3);
+    expect(last().text).toMatch(/9 leads/);
+    later(2 * HOUR);
+    await watch();
+    expect(provider.delivered).toHaveLength(3);
+  });
+
+  test("failed emails are over once a later one of that step was sent and nothing bad was heard of it for an hour", async () => {
+    await failLead();
+    await starts(/1 lead didn't reach DealerCenter/);
+    later(MINUTE);
+    const next = await makeLead({ createdAt: new Date(), adfSentAt: new Date() });
+    later(59 * MINUTE);
+    await watch();
+    expect(provider.delivered).toHaveLength(1);
+    // It came back too.
+    await prisma.lead.update({ where: { id: next.id }, data: { adfProblem: "BOUNCED", adfFailedAt: new Date() } });
+    later(2 * HOUR);
+    await watch();
+    expect(provider.delivered).toHaveLength(1);
+    expect(await page()).toContain("needs attention");
+    // The alert says nothing about DealerCenter, and this one does.
+    await makeLead({ createdAt: new Date(), alertSentAt: new Date() });
+    later(2 * HOUR);
+    await watch();
+    expect(provider.delivered).toHaveLength(1);
+    await makeLead({ createdAt: new Date(), adfSentAt: new Date() });
+    later(61 * MINUTE);
+    await watch();
+    expect(subjects()[1]).toBe("Over: leads reach DealerCenter again (A&A MOTOR PDX)");
+    expect(await page()).toContain("running fine");
+  });
+
+  test("late emails that were given up aren't called fixed", async () => {
+    const lead = await makeLead({ createdAt: ago(4 * MINUTE), replyStatus: "PENDING", replySentAt: null });
+    await starts(/hasn't gone out/);
+    later(90 * MINUTE);
+    await prisma.lead.update({ where: { id: lead.id }, data: { replyStatus: "FAILED", replyFailedAt: new Date() } });
+    await watch();
+    expect(provider.delivered).toHaveLength(2);
+    expect(last().text).not.toMatch(/OVER|go out again/);
+    expect(last().text).toMatch(/gave up/);
+  });
+
   test("a failed import", async () => {
     await allWell();
     later(HOUR);
@@ -190,14 +286,26 @@ describe("what counts", () => {
     await makeApplication({ app: { purgeAfter: ago(27 * HOUR) } });
     expect((await starts(/should have been deleted/)).text).not.toMatch(/testy|McSample/i);
   });
-  test("refused forms from 20 in an hour, also across the full hour", async () => {
-    const row = { dealerSlug: SLUG, rule: "BUSY" as const };
-    await prisma.refusedForms.create({ data: { ...row, hour: ago(HOUR), forms: 12 } });
-    await prisma.refusedForms.create({ data: { ...row, hour: new Date(), forms: 7 } });
+  test("refused forms from 20 in an hour, also across the full hour, but not 10 an hour", async () => {
+    vi.setSystemTime(START - 5 * MINUTE);
+    const refuse = async (count: number) => {
+      for (let i = 0; i < count; i++) await countRefusal(SLUG, "BUSY");
+    };
+    await consoleOf(async () => {
+      await refuse(10);
+      later(55 * MINUTE);
+      await watch();
+      later(10 * MINUTE);
+      await refuse(10);
+    });
     await watch();
     expect(provider.requests).toEqual([]);
-    await prisma.refusedForms.updateMany({ where: { hour: new Date() }, data: { forms: 8 } });
-    await starts(/20 forms/);
+    later(5 * HOUR);
+    vi.setSystemTime(Math.ceil(Date.now() / HOUR) * HOUR - 10 * MINUTE);
+    await consoleOf(() => refuse(12));
+    later(20 * MINUTE);
+    await consoleOf(() => refuse(8));
+    await starts(/20 forms were refused within an hour/);
   });
   test("held leads alone don't: the dealer has an email for those", async () => {
     await makeLead({ heldReason: "TOO_FAST", replyStatus: "PENDING", replySentAt: null, adfStatus: "PENDING", dealerAlertStatus: "PENDING", createdAt: ago(HOUR) });
@@ -225,24 +333,62 @@ describe("what counts", () => {
     expect(provider.delivered).toHaveLength(2);
     expect(last().text).toMatch(/OVER/);
   });
-  test("a job that never worked", async () => {
-    await imported(true);
-    await jobRan("retry-leads");
-    await jobRan("import-inventory");
+  test("the owner's page counts what concerns every dealer apart from the dealers", async () => {
+    await allWell();
+    await jobRan("purge-pii", ago(30 * HOUR));
+    expect(await page()).toContain("1 thing for all dealers needs attention");
+    expect(await page()).toMatch(/label: 'Stopped', note: 'Last worked: yesterday/);
+    await failLead();
+    expect(await page()).toContain("1 dealer needs attention, and 1 thing for all dealers");
+  });
+
+  test("jobs that never ran: no alarm before one of them has worked, but the page says it", async () => {
+    await prisma.jobRun.deleteMany();
+    later(5 * DAY);
     await watch({ jobs: false });
-    expect(last().text).toMatch(/deletes old/);
+    expect(provider.requests).toEqual([]);
+    expect(await page()).toMatch(/haven't run yet/);
+    expect(await page()).not.toContain("running fine");
+    await jobRan("import-inventory");
+    await jobRan("retry-leads");
+    await imported(true);
+    later(MINUTE);
+    await watch({ jobs: false });
+    expect(provider.requests).toEqual([]);
+    later(27 * HOUR);
+    await jobRan("import-inventory");
+    await jobRan("retry-leads");
+    await imported(true);
+    await starts(/deletes old/, { jobs: false });
+    expect(await page()).toMatch(/Never worked/);
+  });
+
+  test("a stopped import job is one trouble, not one more for each dealer, and ends nothing", async () => {
+    await allWell();
+    later(MINUTE);
+    await imported(false);
+    await watch({ jobs: false });
+    expect(last().text).toMatch(/last inventory import failed/i);
+    later(4 * HOUR);
+    for (const name of ["retry-leads", "purge-pii"] as const) await jobRan(name);
+    await watch({ jobs: false });
+    expect(provider.delivered).toHaveLength(2);
+    expect(last().text).toMatch(/loads the cars/);
+    expect(last().text).not.toMatch(/overdue|OVER/);
+    expect(await page()).not.toMatch(/dealer needs/);
   });
 
   test("the same troubles make the owner's page say that something is wrong, the jobs included", async () => {
-    const page = async () => inspect(await AdminPage(), { depth: null }).replace(/\s+/g, " ");
     await allWell();
     expect(await page()).toContain("running fine");
     await jobRan("retry-leads", ago(6 * MINUTE));
     expect(await page()).not.toContain("running fine");
     expect(await page()).toMatch(/sends unfinished emails/);
     await allWell();
-    await prisma.refusedForms.create({ data: { dealerSlug: SLUG, rule: "BUSY", hour: new Date(), forms: 20 } });
-    expect(await page()).toMatch(/1 dealer needs attention|needs attention/);
+    await consoleOf(async () => {
+      for (let i = 0; i < 20; i++) await countRefusal(SLUG, "BUSY");
+    });
+    expect(await page()).toMatch(/1 dealer needs attention/);
   });
 });
 
@@ -276,7 +422,7 @@ describe("exactly one email", () => {
     };
     await consoleOf(() => watch());
     provider.after = () => {};
-    await failLead({ adfProblem: null, replyProblem: "BOUNCED" });
+    await failLead({ adfProblem: null, alertProblem: "BOUNCED" });
     await watch();
     expect(provider.requests).toHaveLength(1);
     later(MINUTE);
@@ -284,7 +430,7 @@ describe("exactly one email", () => {
     expect(provider.requests[1]).toEqual(provider.requests[0]);
     later(MINUTE);
     await watch();
-    expect(subjects()).toEqual(["A&A MOTOR PDX: a lead didn't reach DealerCenter", "A&A MOTOR PDX: a reply didn't reach a shopper"]);
+    expect(subjects()).toEqual(["A&A MOTOR PDX: a lead didn't reach DealerCenter", "A&A MOTOR PDX: an alert didn't reach the dealer"]);
   });
 
   test("one that is given up is told again in a new email", async () => {
@@ -314,10 +460,106 @@ test("a check that fails sends nothing, says so and logs only a code", async () 
   expect(await prisma.notice.count()).toBe(0);
 });
 
+test("a dealer whose data can't be read doesn't keep the others' troubles from the owner, and nothing of it is called over", async () => {
+  await allWell();
+  later(MINUTE);
+  await imported(false);
+  await watch({ jobs: false });
+  later(2 * HOUR);
+  await allWell();
+  await jobRan("purge-pii", ago(30 * HOUR));
+  vi.spyOn(prisma.lead, "count").mockRejectedValue(Object.assign(new Error("leaky"), { code: "P1001" }));
+  const output = await consoleOf(async () => expect(await checkForTrouble()).toBe(false));
+  expect(output).toContain("P1001");
+  expect(output).not.toContain("leaky");
+  await sendDueNotices();
+  expect(provider.delivered).toHaveLength(2);
+  expect(last().text).toMatch(/deletes old/);
+  expect(last().text).not.toMatch(/OVER/);
+});
+
+test("the owner's email goes out before those to dealers, however long these have been waiting", async () => {
+  const row = { dealerSlug: SLUG, kind: "HELD" as const, subject: "s", text: "t", lastTriedAt: ago(HOUR), nextAttemptAt: ago(HOUR) };
+  await prisma.notice.createMany({ data: [row, row] });
+  await failLead();
+  vi.stubEnv("EMAIL_TRANSPORT", "file");
+  vi.stubEnv("PLACEHOLDER_EMAIL", "dealer@example.com");
+  await watch();
+  expect(provider.requests.map(({ to }) => to[0])).toEqual(["sam@owner.example.com", "dealer@example.com", "dealer@example.com"]);
+});
+
+describe("when the owner's own alerts don't arrive", () => {
+  const report = async (type: string, emailId: string) => noteProblem(readReport(Buffer.from(JSON.stringify(event(type, emailId))))!);
+  const idOfLast = () => `id-${last().idempotencyKey}`;
+
+  test.each([["email.bounced", /came back/], ["email.suppressed", /came back/], ["email.complained", /spam/], ["email.failed", /couldn't be sent/]])(
+    "%s: the owner's page says so, and what to do, until a later one went out", async (type, words) => {
+      await failLead();
+      await watch();
+      expect(await page()).not.toContain("Your alerts don't arrive");
+      await consoleOf(() => report(type, idOfLast()));
+      expect(await page()).toContain("Your alerts don't arrive");
+      expect(await page()).toMatch(words);
+      expect(await page()).toContain("at least one address");
+      if (type !== "email.failed") expect(await page()).toContain("Suppressions");
+      expect(provider.requests).toHaveLength(1);
+      await failLead({ adfProblem: null, alertProblem: "BOUNCED" });
+      later(MINUTE);
+      await watch();
+      expect(provider.delivered).toHaveLength(2);
+      expect(await page()).not.toContain("Your alerts don't arrive");
+    },
+  );
+
+  test("one that was given up shows too", async () => {
+    await failLead();
+    provider.before = () => {
+      throw new EmailFailure("resend_422");
+    };
+    await consoleOf(async () => {
+      for (let i = 0; i < 90 && provider.requests.length < 6; i++) {
+        await watch();
+        later(5 * MINUTE);
+      }
+      await watch();
+    });
+    expect(await page()).toContain("Your alerts don't arrive");
+    expect(await page()).toMatch(/couldn't be sent/);
+  });
+
+  test("an email to a dealer that came back shows in the dealer's row and on its page", async () => {
+    await prisma.notice.create({ data: { dealerSlug: SLUG, kind: "HELD", subject: "s", text: "t", lastTriedAt: new Date(), sentAt: new Date(), emailId: "n-1" } });
+    await allWell();
+    expect(await page()).not.toContain("Emails to them fail");
+    await consoleOf(() => report("email.bounced", "n-1"));
+    expect(await page()).toContain("Emails to them fail");
+    expect(await page()).toContain("1 dealer needs attention");
+    const dealerPage = async () => inspect(await DealerPage({ params: Promise.resolve({ slug: SLUG }), searchParams: Promise.resolve({}) }), { depth: null }).replace(/\s+/g, " ");
+    expect(await dealerPage()).toContain("Suppressions");
+    expect(await watch()).toBe(0); // no loop
+  });
+});
+
+describe("reports about emails", () => {
+  beforeEach(() => {
+    vi.stubEnv("NODE_ENV", "production");
+  });
+  test.each([undefined, "", "whsec_c2hvcnQ="])("with the secret %j the owner's page says in production that nobody hears of lost emails", async (secret) => {
+    await allWell();
+    vi.stubEnv("RESEND_WEBHOOK_SECRET", secret as string);
+    expect(await page()).toContain("RESEND_WEBHOOK_SECRET");
+    vi.stubEnv("RESEND_WEBHOOK_SECRET", WEBHOOK_SECRET);
+    expect(await page()).not.toContain("RESEND_WEBHOOK_SECRET");
+    vi.stubEnv("RESEND_WEBHOOK_SECRET", secret as string);
+    vi.stubEnv("NODE_ENV", "test");
+    expect(await page()).not.toContain("RESEND_WEBHOOK_SECRET");
+  });
+});
+
 describe("without an address", () => {
-  const page = async () => inspect(await AdminPage(), { depth: null }).replace(/\s+/g, " ");
   test.each(["", "TODO", " , "])("%j: nothing is sent, and in production the owner's page says that nobody is alerted", async (address) => {
     vi.stubEnv("OWNER_ALERT_EMAIL", address);
+    await allWell();
     await failLead();
     expect(await watch()).toBe(0);
     expect(await prisma.notice.count()).toBe(0);

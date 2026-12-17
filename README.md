@@ -97,23 +97,41 @@ in DealerCenter.
 `email.suppressed` and `email.complained`, and put its signing secret in `RESEND_WEBHOOK_SECRET`. Without the secret
 the address refuses everything, and an email that came back looks as if it had arrived. The lead then says
 "Didn't arrive" or "Marked as spam" with what to do, and the dealer gets an email if it was the reply or the lead for
-DealerCenter. If one of those notices comes back itself, only the log says so: `Notice didn't arrive`.
+DealerCenter. In production `/admin` warns when the secret is missing or unusable, and when reports were refused in the
+last 24 hours because their signature was wrong. Strangers can cause that too, so it sends no email.
+
+After a permanent bounce or a spam complaint Resend sends nothing more to that address, for any dealer, until somebody
+removes it from **Suppressions** in the Resend account. Correct the cause first, or it comes back.
 
 **Emails to the owner.** `OWNER_ALERT_EMAIL` takes one address or several with commas. They get an email when a
-trouble starts, once a day while it lasts, and when it is over. After an email about a trouble the next one about it
+trouble starts, once a day while it lasts, and when it ends. After an email about a trouble the next one about it
 waits at least an hour, and news about several goes into one email. A trouble is whatever makes a dealer "need
-attention" on `/admin` (`src/watch/attention.ts`), except held leads, which the dealer hears about, and a scheduled
-job that has stopped. An email that failed, came back or was marked as spam counts for 24 hours after that; refused forms
-count from 20, added up over this hour on the clock and the one before. Without an address nobody is told, and
-in production `/admin` says so.
+attention" on `/admin` (`src/watch/attention.ts`), except held leads, which the dealer hears about, and emails to the
+dealer that fail. So is a scheduled job that has stopped.
 
-**Jobs.** Each scheduled job notes its last success in `JobRun`. It counts as stopped after 5 minutes (retries),
-3.5 hours (import) or 26 hours (purge) without one. The retry job looks for trouble every minute; the other two do
-it before their own work, because a dead retry job can't report itself.
+- Failed emails of the last 24 hours count from the first for DealerCenter and the dealer's alerts, and from 3 replies.
+- If a trouble has at least 3 leads or forms, and three times as many as the last email said, one more email goes out.
+- Failed emails are over once a later one of the same kind was sent and no problem with it was reported for an hour.
+  Without one, the last email after 24 hours says that we can't tell whether it is fixed.
+- Refused forms count from 20 within an hour. They are counted by ten minutes.
 
-**Health.** `GET /api/health` on the platform host is for an outside monitor: 200 if the database answers and the retry
-job worked in the last 5 minutes, otherwise 503, and nothing else. The answer may be 5 seconds old. If Resend itself
-fails, no email can say so, and this address doesn't notice it either.
+**When these emails fail themselves.** No email tells about that, or there would be a loop. `/admin` warns while the
+latest one to the owner, or to a dealer, came back, was marked as spam, was given up or has been waiting for more than
+15 minutes. Without `OWNER_ALERT_EMAIL` nobody is told of anything, and in production `/admin` says so.
+
+**Jobs.** Each scheduled job notes its successes in `JobRun`. It counts as stopped after 5 minutes (retries),
+3.5 hours (import) or 26 hours (purge) without one; a long run of the retry job that still gets ahead has up to 10
+minutes. A job that has never run counts from the first success of any job. The retry job looks for trouble every
+minute; the other two do it before their own work, because a dead retry job can't report itself.
+
+**Health.** `GET /api/health` on the platform host is for an outside monitor: 200 if the database answers, the retry
+job works and the owner's alerts arrive, otherwise 503, and nothing else. A failed alert counts for 24 hours at most, or
+until a later one went out. The answer may be 5 seconds old. Set up such a monitor: when email itself is down, nothing
+else can tell you.
+
+**Deploying while emails are pending.** An email that failed is sent again under the same key, and Resend refuses a key
+whose email has changed. So before a deployment that changes senders, recipients, subjects or the tags of emails, wait
+until `/admin` shows 0 under "Not finished", or those emails can be given up.
 
 ### Reading emails locally
 

@@ -168,12 +168,12 @@ describe("what needs attention", () => {
   });
 
   test("steps that failed within 24 hours; older ones only count for 30 days", async () => {
-    await makeLead({ createdAt: before(3 * DAY), replyProblem: "BOUNCED", failedAt: before(24.1 * HOUR) });
+    await makeLead({ createdAt: before(3 * DAY), replyProblem: "BOUNCED", replyFailedAt: before(24.1 * HOUR) });
     expect(await ours()).toMatchObject({ failedSteps: 1, newFailedSteps: 0 });
     expect(await headline()).toContain("running fine");
     // A late report about an old email.
-    await makeLead({ createdAt: before(2 * DAY), adfProblem: "BOUNCED", failedAt: before(HOUR) });
-    await makeLead({ dealerSlug: "other", adfStatus: "FAILED", failedAt: before(HOUR) });
+    await makeLead({ createdAt: before(2 * DAY), adfProblem: "BOUNCED", adfFailedAt: before(HOUR) });
+    await makeLead({ dealerSlug: "other", adfStatus: "FAILED", adfFailedAt: before(HOUR) });
     expect(await ours()).toMatchObject({ failedSteps: 2, newFailedSteps: 1, lateLeads: 0 });
     expect(await headline()).toContain("attention");
   });
@@ -182,11 +182,11 @@ describe("what needs attention", () => {
     const hour = (ago: number) => new Date(Math.floor((Date.now() - ago) / HOUR) * HOUR);
     await prisma.refusedForms.createMany({
       data: [
-        { dealerSlug: "aamotorpdx", hour: hour(0), rule: "DEALER_HOUR", forms: 400 },
-        { dealerSlug: "aamotorpdx", hour: hour(0), rule: "SAME_EMAIL", forms: 2 },
-        { dealerSlug: "aamotorpdx", hour: hour(23 * HOUR), rule: "BUSY", forms: 30 },
-        { dealerSlug: "aamotorpdx", hour: hour(25 * HOUR), rule: "BUSY", forms: 1000 },
-        { dealerSlug: "other", hour: hour(0), rule: "BUSY", forms: 5000 },
+        { dealerSlug: "aamotorpdx", startsAt: hour(0), rule: "DEALER_HOUR", forms: 400 },
+        { dealerSlug: "aamotorpdx", startsAt: hour(0), rule: "SAME_EMAIL", forms: 2 },
+        { dealerSlug: "aamotorpdx", startsAt: hour(23 * HOUR), rule: "BUSY", forms: 30 },
+        { dealerSlug: "aamotorpdx", startsAt: hour(25 * HOUR), rule: "BUSY", forms: 1000 },
+        { dealerSlug: "other", startsAt: hour(0), rule: "BUSY", forms: 5000 },
       ],
     });
     expect((await ours()).refusedForms).toBe(432);
@@ -254,6 +254,15 @@ describe("step states", () => {
     const back = lead(9000, 9, { replyProblem: "BOUNCED" });
     expect(stepStates({ ...back, phone: "503-555-0147" }, NOW)[0].detail).toMatch(/Please call them instead/);
     expect(stepStates({ ...back, phone: null }, NOW)[0].detail).not.toMatch(/call/i);
+  });
+  test("an alert that came back: whoever runs the website should hear of it, and with several addresses it may be only one", () => {
+    const back = lead(9000, 9, { alertProblem: "BOUNCED" });
+    const detail = (addresses?: number) => stepStates(back, NOW, addresses)[2].detail;
+    expect(detail()).toMatch(/company that runs this website/);
+    expect(detail()).not.toMatch(/at least one/);
+    expect(detail(2)).toMatch(/at least one address/);
+    // Nothing is blocked after these.
+    for (const alertProblem of ["BOUNCED_OTHER", "FAILED"] as const) expect(stepStates({ ...back, alertProblem }, NOW)[2].detail).not.toMatch(/unblock/);
   });
   test("a reply marked as spam isn't called lost", () => {
     const spam = stepStates(lead(9000, 9, { replyProblem: "COMPLAINED" }), NOW)[0];

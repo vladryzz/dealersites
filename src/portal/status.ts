@@ -24,6 +24,10 @@ const NORMAL_MS = 60_000;
 const BACK = { tone: "failed", label: "Didn't arrive" } as const;
 const SPAM = { tone: "failed", label: "Marked as spam" } as const;
 
+/** After these the email provider blocks the address, and only the owner can lift that. */
+const BLOCKS: (DeliveryProblem | null)[] = ["BOUNCED", "SUPPRESSED", "COMPLAINED"];
+const TELL_US = " Then tell the company that runs this website: until it unblocks the address, no alert gets there.";
+
 /** A reply that was sent, but then the email provider reported a problem with it. */
 function replyProblemState(problem: DeliveryProblem, phone: string | null | undefined): Omit<StepState, "name"> {
   if (problem === "COMPLAINED") {
@@ -35,6 +39,10 @@ function replyProblemState(problem: DeliveryProblem, phone: string | null | unde
   const todo = phone
     ? "Please call them instead."
     : "They gave no phone number. If you see a typing mistake in the address, write to the right one.";
+  if (problem === "BOUNCED_OTHER") {
+    const now = phone ? "Please call them instead." : "They gave no phone number. Please write to them yourself: by now it may arrive.";
+    return { ...BACK, detail: `Our reply came back: their mailbox didn't take it, maybe only for now. ${now}` };
+  }
   return { ...BACK, detail: `Our reply came back: their email address doesn't work, or their mailbox refused it. ${todo}` };
 }
 
@@ -69,8 +77,8 @@ function emailState({ status, isUnclear, problem }: EmailOutcome, isNew: boolean
     : { tone: "late", label: "Trying again", detail: "It didn't work the first time. We are still trying." };
 }
 
-/** What happened to a lead, in the order of the table's columns. */
-export function stepStates(lead: StepLead, now = new Date()): StepState[] {
+/** What happened to a lead, in the order of the table's columns. `alertAddresses`: how many the alert goes to. */
+export function stepStates(lead: StepLead, now = new Date(), alertAddresses = 1): StepState[] {
   if (lead.heldReason) {
     const detail = "Nothing is sent for a held lead.";
     return [
@@ -79,6 +87,8 @@ export function stepStates(lead: StepLead, now = new Date()): StepState[] {
       { name: "Alert email", tone: "none", label: "Not sent", detail },
     ];
   }
+  const atLeastOne = (preposition: string) => (alertAddresses > 1 ? ` ${preposition} at least one address` : "");
+  const tellUs = BLOCKS.includes(lead.alertProblem) ? TELL_US : "";
   const isNew = now.getTime() - lead.createdAt.getTime() < NORMAL_MS;
   return [
     { name: "Reply to the shopper", ...replyState(lead, isNew) },
@@ -98,8 +108,8 @@ export function stepStates(lead: StepLead, now = new Date()): StepState[] {
         sent: "Sent to the dealership's alert address.",
         notSent: "The dealership got no email about this lead. Make sure that somebody answers the shopper.",
         maybe: "The dealership may have got no email about this lead. Make sure that somebody answers the shopper.",
-        back: "The email about this lead came back. Make sure that somebody answers the shopper, and that the alert address is right.",
-        spam: "The email about this lead was marked as spam. Look in the spam folder, and mark our emails as not spam.",
+        back: `The email about this lead came back${atLeastOne("from")}. Make sure that somebody answers the shopper, and that the alert address is right.${tellUs}`,
+        spam: `The email about this lead was marked as spam${atLeastOne("at")}. Look in the spam folder, and mark our emails as not spam.${tellUs}`,
       }),
     },
   ];

@@ -335,7 +335,7 @@ test("public pages don't exist on the platform host, nor private ones on a deale
 
 test("the owner sees what needs attention, and every lead", async ({ page }) => {
   await makeLead({ adfStatus: "FAILED" });
-  await makeLead({ replyStatus: "FAILED", replySentAt: null, firstName: "Waiting", lastName: "Shopper" });
+  await makeLead({ replyStatus: "FAILED", replySentAt: null, firstName: "Waiting", lastName: "Shopper", adfStatus: "FAILED", replyFailedAt: new Date(), adfFailedAt: new Date() });
   await signIn(page, OWNER);
   await expect(page.getByRole("heading", { level: 1, name: "1 dealer needs attention" })).toBeVisible();
   const row = page.getByRole("row", { name: /A&A MOTOR PDX/ });
@@ -391,7 +391,7 @@ test("the health address and the owner's page say when the retry job is dead, an
   await expect.poll(health, { timeout: 15_000 }).toBe(503);
   for (const host of [SITE, "http://unknown.localhost:3100"]) expect(await health(host)).toBe(404);
   await signIn(page, OWNER);
-  await expect(page.getByRole("heading", { level: 1, name: "A scheduled job needs attention" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "1 thing for all dealers needs attention" })).toBeVisible();
   await expect(page.getByText("The job that sends unfinished emails has stopped.")).toBeVisible();
   for (const width of [1440, 1024, 375]) {
     await page.setViewportSize({ width, height: 900 });
@@ -403,7 +403,7 @@ test("the health address and the owner's page say when the retry job is dead, an
   await page.reload();
   await expect(page.getByRole("heading", { level: 1, name: "All dealers are running fine" })).toBeVisible();
 
-  await makeLead({ adfProblem: "BOUNCED", failedAt: new Date() });
+  await makeLead({ adfProblem: "BOUNCED", adfFailedAt: new Date() });
   await job();
   await job();
   const alert = await readNotice("OWNER");

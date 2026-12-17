@@ -1,19 +1,33 @@
 import { allDealers, type DealerConfig } from "@/dealers";
+import type { StepName } from "@/leads/delivery";
 import type { Attention, ImportState } from "./attention";
-import type { JobName, StoppedJob } from "./jobs";
+import type { JobName, JobState } from "./jobs";
+import { UNBLOCK } from "./undelivered";
 
 // What the owner is told about, in words for somebody who isn't a programmer. Never anything about a shopper.
 
 type DealerTrouble = "late" | "reply" | "adf" | "alert" | "import" | "deletions" | "refused";
 
 /** One thing that is wrong now. `key` stays the same for as long as it goes on. */
-export type Trouble = { key: string; since: Date; words: TroubleWords };
+export type Trouble = {
+  key: string;
+  since: Date;
+  /** How many leads or forms it is about, if it is about some. */
+  count: number | null;
+  words: TroubleWords;
+};
 type TroubleWords = {
   /** For the subject, after the dealer's name. */
   short: string;
   what: string;
   todo: string;
 };
+
+/**
+ * From how many failed emails within 24 hours the owner is told. One or two replies are mostly mistyped
+ * addresses, and the dealer is told about each one anyway.
+ */
+const TOLD_FROM: Record<StepName, number> = { reply: 3, adf: 1, alert: 1 };
 
 /** "1 lead", "3 leads". */
 const many = (count: number, one: string, more = `${one}s`) => (count === 1 ? `1 ${one}` : `${count.toLocaleString("en-US")} ${more}`);
@@ -33,89 +47,106 @@ const IMPORT_WORDS: Record<Exclude<ImportState, "ok">, TroubleWords> = {
   never: { short: "no inventory import has run", what: "No inventory import has run yet, so the website has no cars from DealerCenter.", todo: CHECK_JOBS },
 };
 
-/** What is wrong with one dealer. Held leads need attention too, but the dealer has an email for those. */
-export function dealerTroubles({ slug }: DealerConfig, attention: Attention, now: Date): Trouble[] {
+/**
+ * What is wrong with one dealer. Held leads need attention too, but the dealer has an email for those. Nothing
+ * about imports that are missing because their job has stopped or hasn't run yet: that is one trouble for all.
+ */
+export function dealerTroubles(dealer: DealerConfig, attention: Attention, importJob: JobState["state"], now: Date): Trouble[] {
   const { newFailures, lateLeads, importState, overdueDeletions, manyRefusals } = attention;
   const troubles: Trouble[] = [];
-  const add = (kind: DealerTrouble, since: Date | null, words: TroubleWords) => troubles.push({ key: `${slug}:${kind}`, since: since ?? now, words });
+  const add = (kind: DealerTrouble, since: Date | null, count: number | null, words: TroubleWords) =>
+    troubles.push({ key: `${dealer.slug}:${kind}`, since: since ?? now, count, words });
+  const isTold = (step: StepName) => newFailures[step].count >= TOLD_FROM[step] && !newFailures[step].worksAgain;
 
   const DAY = "in the last 24 hours";
   if (lateLeads > 0) {
-    add("late", attention.lateSince, {
+    add("late", attention.lateSince, lateLeads, {
       short: "emails are stuck",
       what: `${many(lateLeads, "lead has", "leads have")} an email that still hasn't gone out 3 minutes after the form was sent.`,
       todo: "We keep trying for about two hours. If this goes on, check that Resend is working and that your account there is in order.",
     });
   }
   const { reply, adf, alert } = newFailures;
-  if (reply.count > 0) {
-    add("reply", reply.since, {
+  if (isTold("reply")) {
+    add("reply", reply.since, reply.count, {
       short: reply.count === 1 ? "a reply didn't reach a shopper" : "replies didn't reach shoppers",
       what: `${many(reply.count, "reply", "replies")} to ${reply.count === 1 ? "a shopper" : "shoppers"} didn't arrive or ${reply.count === 1 ? "was" : "were"} marked as spam ${DAY}.`,
-      todo: "The dealer is asked to contact these shoppers. One is usually a mistyped address. If there are more, look at the emails in your Resend account.",
+      todo: "The dealer is asked to contact these shoppers. Open the emails in your Resend account: they say why each one failed. If an address is right but blocked, remove it under Suppressions there.",
     });
   }
-  if (adf.count > 0) {
-    add("adf", adf.since, {
+  if (isTold("adf")) {
+    add("adf", adf.since, adf.count, {
       short: adf.count === 1 ? "a lead didn't reach DealerCenter" : "leads didn't reach DealerCenter",
       what: `${many(adf.count, "lead")} didn't reach DealerCenter or ${adf.count === 1 ? "was" : "were"} marked as spam there ${DAY}.`,
-      todo: "Ask DealerCenter whether the address for this dealer's leads is right. The dealer is asked to enter these leads by hand.",
+      todo: `Ask DealerCenter whether the address for this dealer's leads is right. Then ${UNBLOCK} The dealer is asked to enter these leads by hand.`,
     });
   }
-  if (alert.count > 0) {
-    add("alert", alert.since, {
+  if (isTold("alert")) {
+    add("alert", alert.since, alert.count, {
       short: alert.count === 1 ? "an alert didn't reach the dealer" : "alerts didn't reach the dealer",
-      what: `${many(alert.count, "alert email")} to the dealer didn't arrive or ${alert.count === 1 ? "was" : "were"} marked as spam ${DAY}.`,
-      todo: "Call the dealer: they may not know about these leads. Then check the address for their alerts.",
+      what: `${many(alert.count, "alert email")} to the dealer didn't arrive${dealer.notifyEmails.length > 1 ? " at at least one address" : ""} or ${alert.count === 1 ? "was" : "were"} marked as spam ${DAY}.`,
+      todo: `Call the dealer: they may not know about these leads. Check the address for their alerts. Then ${UNBLOCK}`,
     });
   }
-  if (importState !== "ok") {
-    add("import", attention.lastGoodImport, IMPORT_WORDS[importState]);
+  if (importState !== "ok" && !isForImportJob(importState, importJob)) {
+    add("import", attention.lastGoodImport, null, IMPORT_WORDS[importState]);
   }
   if (overdueDeletions > 0) {
-    add("deletions", null, {
+    add("deletions", null, overdueDeletions, {
       short: "old credit applications aren't deleted",
       what: `${many(overdueDeletions, "credit application or ID scan", "credit applications or ID scans")} should have been deleted by now. Nobody can open them any more, but the website promises that they are gone.`,
       todo: "Ask whoever looks after the website to check the daily clean-up and the storage for ID scans.",
     });
   }
   if (manyRefusals) {
-    add("refused", manyRefusals.since, {
+    add("refused", manyRefusals.since, manyRefusals.count, {
       short: "many forms are being refused",
-      what: `${many(manyRefusals.count, "form")} were refused within about an hour. Nothing of a refused form is saved.`,
+      what: `${many(manyRefusals.count, "form")} were refused within an hour. Nothing of a refused form is saved.`,
       todo: "Somebody may be flooding the website. Real shoppers who are refused are asked to call, so let the dealer know.",
     });
   }
   return troubles;
 }
 
-export const JOB_WORDS: Record<JobName, TroubleWords> = {
+/** Whether a missing import is only what follows from its job not running. */
+export const isForImportJob = (importState: ImportState, importJob: JobState["state"]) =>
+  (importState === "overdue" && importJob === "stopped") || (importState === "never" && importJob !== "ok");
+
+/** `name`: in the middle of a sentence. */
+export const JOB_WORDS: Record<JobName, TroubleWords & { name: string }> = {
   "retry-leads": {
+    name: "unfinished emails",
     short: "unfinished emails aren't sent",
     what: "The job that sends unfinished emails has stopped. It should run every minute. New leads still get their first try, but an email that fails isn't tried again.",
     todo: CHECK_JOBS,
   },
   "import-inventory": {
+    name: "the inventory import",
     short: "cars aren't updated",
     what: "The job that loads the cars from DealerCenter has stopped. It should run every 3 hours. The websites keep showing the cars they have.",
     todo: CHECK_JOBS,
   },
   "purge-pii": {
+    name: "the daily clean-up",
     short: "the daily clean-up has stopped",
     what: "The job that deletes old credit applications and ID scans hasn't finished its work. It should do so once a day.",
     todo: CHECK_JOBS,
   },
 };
 
-export const jobTroubles = (stopped: StoppedJob[], now: Date): Trouble[] =>
-  stopped.map(({ name, lastSuccess }) => ({ key: `jobs:${name}`, since: lastSuccess ?? now, words: JOB_WORDS[name] }));
+export const jobTroubles = (jobs: JobState[], now: Date): Trouble[] =>
+  jobs
+    .filter(({ state }) => state === "stopped")
+    .map(({ name, since }) => ({ key: `jobs:${name}`, since: since ?? now, count: null, words: JOB_WORDS[name] }));
 
-/** How it is told that one is over. Only what we know: a failed email isn't repaired, there are just no new ones. */
-const OVER: Record<DealerTrouble | JobName, { short: string; what: string }> = {
+/** How a trouble ended. "unknown" and "given-up": it doesn't go on, but nobody should think that all is well. */
+export type Ending = { how: "over" | "unknown" | "given-up"; short: string; what: string };
+
+const OVER: Record<DealerTrouble | JobName, Omit<Ending, "how">> = {
   late: { short: "emails go out again", what: "No email is stuck any more." },
-  reply: { short: "replies arrive again", what: "No reply to a shopper has failed in the last 24 hours." },
-  adf: { short: "leads reach DealerCenter again", what: "No lead has failed to reach DealerCenter in the last 24 hours." },
-  alert: { short: "alerts reach the dealer again", what: "No alert to the dealer has failed in the last 24 hours." },
+  reply: { short: "replies go out again", what: "A later reply to a shopper went out, and no problem with it was reported for an hour." },
+  adf: { short: "leads reach DealerCenter again", what: "A later lead went to DealerCenter, and no problem with it was reported for an hour." },
+  alert: { short: "alerts reach the dealer again", what: "A later alert went to the dealer, and no problem with it was reported for an hour." },
   import: { short: "the inventory import works again", what: "The inventory import works again." },
   deletions: { short: "old credit applications are deleted", what: "Everything that should have been deleted is gone." },
   refused: { short: "hardly any forms are refused now", what: "Fewer than 20 forms were refused in the last hour." },
@@ -123,9 +154,31 @@ const OVER: Record<DealerTrouble | JobName, { short: string; what: string }> = {
   "import-inventory": { short: "cars are updated again", what: "The job that loads the cars from DealerCenter works again." },
   "purge-pii": { short: "the daily clean-up works again", what: "The job that deletes old credit applications and ID scans works again." },
 };
+const STEP_NOUNS: Record<StepName, string> = { reply: "reply to a shopper", adf: "lead for DealerCenter", alert: "alert to the dealer" };
 
-/** Null for one that this version doesn't know any more. */
-export const overWords = (key: string) => OVER[key.slice(key.indexOf(":") + 1) as keyof typeof OVER] ?? null;
+/** In words only what we know. `attention` is the dealer's, null for a job or a dealer who left. `givenUp`: emails given up since the trouble began. */
+export function endingOf(key: string, attention: Attention | null, givenUp: number): Ending {
+  const kind = key.slice(key.indexOf(":") + 1);
+  if (kind === "late" && givenUp > 0) {
+    return {
+      how: "given-up",
+      short: givenUp === 1 ? "a stuck email was never sent" : "stuck emails were never sent",
+      what: `We gave up on ${many(givenUp, "email")} after trying for about two hours. Open the dealer on the page below: the list of leads shows which. Make sure that somebody answers these shoppers.`,
+    };
+  }
+  if ((kind === "reply" || kind === "adf" || kind === "alert") && !attention?.newFailures[kind].worksAgain) {
+    const count = attention?.newFailures[kind].count ?? 0;
+    return {
+      how: "unknown",
+      short: "no new failures, but maybe not fixed",
+      what:
+        `${count === 0 ? "There were no new failures" : `There were only ${many(count, "failure")}`} in the last 24 hours, but we can't tell whether it is fixed: ` +
+        `no later ${STEP_NOUNS[kind]} has gone out without a problem yet.`,
+    };
+  }
+  // This version may not know an old one any more.
+  return { how: "over", ...(OVER[kind as keyof typeof OVER] ?? { short: "a problem", what: "This is over." }) };
+}
 
 /** The dealer that a trouble is about. Undefined for the jobs, which work for all of them. */
 export const dealerOf = (key: string): DealerConfig | undefined => allDealers().find(({ slug }) => key.startsWith(`${slug}:`));

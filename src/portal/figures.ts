@@ -2,7 +2,9 @@ import { prisma } from "@/db/client";
 import { allDealers, type DealerConfig } from "@/dealers";
 import { failedSteps } from "@/leads/delivery";
 import { attentionOf } from "@/watch/attention";
+import { jobStates, type JobState } from "@/watch/jobs";
 import { dealerTroubles } from "@/watch/troubles";
+import { undelivered } from "@/watch/undelivered";
 import type { StepLead } from "./status";
 
 /** Every shopper is promised a reply this soon. */
@@ -34,7 +36,7 @@ export function leadFigures(all: StepLead[], now: Date) {
   };
 }
 
-async function overviewOf(dealer: DealerConfig, now: Date) {
+async function overviewOf(dealer: DealerConfig, importJob: JobState["state"], now: Date) {
   const leads = await prisma.lead.findMany({
     where: { dealerSlug: dealer.slug, createdAt: { gt: new Date(now.getTime() - FIGURE_DAYS * DAY_MS) } },
     select: {
@@ -43,21 +45,24 @@ async function overviewOf(dealer: DealerConfig, now: Date) {
     },
   });
   const attention = await attentionOf(dealer, now);
+  const noticeProblem = await undelivered({ dealerSlug: dealer.slug }, now);
   return {
     dealer,
     ...leadFigures(leads, now),
     ...attention,
-    /** The owner gets an email about the troubles. Held leads are the dealer's to look at. */
-    needsAttention: attention.newHeldLeads > 0 || dealerTroubles(dealer, attention, now).length > 0,
+    noticeProblem,
+    /** The owner gets an email about the troubles. Held leads are the dealer's to look at, and emails about our emails could go on forever. */
+    needsAttention: attention.newHeldLeads > 0 || noticeProblem !== null || dealerTroubles(dealer, attention, importJob, now).length > 0,
   };
 }
 
 export type DealerOverview = Awaited<ReturnType<typeof overviewOf>>;
 
 /** For the owner only: every dealer with the figures of the last FIGURE_DAYS days. */
-export async function dealerOverview(now = new Date()): Promise<DealerOverview[]> {
+export async function dealerOverview(now = new Date(), jobs?: JobState[]): Promise<DealerOverview[]> {
+  const importJob = (jobs ?? (await jobStates(now))).find(({ name }) => name === "import-inventory")!.state;
   const overviews: DealerOverview[] = [];
-  for (const dealer of allDealers()) overviews.push(await overviewOf(dealer, now));
+  for (const dealer of allDealers()) overviews.push(await overviewOf(dealer, importJob, now));
   return overviews;
 }
 

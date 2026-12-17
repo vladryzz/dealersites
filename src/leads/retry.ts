@@ -7,8 +7,8 @@ export const LEADS_PER_RUN = 6;
 /** A younger lead belongs to the run that starts right after its form was sent. */
 const FIRST_RUN_MS = 45_000;
 
-/** Processes the leads that are due, oldest due first. Returns how many it took on. */
-export async function retryDueLeads(): Promise<number> {
+/** Processes the leads that are due, oldest due first. Returns how many it took on. Says after each that it is done with it. */
+export async function retryDueLeads(onProgress: () => Promise<void> = async () => {}): Promise<number> {
   const now = new Date();
   await closeInterrupted(now);
   const due = await prisma.lead.findMany({
@@ -23,7 +23,10 @@ export async function retryDueLeads(): Promise<number> {
     select: { id: true },
   });
   // processLead never throws, so one lead can't stop the others.
-  for (const { id } of due) await processLead(id);
+  for (const { id } of due) {
+    await processLead(id);
+    await onProgress();
+  }
   return due.length;
 }
 
@@ -34,12 +37,12 @@ async function closeInterrupted(now: Date): Promise<void> {
     // While the texts still say which emails may have arrived.
     prisma.lead.updateMany({ where: { ...dead, adfStatus: { not: "SENT" }, adfText: { not: null } }, data: { adfUnclear: true } }),
     prisma.lead.updateMany({ where: { ...dead, dealerAlertStatus: { not: "SENT" }, alertText: { not: null } }, data: { alertUnclear: true } }),
-    ...STEPS.map(({ status }) =>
-      prisma.lead.updateMany({ where: { ...dead, [status]: { not: "SENT" } }, data: { [status]: "FAILED" } }),
+    ...STEPS.map(({ status, failedAt }) =>
+      prisma.lead.updateMany({ where: { ...dead, [status]: { not: "SENT" } }, data: { [status]: "FAILED", [failedAt]: now } }),
     ),
     prisma.lead.updateMany({
       where: dead,
-      data: { nextAttemptAt: null, failedAt: now, lastError: "run:interrupted", adfText: null, alertSubject: null, alertText: null },
+      data: { nextAttemptAt: null, lastError: "run:interrupted", adfText: null, alertSubject: null, alertText: null },
     }),
   ]);
   const count = results.at(-1)!.count;

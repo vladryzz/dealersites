@@ -3,7 +3,8 @@ import { isPlatformRequest } from "@/auth/platform";
 import { errorCode } from "@/credit/error-code";
 import { noteProblem } from "@/leads/bounce";
 import { sendDueNotices } from "@/leads/notice";
-import { isSigned, readReport, webhookKey } from "@/leads/webhook";
+import { isSigned, looksSigned, readBody, readReport, webhookKey } from "@/leads/webhook";
+import { isDue, noteTime } from "@/watch/last-time";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -18,8 +19,18 @@ export async function POST(request: NextRequest) {
   if (!isPlatformRequest(request)) return answer(404);
   const key = webhookKey();
   if (!key) return answer(503);
-  const body = Buffer.from(await request.arrayBuffer());
-  if (!isSigned(key, request.headers, body)) return answer(401);
+  // Anybody can call this, so what is no report costs nothing more.
+  if (!looksSigned(request.headers)) return answer(401);
+  const body = await readBody(request);
+  if (!body) return answer(413);
+  if (!isSigned(key, request.headers, body)) {
+    if (isDue("report-refused")) {
+      console.warn("Report about an email refused", { code: "bad_signature" });
+      after(() => noteTime("report-refused"));
+    }
+    return answer(401);
+  }
+  if (isDue("report-accepted")) after(() => noteTime("report-accepted"));
   const report = readReport(body);
   if (!report) return answer(200);
   try {

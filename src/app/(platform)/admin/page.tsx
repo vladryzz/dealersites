@@ -1,66 +1,112 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import type { ComponentProps } from "react";
 import { requireUser } from "@/auth/session";
 import { ImportStatus } from "@/components/portal/ImportStatus";
 import { PAGE_TITLE, Shell } from "@/components/portal/Shell";
 import { Status } from "@/components/portal/Status";
 import { BODY, CELL, CELL_LABEL, HEAD, HEAD_CELL, ROW_LINK, TABLE } from "@/components/portal/table";
+import { Warning } from "@/components/portal/Warning";
+import { webhookKey } from "@/leads/webhook";
 import { dealerOverview, FIGURE_DAYS } from "@/portal/figures";
 import { formatDuration, formatTime } from "@/portal/format";
-import { stoppedJobs } from "@/watch/jobs";
+import { jobStates, type JobState } from "@/watch/jobs";
+import { recentEvents } from "@/watch/last-time";
 import { ownerAddresses } from "@/watch/owner-address";
 import { JOB_WORDS } from "@/watch/troubles";
+import { undelivered, undeliveredWords } from "@/watch/undelivered";
 
 export const metadata: Metadata = { title: "Dealers" };
 
 const NO_DATA = <span className="text-ink-2">No data</span>;
 
-function headline(dealers: number, jobs: number): string {
-  if (dealers > 0) return `${dealers} ${dealers === 1 ? "dealer needs" : "dealers need"} attention`;
-  if (jobs > 0) return jobs === 1 ? "A scheduled job needs attention" : `${jobs} scheduled jobs need attention`;
-  return "All dealers are running fine";
+/** `forAll`: how many things are wrong that concern every dealer. `isNew`: a job has yet to run for the first time. */
+function headline(dealers: number, forAll: number, isNew: boolean): string {
+  const things = `${forAll} ${forAll === 1 ? "thing" : "things"}`;
+  if (dealers === 0 && forAll === 0) return isNew ? "Not everything has started yet" : "All dealers are running fine";
+  if (dealers === 0) return `${things} for all dealers ${forAll === 1 ? "needs" : "need"} attention`;
+  return `${dealers} ${dealers === 1 ? "dealer needs" : "dealers need"} attention${forAll > 0 ? `, and ${things} for all dealers` : ""}`;
 }
 
-/** Something that concerns every dealer, above the table. */
-const Warning = ({ label, what, todo }: { label: string; what: string; todo: string }) => (
-  <section aria-label={label} className="max-w-3xl rounded-xl border border-line bg-surface p-5 sm:p-6">
-    <Status tone="failed" label={label} />
-    <p className="mt-3 font-medium text-pretty">{what}</p>
-    <p className="mt-1 text-pretty text-ink-2">{todo}</p>
-  </section>
-);
+/** "3, 1 in last 24 h", or only the second part if that is all of them. */
+const withNew = (all: number, fresh: number) => `${all > fresh ? `${all}, ` : ""}${fresh} in last 24 h`;
+
+type Card = ComponentProps<typeof Warning>;
+
+/** What concerns every dealer, above the table. The quiet ones need nobody. */
+async function warningsFor(now: Date, jobs: JobState[], timeZone: string): Promise<{ urgent: Card[]; quiet: Card[] }> {
+  const urgent: Card[] = [];
+  const quiet: Card[] = [];
+  const time = (date: Date) => formatTime(date, timeZone, now).replace(/^(Today|Yesterday)/, (day) => day.toLowerCase());
+  const isLive = process.env.NODE_ENV === "production";
+  const owners = ownerAddresses();
+  if (isLive && owners.length === 0) {
+    urgent.push({
+      label: "Alerts are off",
+      what: "Nobody gets an email when something breaks.",
+      todo: "Ask whoever looks after the website to enter your email address as OWNER_ALERT_EMAIL.",
+    });
+  }
+  const problem = owners.length > 0 ? await undelivered("owner", now) : null;
+  if (problem) urgent.push(undeliveredWords(problem, "owner", owners.length));
+  if (isLive && !webhookKey()) {
+    urgent.push({
+      label: "Reports are off",
+      what: "We don't hear about emails that come back, so they look as if they had arrived.",
+      todo: "Ask whoever looks after the website to enter the webhook's signing secret from your Resend account as RESEND_WEBHOOK_SECRET.",
+    });
+  } else if (isLive) {
+    const events = await recentEvents(now);
+    if (events.has("report-refused")) quiet.push(events.has("report-accepted") ? STRANGER : MAYBE_WRONG_SECRET);
+  }
+  for (const { name, state, lastSuccess } of jobs) {
+    if (state !== "stopped") continue;
+    const { what, todo } = JOB_WORDS[name];
+    urgent.push({ label: "Stopped", note: lastSuccess ? `Last worked: ${time(lastSuccess)}` : "Never worked", what, todo });
+  }
+  const unborn = jobs.filter(({ state }) => state === "new").map(({ name }) => JOB_WORDS[name].name);
+  if (unborn.length > 0) {
+    quiet.push({
+      label: "Waiting for the first run",
+      tone: "waiting",
+      what: unborn.length === 1 ? "One scheduled job hasn't run yet." : "Some scheduled jobs haven't run yet.",
+      todo: `${new Intl.ListFormat("en-US").format(unborn).replace(/^./, (first) => first.toUpperCase())}. That is normal until a day after the website was set up. If this stays, ask whoever looks after the website to check the scheduled jobs in Vercel.`,
+    });
+  }
+  return { urgent, quiet };
+}
+
+const REFUSED = "In the last 24 hours we refused reports about emails because their signature was wrong.";
+const STRANGER: Card = {
+  label: "Reports refused",
+  tone: "none",
+  what: REFUSED,
+  todo: "There is nothing to do: the real reports from Resend arrive. Somebody else is trying the address, and can't do any harm.",
+};
+const MAYBE_WRONG_SECRET: Card = {
+  label: "Reports refused",
+  tone: "held",
+  what: REFUSED,
+  todo: "It can be a stranger, who can't do any harm. But no real report from Resend came in either. Ask whoever looks after the website to compare the signing secret here with the one in your Resend account.",
+};
 
 export default async function AdminPage() {
   const user = await requireUser("OWNER");
   const now = new Date();
-  const dealers = await dealerOverview(now);
-  const jobs = await stoppedJobs(now);
-  const isNobodyAlerted = process.env.NODE_ENV === "production" && ownerAddresses().length === 0;
-  const time = (date: Date) => formatTime(date, dealers[0].dealer.timeZone, now);
+  const jobs = await jobStates(now);
+  const dealers = await dealerOverview(now, jobs);
+  const { urgent, quiet } = await warningsFor(now, jobs, dealers[0].dealer.timeZone);
   const number = `${CELL} lg:text-right tabular-nums`;
   return (
     <Shell user={user}>
-      <h1 className={PAGE_TITLE}>{headline(dealers.filter(({ needsAttention }) => needsAttention).length, jobs.length)}</h1>
+      <h1 className={PAGE_TITLE}>{headline(dealers.filter(({ needsAttention }) => needsAttention).length, urgent.length, jobs.some(({ state }) => state === "new"))}</h1>
       <p className="mt-1 max-w-3xl text-pretty text-ink-2">
         Leads of the last {FIGURE_DAYS} days. “Not finished” counts leads of any age, “Refused” counts forms of the last 24 hours. “Failed steps” counts
         emails that weren&apos;t sent, came back or were marked as spam.
       </p>
-      {(isNobodyAlerted || jobs.length > 0) && (
+      {urgent.length + quiet.length > 0 && (
         <div className="mt-6 space-y-4">
-          {isNobodyAlerted && (
-            <Warning
-              label="Alerts are off"
-              what="Nobody gets an email when something breaks."
-              todo="Ask whoever looks after the website to enter your email address as OWNER_ALERT_EMAIL."
-            />
-          )}
-          {jobs.map(({ name, lastSuccess }) => (
-            <Warning
-              key={name}
-              label={lastSuccess ? `Last worked: ${time(lastSuccess).replace(/^(Today|Yesterday)/, (day) => day.toLowerCase())}` : "Never worked"}
-              {...JOB_WORDS[name]}
-            />
-          ))}
+          {[...urgent, ...quiet].map((card) => <Warning key={card.what} {...card} />)}
         </div>
       )}
       <table className={`${TABLE} mt-6`}>
@@ -81,6 +127,11 @@ export default async function AdminPage() {
             >
               <th scope="row" className={`${CELL} font-semibold max-lg:col-span-2`}>
                 <Link href={`/admin/dealers/${row.dealer.slug}`} prefetch={false} className={ROW_LINK}>{row.dealer.name}</Link>
+                {row.noticeProblem && (
+                  <span className="mt-1 block font-normal">
+                    <Status tone="failed" label={undeliveredWords(row.noticeProblem, "dealer", 1).label} />
+                  </span>
+                )}
                 {row.overdueDeletions > 0 && (
                   <span className="mt-1 block font-normal">
                     <Status tone="failed" label={`Deletions overdue: ${row.overdueDeletions}`} />
@@ -93,7 +144,7 @@ export default async function AdminPage() {
               </td>
               <td className={number}>
                 <span className={`${CELL_LABEL} block`}>Held</span>
-                {row.newHeldLeads === 0 ? row.heldLeads : <Status tone="held" label={`${row.heldLeads}, ${row.newHeldLeads} in last 24 h`} />}
+                {row.newHeldLeads === 0 ? row.heldLeads : <Status tone="held" label={withNew(row.heldLeads, row.newHeldLeads)} />}
               </td>
               <td className={number}>
                 <span className={`${CELL_LABEL} block`}>Refused</span>
@@ -112,7 +163,7 @@ export default async function AdminPage() {
               <td className={number}>
                 <span className={`${CELL_LABEL} block`}>Failed steps</span>
                 {row.newFailedSteps > 0
-                  ? <Status tone="failed" label={`${Math.max(row.failedSteps, row.newFailedSteps)}, ${row.newFailedSteps} in last 24 h`} />
+                  ? <Status tone="failed" label={withNew(row.failedSteps, row.newFailedSteps)} />
                   : row.leads === 0 ? NO_DATA : row.failedSteps}
               </td>
               <td className={number}>

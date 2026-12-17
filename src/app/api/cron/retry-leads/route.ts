@@ -5,7 +5,7 @@ import { queueHeldNotices } from "@/leads/held-notice";
 import { sendDueNotices } from "@/leads/notice";
 import { retryDueLeads } from "@/leads/retry";
 import { forgetVisitors } from "@/visitor/forget";
-import { recordSuccess } from "@/watch/jobs";
+import { noteProgress, recordSuccess } from "@/watch/jobs";
 import { checkForTrouble } from "@/watch/owner-alert";
 
 export const dynamic = "force-dynamic";
@@ -15,12 +15,13 @@ export const dynamic = "force-dynamic";
  */
 export const maxDuration = 300;
 const LAST_NOTICE_MS = 265_000;
+const onProgress = () => noteProgress("retry-leads");
 
 export async function GET(request: NextRequest) {
   if (!isCronRequest(request)) return new NextResponse("Unauthorized", { status: 401 });
   const start = Date.now();
   // The leads first: nothing else may delay them.
-  const leads = await retryDueLeads().catch((error) => {
+  const leads = await retryDueLeads(onProgress).catch((error) => {
     console.error("Leads could not be retried", { code: errorCode(error) });
     return null;
   });
@@ -29,7 +30,7 @@ export async function GET(request: NextRequest) {
   // With a check that fails nobody would hear of any trouble, so that counts as a job that doesn't work.
   const isDone = leads !== null && isChecked;
   if (isDone) await recordSuccess("retry-leads");
-  const notices = await sendDueNotices(start + LAST_NOTICE_MS);
+  const notices = await sendDueNotices(start + LAST_NOTICE_MS, onProgress);
   const visitorKeys = await forgetVisitors().catch((error) => {
     console.error("Visitors' keys could not be deleted", { code: errorCode(error) });
     return null;

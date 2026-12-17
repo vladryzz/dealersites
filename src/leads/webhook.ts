@@ -8,6 +8,8 @@ import type { DeliveryProblem } from "@/generated/prisma/client";
 /** As in Svix's own libraries: https://docs.svix.com/receiving/verifying-payloads/why */
 const TOLERANCE_MS = 5 * 60_000;
 const MIN_KEY_BYTES = 16;
+/** A report is a few kilobytes: one email with its addresses and its subject, without the text. */
+const MAX_BODY_BYTES = 256 * 1024;
 
 /** The key in RESEND_WEBHOOK_SECRET, or null if there is no usable one. */
 export function webhookKey(): Buffer | null {
@@ -15,12 +17,30 @@ export function webhookKey(): Buffer | null {
   return key.length >= MIN_KEY_BYTES ? key : null;
 }
 
+/** Whether the headers are those of a report from the last minutes. What they claim isn't proven yet. */
+export function looksSigned(headers: Headers, now = Date.now()): boolean {
+  const timestamp = headers.get("svix-timestamp") ?? "";
+  return Boolean(headers.get("svix-id") && headers.get("svix-signature")) && /^\d{1,12}$/.test(timestamp) && Math.abs(now - Number(timestamp) * 1000) <= TOLERANCE_MS;
+}
+
+/** The body, or null if it is larger than any report. Reads no further than that. */
+export async function readBody({ headers, body }: Request): Promise<Buffer | null> {
+  if (Number(headers.get("content-length")) > MAX_BODY_BYTES) return null;
+  const parts: Uint8Array[] = [];
+  let size = 0;
+  // Leaving the loop early cancels the rest.
+  for await (const part of (body ?? []) as unknown as AsyncIterable<Uint8Array>) {
+    size += part.byteLength;
+    if (size > MAX_BODY_BYTES) return null;
+    parts.push(part);
+  }
+  return Buffer.concat(parts);
+}
+
 /** Whether Resend signed exactly these bytes within the last minutes. */
 export function isSigned(key: Buffer, headers: Headers, body: Buffer, now = Date.now()): boolean {
-  const id = headers.get("svix-id");
-  const timestamp = headers.get("svix-timestamp");
-  if (!id || !timestamp || !/^\d{1,12}$/.test(timestamp) || Math.abs(now - Number(timestamp) * 1000) > TOLERANCE_MS) return false;
-  const expected = createHmac("sha256", key).update(`${id}.${timestamp}.`).update(body).digest();
+  if (!looksSigned(headers, now)) return false;
+  const expected = createHmac("sha256", key).update(`${headers.get("svix-id")}.${headers.get("svix-timestamp")}.`).update(body).digest();
   // Several while the secret is being changed.
   return (headers.get("svix-signature") ?? "").split(" ").some((entry) => {
     const [version, signature] = entry.split(",");
@@ -46,13 +66,15 @@ export type ProblemReport = {
 
 /** The little we need of an event, or null if it isn't about a problem. The rest holds addresses and subjects. */
 export function readReport(body: Buffer): ProblemReport | null {
-  let event: { type?: unknown; data?: { email_id?: unknown; tags?: { email?: unknown } | null } | null } | null;
+  let event: { type?: unknown; data?: { email_id?: unknown; tags?: { email?: unknown } | null; bounce?: { type?: unknown } | null } | null } | null;
   try {
     event = JSON.parse(body.toString("utf8"));
   } catch {
     return null;
   }
-  const problem = PROBLEMS.get(event?.type);
+  // https://resend.com/docs/dashboard/emails/email-bounces: the others are for now, or for a reason that nobody knows.
+  const isForNow = event?.type === "email.bounced" && event.data?.bounce?.type !== "Permanent";
+  const problem = isForNow ? "BOUNCED_OTHER" : PROBLEMS.get(event?.type);
   const emailId = event?.data?.email_id;
   const tag = event?.data?.tags?.email;
   if (!problem || typeof emailId !== "string" || !/^[\w/-]{1,200}$/.test(emailId)) return null;

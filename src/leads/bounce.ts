@@ -3,7 +3,7 @@ import { allDealers, type DealerConfig } from "@/dealers";
 import type { DeliveryProblem, Lead, NoticeKind } from "@/generated/prisma/client";
 import { formatMoment } from "@/portal/format";
 import { portalUrl } from "./alert";
-import { STEP_FIELDS, type StepName } from "./delivery";
+import { STEP_FIELDS, STEP_NAMES, type StepName } from "./delivery";
 import { isLeadId } from "./lead-id";
 import { newNotice } from "./notice";
 import type { ProblemReport } from "./webhook";
@@ -26,9 +26,8 @@ export async function noteProblem(report: ProblemReport): Promise<void> {
   const now = new Date();
   await prisma.$transaction(async (tx) => {
     const { count } = await tx.lead.updateMany({
-      // An email that didn't arrive is worse than one that was marked as spam.
-      where: { id: lead.id, OR: [{ [column]: null }, ...(problem === "COMPLAINED" ? [] : [{ [column]: "COMPLAINED" as const }])] },
-      data: { [column]: problem, failedAt: now },
+      where: { id: lead.id, OR: [{ [column]: null }, { [column]: { in: milderThan(problem) } }] },
+      data: { [column]: problem, [STEP_FIELDS[step].failedAt]: now },
     });
     if (count === 0 || !kind || !dealer) return;
     await tx.notice.createMany({
@@ -36,6 +35,12 @@ export async function noteProblem(report: ProblemReport): Promise<void> {
       skipDuplicates: true,
     });
   });
+}
+
+/** What a new report replaces. An email that didn't arrive is worse than one marked as spam, and worst if it never will. */
+function milderThan(problem: DeliveryProblem): DeliveryProblem[] {
+  if (problem === "COMPLAINED") return [];
+  return problem === "BOUNCED_OTHER" ? ["COMPLAINED"] : ["COMPLAINED", "BOUNCED_OTHER"];
 }
 
 /** Who is told by an email of its own. A bounced alert is for the owner, whose alerts count it (watch/troubles.ts). */
@@ -49,7 +54,7 @@ type FoundLead = Pick<Lead, keyof typeof COLUMNS>;
  * than the answer to our own request, and that answer can get lost.
  */
 async function findLead({ emailId, tag }: ProblemReport): Promise<{ lead: FoundLead; step: StepName } | null> {
-  const steps = Object.keys(STEP_FIELDS) as StepName[];
+  const steps = STEP_NAMES;
   const byId = await prisma.lead.findFirst({ where: { OR: steps.map((step) => ({ [STEP_FIELDS[step].emailId]: emailId })) }, select: COLUMNS });
   if (byId) return { lead: byId, step: steps.find((step) => byId[STEP_FIELDS[step].emailId] === emailId)! };
 
@@ -59,11 +64,16 @@ async function findLead({ emailId, tag }: ProblemReport): Promise<{ lead: FoundL
   return byTag && byTag[STEP_FIELDS[step as StepName].emailId] === null ? { lead: byTag, step: step as StepName } : null;
 }
 
-/** Only the log says it. An email about an email that bounced would start a loop. */
+/** The owner's page shows it (watch/undelivered.ts). An email about an email that bounced would start a loop. */
 async function noteNoticeProblem({ emailId, tag, problem }: ProblemReport): Promise<void> {
   const [, id] = /^[a-z]+-(\w{1,64})-notice$/.exec(tag ?? "") ?? [];
   const notice = await prisma.notice.findFirst({ where: { OR: [{ emailId }, ...(id ? [{ id }] : [])] }, select: { id: true, kind: true, dealerSlug: true } });
-  if (notice) console.error("Notice didn't arrive", { notice: notice.id, kind: notice.kind, dealer: notice.dealerSlug, code: problem.toLowerCase() });
+  if (!notice) return;
+  await prisma.notice.updateMany({
+    where: { id: notice.id, OR: [{ problem: null }, { problem: { in: milderThan(problem) } }] },
+    data: { problem, failedAt: new Date() },
+  });
+  console.error("Notice didn't arrive", { notice: notice.id, kind: notice.kind, dealer: notice.dealerSlug, code: problem.toLowerCase() });
 }
 
 /** Nothing that the shopper typed: that stays in the portal, behind the login. */
@@ -99,6 +109,13 @@ function replyWords(problem: DeliveryProblem, hasPhone: boolean) {
       subject,
       what: "Our automatic reply to a shopper could not be sent. They have not heard from us.",
       todo: hasPhone ? "Please email or call them yourself." : "Please email them yourself. They gave no phone number.",
+    };
+  }
+  if (problem === "BOUNCED_OTHER") {
+    return {
+      subject,
+      what: "Our automatic reply to a shopper came back. Their mailbox didn't take it, maybe only for now: it can be full or out of reach. They have not heard from us.",
+      todo: hasPhone ? "Please call them. The number is on the lead's page." : "They gave no phone number. Please write to them yourself: by now it may arrive.",
     };
   }
   return {

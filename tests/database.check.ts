@@ -155,7 +155,7 @@ test("of 12 jobs started at once, one writes to the dealer about held leads", as
 });
 
 test("of 12 jobs started at once, one tells the owner about a trouble", async () => {
-  await there(1, { adfProblem: "BOUNCED", failedAt: new Date() });
+  await there(1, { adfProblem: "BOUNCED", adfFailedAt: new Date() });
   const sent = await atOnce(12, async (server) => (await server.checkForTrouble(), await server.sendDueNotices()));
   expect(sent.filter((count) => count > 0)).toEqual([1]);
   expect(provider.requests.map(stepOf)).toEqual(["notice"]);

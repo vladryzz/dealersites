@@ -1,0 +1,33 @@
+import { errorCode } from "@/credit/error-code";
+import { prisma } from "@/db/client";
+
+/** A report that Resend didn't sign with our secret, and one that it did. */
+export type Event = "report-refused" | "report-accepted";
+
+/** Anybody can cause these as often as they like, so each server writes them down at most once in this time. */
+const NOTE_EVERY_MS = 60_000;
+const noted = new Map<Event, number>();
+
+/** Whether it is time to write this down again. Then the caller does. */
+export function isDue(what: Event): boolean {
+  const now = Date.now();
+  if (now - (noted.get(what) ?? -Infinity) < NOTE_EVERY_MS) return false;
+  noted.set(what, now);
+  return true;
+}
+
+/** Never throws. */
+export async function noteTime(what: Event): Promise<void> {
+  const at = new Date();
+  try {
+    await prisma.lastTime.upsert({ where: { what }, create: { what, at }, update: { at }, select: { what: true } });
+  } catch (error) {
+    console.error("Time not noted", { what, code: errorCode(error) });
+  }
+}
+
+/** Those of the last 24 hours. */
+export async function recentEvents(now: Date): Promise<Set<Event>> {
+  const rows = await prisma.lastTime.findMany({ where: { at: { gte: new Date(now.getTime() - 24 * 60 * 60_000) } } });
+  return new Set(rows.map(({ what }) => what as Event));
+}

@@ -64,7 +64,10 @@ enum RefusalRule {
 
 /// What the email provider reported about an email after it had accepted it.
 enum DeliveryProblem {
+  /// Refused for good.
   BOUNCED
+  /// It came back, but maybe not for good: the mailbox was full, for example, or no reason is known.
+  BOUNCED_OTHER
   FAILED
   SUPPRESSED
   /// It arrived, and was marked as spam.
@@ -168,8 +171,13 @@ model Lead {
   replyProblem      DeliveryProblem?
   adfProblem        DeliveryProblem?
   alertProblem      DeliveryProblem?
-  /// When a step last failed for good: it was given up, or a problem was reported.
-  failedAt          DateTime?
+  /// When each step last failed for good: it was given up, or a problem was reported.
+  replyFailedAt     DateTime?
+  adfFailedAt       DateTime?
+  alertFailedAt     DateTime?
+  /// When the provider took these two. Shows whether emails work again after one failed.
+  adfSentAt         DateTime?
+  alertSentAt       DateTime?
   /// Set when the lead is saved and never changed. Null: an ordinary lead.
   heldReason        HoldReason?
   /// The email that told, or is telling, the dealer about this held lead.
@@ -187,7 +195,9 @@ model Lead {
   @@index([dealerSlug, heldReason])
   @@index([visitorKey, createdAt])
   @@index([nextAttemptAt])
-  @@index([dealerSlug, failedAt])
+  @@index([dealerSlug, replyFailedAt])
+  @@index([dealerSlug, adfFailedAt])
+  @@index([dealerSlug, alertFailedAt])
   @@index([replyEmailId])
   @@index([adfEmailId])
   @@index([alertEmailId])
@@ -211,8 +221,12 @@ model Notice {
   /// As for a lead. Null: it was sent, or given up.
   nextAttemptAt DateTime?
   sentAt        DateTime?
-  /// The email provider's id. Problems with a notice are only logged.
+  /// The email provider's id.
   emailId       String?
+  /// What the provider reported about it. Shown to the owner, but never the reason for another email.
+  problem       DeliveryProblem?
+  /// When it was given up, or a problem was reported.
+  failedAt      DateTime?
   /// The held leads it tells about.
   leads         Lead[]     @relation("held")
   lead          Lead?      @relation("about", fields: [leadId], references: [id], onDelete: Cascade)
@@ -220,14 +234,24 @@ model Notice {
   /// One email about each step of a lead, however often a problem is reported.
   @@unique([leadId, kind])
   @@index([dealerSlug, createdAt])
+  @@index([kind, createdAt])
   @@index([nextAttemptAt])
   @@index([emailId])
 }
 
-/// When each scheduled job last did its work.
+/// When each scheduled job did its work. No row: it never has.
 model JobRun {
-  name          String   @id
-  lastSuccessAt DateTime
+  name           String    @id
+  firstSuccessAt DateTime  @default(now())
+  lastSuccessAt  DateTime
+  /// When a run was last known to get ahead, as a long one ends much later.
+  progressAt     DateTime?
+}
+
+/// When something last happened of which only the time matters (src/watch/last-time.ts).
+model LastTime {
+  what String   @id
+  at   DateTime
 }
 
 /// Something that the owner is told about by email when it starts and when it is over.
@@ -239,6 +263,9 @@ model Trouble {
   isOn     Boolean
   toldOn   Boolean   @default(false)
   toldAt   DateTime?
+  /// How many leads or forms it was about when the last email was written, and what the owner knows.
+  count    Int?
+  toldCount Int?
   /// The email that is telling the owner. Nothing changes here until that one is sent or given up.
   noticeId String?
 
@@ -248,12 +275,12 @@ model Trouble {
 /// How many forms were turned away. Nothing of them is stored.
 model RefusedForms {
   dealerSlug String
-  /// The start of the hour.
-  hour       DateTime
+  /// The start of the ten minutes in which they came.
+  startsAt   DateTime
   rule       RefusalRule
   forms      Int
 
-  @@id([dealerSlug, hour, rule])
+  @@id([dealerSlug, startsAt, rule])
 }
 
 model CreditApp {

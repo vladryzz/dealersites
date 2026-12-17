@@ -335,8 +335,7 @@ for (const [url, button] of [[CAR, "Check availability"], ["/contact", "Send mes
     expect(heldReason).toBe("HIDDEN_FIELD");
 
     const job = await request.get("/api/cron/retry-leads", { headers: { authorization: "Bearer e2e-cron-secret" } });
-    // The other one is for the owner: here no other job ever ran.
-    expect(await job.json()).toEqual({ leads: 0, notices: 2, visitorKeys: 0 });
+    expect(await job.json()).toEqual({ leads: 0, notices: 1, visitorKeys: 0 });
     expect(await hasEmails(id)).toBe(false);
     const notice = await readHeldNotice();
     expect(notice).toContain("To: dealer@example.com\nSubject: 1 lead held on your website");

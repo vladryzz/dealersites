@@ -123,15 +123,15 @@ async function finish(lead: Lead, problems: string[]): Promise<void> {
     STEPS.flatMap((step) => [
       [step.status, lead[step.status] !== "SENT" && givenUp ? "FAILED" : lead[step.status]],
       [step.emailId, lead[step.emailId]],
+      [step.sentAt, lead[step.sentAt]],
+      ...(lead[step.status] !== "SENT" && givenUp ? [[step.failedAt, new Date()]] : []),
     ]),
   );
   await save(lead, {
     ...statuses,
-    replySentAt: lead.replySentAt,
     lastError: problems.join(", ") || null,
     // Their texts are kept only while those emails may have arrived.
     ...(givenUp && {
-      failedAt: new Date(),
       adfUnclear: lead.adfStatus !== "SENT" && lead.adfText !== null,
       alertUnclear: lead.dealerAlertStatus !== "SENT" && lead.alertText !== null,
     }),
@@ -212,7 +212,7 @@ async function sendAdf({ lead, vehicle, dealer }: Run): Promise<void> {
     if (!isRepeat && !mayHaveGone(error)) await save(lead, { adfText: null });
     throw error;
   }
-  await markSent(lead, { adfStatus: "SENT", adfText: null, adfEmailId });
+  await markSent(lead, { adfStatus: "SENT", adfSentAt: new Date(), adfText: null, adfEmailId });
 }
 
 async function sendAlert({ lead, vehicle, dealer }: Run): Promise<void> {
@@ -234,5 +234,5 @@ async function sendAlert({ lead, vehicle, dealer }: Run): Promise<void> {
     if (!earlier && !mayHaveGone(error)) await save(lead, { alertSubject: null, alertText: null });
     throw error;
   }
-  await markSent(lead, { dealerAlertStatus: "SENT", alertSubject: null, alertText: null, alertEmailId });
+  await markSent(lead, { dealerAlertStatus: "SENT", alertSentAt: new Date(), alertSubject: null, alertText: null, alertEmailId });
 }

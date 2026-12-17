@@ -666,6 +666,7 @@ describe("purge", () => {
     vi.stubEnv("PLATFORM_SENDING_DOMAIN", "platform.example.com");
     const provider = new FakeProvider();
     setEmailTransport(provider.send);
+    await prisma.jobRun.create({ data: { name: "retry-leads", lastSuccessAt: new Date(Date.now() - 60 * 60_000) } });
     await run();
     setEmailTransport(null);
     expect(provider.delivered).toHaveLength(1);

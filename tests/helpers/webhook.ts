@@ -5,6 +5,8 @@ export const WEBHOOK_SECRET = `whsec_${Buffer.alloc(24, "test-only").toString("b
 
 type Options = { secret?: string; id?: string; at?: number; headers?: Record<string, string | null>; raw?: string };
 
+type Bounce = { type: string; subType: string; message: string };
+
 /** An event as Resend sends it, with addresses and a subject that must never be kept. */
 export const event = (type: string, emailId: string, tag?: string) => ({
   type,
@@ -12,7 +14,7 @@ export const event = (type: string, emailId: string, tag?: string) => ({
   data: {
     email_id: emailId, from: "A&A MOTOR PDX <sales@platform.example.com>", to: ["leaky@example.com"], subject: "Leaky subject",
     ...(tag && { tags: { email: tag } }),
-    ...(type === "email.bounced" && { bounce: { type: "Permanent", subType: "General", message: "Leaky message" } }),
+    bounce: type === "email.bounced" ? ({ type: "Permanent", subType: "General", message: "Leaky message" } as Bounce) : undefined,
   },
 });
 
