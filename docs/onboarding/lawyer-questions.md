@@ -10,8 +10,8 @@ in DealerCenter, its dealership software.
 
 **What the credit application asks for.** Name, email, phone (optional), date of birth, address, rent or own and since
 when, work status, time at the job, employer (optional), monthly income before taxes, down payment, and Social Security
-number. Optional: driver's license number, state and expiry, a photo or PDF of the ID, and a car to trade in. The
-website doesn't decide anything and sends nothing to a lender.
+number. Optional: driver's license number, state and expiry, a photo or PDF of the ID, a car to trade in, and which of the
+dealership's cars the application is for. The website doesn't decide anything and sends nothing to a lender.
 
 **Who can open it.** The dealership's people with a login, and I, as the owner of the website. I can open every credit
 application, with the Social Security number and the photo of the ID. Everybody, I too, signs in with a password and a
@@ -21,8 +21,9 @@ shown. Opening the details, the whole number and the photo is recorded each time
 and I see that list with the application. I get an email if one login opens 15 or more different applications within 24
 hours. Logins and failed tries are recorded with the user and the time, and deleted after 365 days.
 
-**What happens to it.** It is stored encrypted and deleted after 90 days. Name, email, phone and the fact that somebody
-applied are kept like any other request, without a set limit. Database backups can hold a deleted application for about
+**What happens to it.** It is stored encrypted and deleted after 90 days. Name, email, phone, the chosen car and the fact
+that somebody applied aren't encrypted. They go to the dealership by email and to DealerCenter, and are kept like any
+other request, without a set limit. Database backups can hold a deleted application for about
 one more day. If somebody asks for it, I can delete an application before the 90 days are over, or a whole request. What
 stays then is who deleted it and when, and who had opened the application, without anything about the shopper. Copies in
 the dealership's emails and in DealerCenter stay until the dealership deletes them.
