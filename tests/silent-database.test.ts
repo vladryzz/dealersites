@@ -64,7 +64,7 @@ afterAll(async () => {
 
 const person = { type: "CONTACT" as const, firstName: "Testy", lastName: "McSample" };
 const form = (extra: Partial<SentForm> = {}): SentForm => ({
-  dealer, formKey: randomUUID(), contentHash: "h", email: `${randomUUID()}@example.com`, suspicion: null, visitorKey: null, ...extra,
+  dealer, sentAt: new Date(), formKey: randomUUID(), contentHash: "h", email: `${randomUUID()}@example.com`, suspicion: null, visitorKey: null, ...extra,
 });
 const send = async (sent = form()) => (await save.saveOnce(sent, async () => person)).result;
 const UNCONFIRMED = { ok: false, errors: { form: expect.stringMatching(/couldn't confirm that we got this.*again in a minute.*call us at \(503\)/) } };

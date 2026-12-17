@@ -51,6 +51,7 @@ export function lead(type: LeadType, extra: Partial<Lead> = {}): Lead {
     createdAt: new Date(0),
     replyStatus: "PENDING",
     replySource: null,
+    replyReason: null,
     replySentAt: null,
     adfStatus: "PENDING",
     dealerAlertStatus: "PENDING",

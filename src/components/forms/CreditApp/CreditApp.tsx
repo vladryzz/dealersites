@@ -25,7 +25,13 @@ const TITLES: Record<CreditStep, string> = {
 };
 
 /** Only three of the dealer's details: the rest of the config must not reach the browser. */
-type Props = { dealerName: string; phone: string; timeZone: string };
+type Props = {
+  dealerName: string;
+  phone: string;
+  timeZone: string;
+  /** The car whose page led here. */
+  car?: { id: string; title: string };
+};
 
 const noUpdates = () => () => {};
 
@@ -49,7 +55,7 @@ export function CreditApp({ fallback, formToken, ...props }: Props & { formToken
   return isRunning ? <CreditAppForm key={visit} {...props} tokenToSend={tokenToSend} /> : fallback;
 }
 
-function CreditAppForm({ dealerName, phone, timeZone, tokenToSend }: Props & { tokenToSend: () => Promise<string> }) {
+function CreditAppForm({ dealerName, phone, timeZone, car, tokenToSend }: Props & { tokenToSend: () => Promise<string> }) {
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
   const [idempotencyKey, setIdempotencyKey] = useState(() => crypto.randomUUID());
   const [step, setStep] = useState<CreditStep>("you");
@@ -168,7 +174,7 @@ function CreditAppForm({ dealerName, phone, timeZone, tokenToSend }: Props & { t
     // sending it again unchanged does not save it twice.
     const unclear = { ok: false as const, errors: { form: `We could not confirm that this was sent. Please try again, or call us at ${phone}.` } };
     const website = new FormData(form.current!).get("website") as string;
-    const result = await submitCreditApp({ ...input, website, formToken: await tokenToSend() }).catch(() => unclear);
+    const result = await submitCreditApp({ ...input, vehicleId: car?.id, website, formToken: await tokenToSend() }).catch(() => unclear);
     isBusy.current = false;
     setIsSending(false);
     if (result.ok) {
@@ -219,6 +225,7 @@ function CreditAppForm({ dealerName, phone, timeZone, tokenToSend }: Props & { t
       className="scroll-mt-4"
     >
       <HiddenField />
+      {car && <p className="mb-3 font-medium wrap-anywhere">For the {car.title}</p>}
       <p id="credit-progress" className="text-ink-2">
         Step {index + 1} of {CREDIT_STEPS.length}
       </p>

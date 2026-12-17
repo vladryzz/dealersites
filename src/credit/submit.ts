@@ -38,6 +38,9 @@ export async function submitCreditApp(input: CreditAppInput): Promise<SubmitResu
 }
 
 async function submit(input: CreditAppInput, dealer: DealerConfig): Promise<SubmitResult> {
+  const sentAt = new Date();
+  // Never a reason to refuse an application: without such a car it is saved without one.
+  const vehicleId = typeof input?.vehicleId === "string" && /^\w{1,64}$/.test(input.vehicleId) ? input.vehicleId : null;
   const authorization = authorizationText(dealer.name);
   const app = parseCreditApp(input, { today: dealerToday(dealer.timeZone), authorization });
   const scan = await readScan(input?.idScan);
@@ -53,8 +56,9 @@ async function submit(input: CreditAppInput, dealer: DealerConfig): Promise<Subm
   const scanHash = scan.file && createHash("sha256").update(scan.file.bytes).digest("hex");
   const form: SentForm = {
     dealer,
+    sentAt,
     formKey: app.idempotencyKey,
-    contentHash: keyedHash(JSON.stringify([contact, details, scanHash])),
+    contentHash: keyedHash(JSON.stringify([contact, details, scanHash, ...(vehicleId ? [vehicleId] : [])])),
     email: contact.email,
     suspicion: botSuspicion({ website: input.website, token: input.formToken }, dealer.slug),
     visitorKey: await visitorKey(dealer.slug),
@@ -84,9 +88,11 @@ async function submit(input: CreditAppInput, dealer: DealerConfig): Promise<Subm
   const { result, isNew, settled } = await saveOnce(form, async (tx) => {
     // Fails if the purge took the upload for a stray one.
     if (idScanKey) await tx.idScanUpload.delete({ where: { key: idScanKey } });
+    const vehicle = vehicleId && (await tx.vehicle.findFirst({ where: { id: vehicleId, dealerSlug: dealer.slug }, select: { id: true } }));
     return {
       type: "FINANCE",
       ...contact,
+      vehicleId: vehicle ? vehicle.id : undefined,
       creditApp: { create: { id: creditAppId, encrypted, idScanKey, purgeAfter: new Date(now + KEEP_DAYS * DAY_MS) } },
     };
   });

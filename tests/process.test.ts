@@ -125,7 +125,7 @@ describe("a run where everything works", () => {
       from,
       to: ["sales@dealer.example.com", "owner@dealer.example.com"],
       replyTo: "testy@example.com",
-      subject: "New VEHICLE lead: Testy McSample — 2020 Honda Civic EX",
+      subject: "New lead (Car question): Testy McSample — 2020 Honda Civic EX",
       idempotencyKey: `lead/${id}/alert`,
     });
     expect(alert.text).toContain("> " + AI_REPLY.text.split("\n")[0]);
@@ -155,13 +155,33 @@ describe("a run where everything works", () => {
     expect(provider.requests).toEqual([]);
   });
 
+  test("a template in place of Claude's reply is stored with its reason", async () => {
+    const { id } = await newLead();
+    await processLead(id, { claude: fakeClaude(() => Promise.reject(new Error("testy@example.com"))).claude });
+    expect(await read(id)).toMatchObject({ replyStatus: "SENT", replySource: "TEMPLATE", replyReason: "api_error" });
+    const two = await newLead();
+    await processLead(two.id, { claude: fakeClaude().claude });
+    expect(await read(two.id)).toMatchObject({ replySource: "AI", replyReason: null });
+  });
+
+  test("the car of a credit application is in the alert and the ADF, but not in the reply", async () => {
+    vi.stubEnv("AI_REPLIES", "off");
+    const car = await addCar();
+    const { id } = await newLead({ type: "FINANCE", vehicleId: car.id });
+    await processLead(id);
+    expect(provider.step("reply").text).not.toMatch(/Civic|18,995/);
+    expect(provider.step("adf").text).toContain("<vin>TESTVIN0000000001</vin>");
+    expect(provider.step("alert").text).toContain("2020 Honda Civic EX");
+    expect(provider.step("alert").subject).toBe("New lead (Financing): Testy McSample — 2020 Honda Civic EX");
+  });
+
   test("AI_REPLIES=off uses the template without trying Claude or logging", async () => {
     vi.stubEnv("AI_REPLIES", "off");
     const { claude, create } = fakeClaude();
     const { id } = await newLead();
     await processLead(id, { claude });
     expect(create).not.toHaveBeenCalled();
-    expect(await read(id)).toMatchObject({ replyStatus: "SENT", replySource: "TEMPLATE" });
+    expect(await read(id)).toMatchObject({ replyStatus: "SENT", replySource: "TEMPLATE", replyReason: "off" });
     expect(warn).not.toHaveBeenCalled();
   });
 });
@@ -272,6 +292,78 @@ describe("the 30 second promise", () => {
     expect(provider.steps).toEqual(["reply", "adf", "alert"]);
   });
 
+  test.each([
+    [12, "timeout", 9], // 30 less 8 for sending and 1 to spare
+    [17, "timeout", 4],
+    [22, "no_time", 0],
+  ])("Claude gets only the time that is left when the run starts %i seconds late", async (late, reason, seconds) => {
+    const { id } = await newLead({ createdAt: new Date(Date.now() - late * 1000) });
+    const claude = fakeClaude(hang);
+    const started = Date.now();
+    const run = processLead(id, { claude: claude.claude });
+    if (seconds > 0) {
+      await until(() => claude.create.mock.calls.length);
+      await vi.advanceTimersByTimeAsync(seconds * 1000);
+    }
+    await run;
+    expect(Date.now() - started).toBe(seconds * 1000);
+    expect(claude.create).toHaveBeenCalledTimes(seconds > 0 ? 1 : 0);
+    expect(await read(id)).toMatchObject({ replyStatus: "SENT", replySource: "TEMPLATE", replyReason: reason });
+  });
+
+  test("the review gets only what the writing left", async () => {
+    const { id } = await newLead({ createdAt: new Date(Date.now() - 12_000) });
+    let calls = 0;
+    const claude = fakeClaude();
+    claude.create.mockImplementation(async () => {
+      if (++calls === 2) return hang();
+      await new Promise((resolve) => setTimeout(resolve, 7_000));
+      return { stop_reason: "end_turn", content: [{ type: "text", text: JSON.stringify(AI_REPLY), citations: null }] };
+    });
+    const run = processLead(id, { claude: claude.claude });
+    await until(() => calls === 1);
+    await vi.advanceTimersByTimeAsync(7_000);
+    await until(() => calls === 2);
+    await vi.advanceTimersByTimeAsync(2_000);
+    await run;
+    expect(await read(id)).toMatchObject({ replyStatus: "SENT", replyReason: "review_timeout" });
+  });
+
+  test("once the 30 seconds are over, Claude gets its usual time again", async () => {
+    const { id } = await newLead({ createdAt: new Date(Date.now() - 60_000) });
+    await processLead(id, { claude: fakeClaude().claude });
+    expect(await read(id)).toMatchObject({ replyStatus: "SENT", replySource: "AI" });
+  });
+
+  test("a hung send is repeated if that can still end in time", async () => {
+    let calls = 0;
+    provider.before = (m) => (stepOf(m) === "reply" && ++calls === 1 ? hang() : undefined);
+    const { row, seconds } = await timed(fakeClaude(), [
+      () => until(() => calls === 1),
+      () => vi.advanceTimersByTimeAsync(EMAIL_TIMEOUT_MS),
+    ]);
+    expect(row).toMatchObject({ replyStatus: "SENT", attempts: 1, lastError: null });
+    expect(seconds).toBe(8);
+    expect(provider.requests[1]).toEqual(provider.requests[0]);
+  });
+
+  test("a refusal because of too many requests is repeated after a second", async () => {
+    let calls = 0;
+    provider.before = (m) => {
+      if (stepOf(m) === "reply" && ++calls === 1) throw new EmailFailure("resend_429", { retryNow: true, isBusy: true });
+    };
+    const timers = vi.getTimerCount();
+    const { row, seconds } = await timed(fakeClaude(), [
+      () => until(() => calls === 1 && vi.getTimerCount() > timers),
+      () => vi.advanceTimersByTimeAsync(999),
+      async () => expect(calls).toBe(1),
+      () => vi.advanceTimersByTimeAsync(1),
+    ]);
+    expect(row).toMatchObject({ replyStatus: "SENT", attempts: 1 });
+    expect(seconds).toBe(1);
+    expect(provider.requests.map(stepOf)).toEqual(["reply", "reply", "adf", "alert"]);
+  });
+
   test("still in time when the review hangs and the provider is as slow as it may be", async () => {
     let calls = 0;
     const claude = fakeClaude();
@@ -334,11 +426,11 @@ describe("the 30 second promise", () => {
     const { row } = await timed(claude, [
       () => until(() => claude.create.mock.calls.length),
       () => vi.advanceTimersByTimeAsync(10_000),
-      ...sends(1), ...sends(2), ...sends(3),
+      ...sends(1), ...sends(2), ...sends(3), ...sends(4),
     ]);
-    expect(Date.now() - started).toBe(34_000);
+    expect(Date.now() - started).toBe(42_000);
     expect(LEASE_MS).toBeGreaterThan(60_000);
-    expect(provider.requests.map(stepOf)).toEqual(["reply", "adf", "alert"]);
+    expect(provider.requests.map(stepOf)).toEqual(["reply", "reply", "adf", "alert"]);
     expect(row).toMatchObject({
       replyStatus: "PENDING", adfStatus: "PENDING", dealerAlertStatus: "PENDING", replySentAt: null,
       lastError: "reply:timeout, adf:timeout, alert:timeout",
@@ -382,7 +474,7 @@ describe("a step that fails", () => {
     const { claude, create } = fakeClaude();
     await processLead(id, { claude });
     expect(provider.steps).toEqual(["alert", "reply", "adf"]);
-    expect(create).not.toHaveBeenCalled();
+    expect(create).toHaveBeenCalledTimes(2); // written anew
   });
 
   test("an alert that was refused is written again, so it tells what is true by then", async () => {
@@ -392,12 +484,52 @@ describe("a step that fails", () => {
     const { id } = await newLead();
     await processLead(id, { claude: fakeClaude().claude });
     expect(await read(id)).toMatchObject({
-      lastError: "reply:no_transport, adf:no_transport, alert:no_transport", adfText: null, alertText: null, replyText: AI_REPLY.text,
+      lastError: "reply:no_transport, adf:no_transport, alert:no_transport", adfText: null, alertText: null,
+      replySubject: null, replyText: null, replySource: null, replyReason: null, replyUnclear: false,
     });
     provider.before = () => {};
     await makeDue(id);
     await processLead(id);
     expect(provider.step("alert").text).not.toContain("NOT ANSWERED");
+  });
+
+  describe("a reply that certainly never went out", () => {
+    const refused = () => new EmailFailure("resend_422");
+    async function changedBetweenAttempts(change: Partial<Prisma.VehicleUpdateInput>, error = refused) {
+      vi.stubEnv("AI_REPLIES", "off");
+      const car = await addCar();
+      provider.before = refuse("reply", error);
+      const { id } = await newLead({ type: "VEHICLE", vehicleId: car.id });
+      await processLead(id);
+      expect(provider.requests[0].text).toContain("is currently listed at $18,995.");
+      await prisma.vehicle.update({ where: { id: car.id }, data: change });
+      provider.before = () => {};
+      await makeDue(id);
+      await processLead(id);
+      expect(await read(id)).toMatchObject({ replyStatus: "SENT", attempts: 2, replyText: provider.step("reply").text });
+      return provider.step("reply").text;
+    }
+
+    test("says that the car has sold if it did between two attempts", async () => {
+      const text = await changedBetweenAttempts({ status: "SOLD", soldAt: new Date() });
+      expect(text).toContain("The 2020 Honda Civic EX has sold.");
+      expect(text).not.toMatch(/18,995|is currently listed/);
+    });
+    test("has the new price", async () => {
+      const text = await changedBetweenAttempts({ price: 17500 });
+      expect(text).toContain("$17,500");
+      expect(text).not.toContain("18,995");
+    });
+    test("but one that may be out already is repeated word for word", async () => {
+      const text = await changedBetweenAttempts({ price: 17500 }, () => new EmailFailure("timeout", { mayHaveGone: true }));
+      expect(text).toContain("$18,995");
+    });
+    test("is written anew too if the run died before sending it", async () => {
+      vi.stubEnv("AI_REPLIES", "off");
+      const { id } = await newLead({ replySubject: "Old", replyText: "Old", replySource: "AI" });
+      await processLead(id);
+      expect(provider.step("reply").subject).toBe("About your message");
+    });
   });
 
   test("an alert that may be out already is repeated word for word", async () => {

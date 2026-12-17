@@ -8,21 +8,25 @@ import type { ClaudeLike } from "./claude";
 import { STEP_FIELDS } from "./delivery";
 import { oneLine } from "./details";
 import { alertAddresses, dealerAddress, EMAIL_TIMEOUT_MS, EmailFailure, fromAddress, isEmailAddress, sendEmail, type EmailMessage } from "./email";
-import { templateReply, writeReply, type ReplyContext } from "./reply";
+import { templateReply, writeReply, type ReplyContext, type WrittenReply } from "./reply";
 
 /** The wait after each failed attempt. One more attempt follows the last wait, and then we give up. */
 export const RETRY_DELAYS_MINUTES = [1, 2, 5, 15, 60];
 export const MAX_ATTEMPTS = RETRY_DELAYS_MINUTES.length + 1;
 
 /**
- * How long a run has a lead to itself. The longest run takes about 46 seconds (16 to write the reply,
- * up to 30 since the form was sent for the reply to go out, then 8 each for the ADF and the alert),
- * and the host stops the first run after 60 (`maxDuration` in the site's layout).
+ * How long a run has a lead to itself. The longest run takes about 46 seconds (up to 30 since the form
+ * was sent for the reply to go out, then 8 each for the ADF and the alert), and the host stops the first
+ * run after 60 (`maxDuration` in the site's layout).
  */
 export const LEASE_MS = 90_000;
 
 /** Every shopper is promised a reply this soon after sending the form. */
 const REPLY_DEADLINE_MS = 30_000;
+/** For our own work between writing the reply and sending it. */
+const MARGIN_MS = 1_000;
+/** Before an email is repeated that the provider refused because of too many requests. */
+const BUSY_WAIT_MS = 1_000;
 
 /** A held lead is never worked on, whatever else its row says. */
 export const NOT_HELD = { heldReason: null };
@@ -151,17 +155,25 @@ const mayHaveGone = (error: unknown) => !(error instanceof EmailFailure) || erro
 
 const keyFor = (lead: Lead, step: (typeof STEPS)[number]["name"]) => `lead/${lead.id}/${step}`;
 
-async function composeReply({ lead, vehicle, dealer, claude }: Run) {
+async function composeReply({ lead, vehicle: asked, dealer, claude }: Run): Promise<WrittenReply> {
+  // The answer to a credit application says only that it came in, so it needs no car.
+  const vehicle = lead.type === "FINANCE" ? null : asked;
   const context: ReplyContext = { dealer, lead, vehicle, similar: vehicle ? await similarVehicles(vehicle) : [] };
-  if (process.env.AI_REPLIES === "off") return { ...templateReply(context), source: "TEMPLATE" as const };
-  return writeReply(context, { client: claude });
+  if (process.env.AI_REPLIES === "off") return { ...templateReply(context), source: "TEMPLATE", reason: "off" };
+  // So that the email can still go out in time. Once it is too late for that, a good reply matters more.
+  const inTime = lead.createdAt.getTime() + REPLY_DEADLINE_MS;
+  const until = Date.now() < inTime ? inTime - EMAIL_TIMEOUT_MS - MARGIN_MS : undefined;
+  return writeReply(context, { client: claude, until });
 }
+
+const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 async function sendReply(run: Run): Promise<void> {
   const { lead, dealer } = run;
-  if (lead.replyText === null || lead.replySubject === null) {
-    const { subject, text, source } = await composeReply(run);
-    await save(lead, { replySubject: oneLine(subject), replyText: text, replySource: source });
+  // Only a reply that may be out already is repeated. Any other would tell what was true back then.
+  if (!lead.replyUnclear || lead.replyText === null || lead.replySubject === null) {
+    const { subject, text, source, reason } = await composeReply(run);
+    await save(lead, { replySubject: oneLine(subject), replyText: text, replySource: source, replyReason: reason ?? null });
   }
   // A reply without a reply-to address is better than none. The alert step reports the bad address.
   const replyTo = dealerAddress(dealer.notifyEmails[0]);
@@ -183,13 +195,16 @@ async function sendReply(run: Run): Promise<void> {
     });
   let replyEmailId: string;
   try {
-    ({ id: replyEmailId } = await send().catch((error) => {
-      const endsInTime = Date.now() - lead.createdAt.getTime() + EMAIL_TIMEOUT_MS <= REPLY_DEADLINE_MS;
+    ({ id: replyEmailId } = await send().catch(async (error) => {
+      const pause = error instanceof EmailFailure && error.isBusy ? BUSY_WAIT_MS : 0;
+      const endsInTime = Date.now() - lead.createdAt.getTime() + pause + EMAIL_TIMEOUT_MS <= REPLY_DEADLINE_MS;
       if (!(error instanceof EmailFailure && error.retryNow && endsInTime)) throw error;
+      if (pause > 0) await wait(pause);
       return send();
     }));
   } catch (error) {
-    if (!unclear) await save(lead, { replyUnclear: false });
+    // It certainly never went out. By the next attempt the car may be sold or have another price.
+    if (!unclear) await save(lead, { replyUnclear: false, replySubject: null, replyText: null, replySource: null, replyReason: null });
     throw error;
   }
   await markSent(lead, { replyStatus: "SENT", replySentAt: new Date(), replyUnclear: false, replyEmailId });
