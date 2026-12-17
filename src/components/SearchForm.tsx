@@ -12,9 +12,9 @@ export function SearchForm({ filter: { q, sort }, className = "" }: { filter: In
       key={q}
       action="/#cars"
       role="search"
-      className={`flex items-center gap-2 rounded-[14px] bg-white p-2 pl-4 text-black focus-within:outline-2 focus-within:outline-offset-3 focus-within:outline-white sm:pl-5 ${className}`}
+      className={`flex items-center gap-2 rounded-[14px] bg-white p-2 pl-4 text-black max-[22rem]:gap-0 max-[22rem]:pl-2.5 [--ring:#0a0a0a] has-[input:focus-visible]:outline-2 has-[input:focus-visible]:outline-offset-3 has-[input:focus-visible]:outline-white sm:pl-5 ${className}`}
     >
-      <Search aria-hidden className="size-5 shrink-0" strokeWidth={1.5} />
+      <Search aria-hidden className="size-5 shrink-0 max-[22rem]:hidden" strokeWidth={1.5} />
       <input
         type="search"
         name="q"
@@ -26,12 +26,12 @@ export function SearchForm({ filter: { q, sort }, className = "" }: { filter: In
         autoCorrect="off"
         spellCheck={false}
         enterKeyHint="search"
-        className="h-12 min-w-0 grow bg-transparent px-1 text-[1.0625rem] outline-none placeholder:text-[#595959] [&::-webkit-search-cancel-button]:hidden"
+        className="h-12 min-w-0 grow bg-transparent px-1 text-[1.0625rem] max-[22rem]:text-base outline-none placeholder:text-[#595959] [&::-webkit-search-cancel-button]:hidden"
       />
       {sort !== "newest" && <input type="hidden" name="sort" value={sort} />}
       <button
         type="submit"
-        className="h-12 shrink-0 cursor-pointer rounded-[10px] bg-accent px-3.5 font-semibold text-accent-ink outline-black transition hover:bg-accent-hover motion-safe:active:scale-[.97] sm:px-5"
+        className="h-12 shrink-0 cursor-pointer rounded-[10px] bg-accent px-3.5 font-semibold text-accent-ink transition hover:bg-accent-hover motion-safe:active:scale-[.97] sm:px-5"
       >
         Search
       </button>

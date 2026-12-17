@@ -26,12 +26,15 @@ function lineWidth(text: string): number {
  */
 export function DealerSign({ text, label, facts }: { text: string; label?: string; facts: Fact[] }) {
   const width = lineWidth(text);
+  // As one line it would be too small to read on a phone.
+  const isLong = text.length > 24;
   return (
     <div className={`rounded-l-[18px] bg-deep py-8 pl-5 text-on-deep sm:py-10 sm:pl-10 ${PAGE_MARGIN_RIGHT}`}>
+      {isLong && <p className="text-3xl leading-tight font-semibold tracking-tight text-balance sm:hidden">{text}</p>}
       <svg
         {...(label ? { role: "img", "aria-label": label } : { "aria-hidden": true })}
         viewBox={`0 0 ${width} 72`}
-        className="w-full overflow-visible fill-current"
+        className={`w-full overflow-visible fill-current ${isLong ? "max-sm:hidden" : ""}`}
       >
         <text y="72" textLength={width} className="text-[100px] font-semibold">
           {text}

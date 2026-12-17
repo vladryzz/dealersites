@@ -8,12 +8,12 @@ const HEADING = "text-[1.75rem] leading-[1.15] font-semibold tracking-[-0.025em]
 export function NextSteps() {
   return (
     <div className="mx-auto grid max-w-7xl gap-6 px-5 pt-14 sm:px-8 md:grid-cols-2 lg:pt-18">
-      <section aria-labelledby="sell-heading" className={`${CARD} bg-deep text-on-deep outline-on-deep`}>
+      <section aria-labelledby="sell-heading" className={`${CARD} bg-deep text-on-deep [--ring:#fff]`}>
         <h2 id="sell-heading" className={HEADING}>
           Have a car to sell?
         </h2>
         <p className="mt-2.5 mb-7 max-w-110 text-pretty">Tell us about it and we&apos;ll get back to you by email.</p>
-        <Link href="/sell" prefetch={false} className={`${buttonClass("light")} mt-auto outline-white`}>
+        <Link href="/sell" prefetch={false} className={`${buttonClass("light")} mt-auto`}>
           Describe your car
         </Link>
       </section>

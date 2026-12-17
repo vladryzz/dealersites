@@ -84,9 +84,14 @@ body {
   [data-site] {
     scroll-padding-top: calc(var(--header) + 1rem);
   }
+  /* With its label. */
+  [data-site] :is(input, select, textarea, fieldset) {
+    scroll-margin-top: 2.5rem;
+  }
 
   :focus-visible {
-    outline: 2px solid var(--ink);
+    /* On black, the black and the picture set --ring to white. */
+    outline: 2px solid var(--ring, var(--ink));
     outline-offset: 3px;
   }
 

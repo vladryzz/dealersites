@@ -46,9 +46,11 @@ export function InventoryGrid({
   const active = TABS.find((t) => t.key === (type ?? "ALL"))!;
   // Only types that have something in them.
   const tabs = TABS.filter((t) => t.key === "ALL" || t.key === active.key || counts[t.key] > 0);
+  // With cars of a single type and none sold, they would all lead to the same list.
+  const isWorthTabs = tabs.some(({ key }) => key === "SOLD" || key === type || counts[key] !== counts.ALL);
 
   return (
-    <section id="cars" aria-labelledby="cars-heading">
+    <section id="cars" aria-labelledby="cars-heading" className="-scroll-mt-4">
       <div className="mx-auto max-w-7xl px-5 pt-11 sm:px-8 lg:pt-18">
         <h2 id="cars-heading" className="text-[1.75rem] leading-tight font-semibold tracking-[-0.025em] sm:text-[2rem]">
           {type === "SOLD" ? "Recently sold" : "For sale now"}
@@ -66,7 +68,7 @@ export function InventoryGrid({
           </p>
         )}
         <div className="mt-5.5 flex flex-col justify-between gap-x-8 gap-y-2 lg:flex-row lg:items-center">
-          {tabs.length > 1 && (
+          {isWorthTabs && (
             <nav aria-label="Vehicle type" className="min-w-0">
               <TabRow current={active.key}>
                 {tabs.map(({ key, label }) => (

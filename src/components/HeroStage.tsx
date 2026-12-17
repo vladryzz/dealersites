@@ -1,6 +1,6 @@
 "use client";
 
-import { Pause, Play } from "lucide-react";
+import { Play } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import type { HeroMedia } from "@/dealers/hero";
 import { type Connection, mayStartByItself } from "./hero-start";
@@ -92,7 +92,7 @@ export function HeroStage({ still, video, children }: Pick<HeroMedia, "still" | 
     <section
       ref={stage}
       data-hero
-      className={`relative isolate flex flex-col justify-end overflow-hidden bg-black text-white outline-white ${
+      className={`relative isolate flex flex-col justify-end overflow-hidden bg-black text-white [--ring:#fff] ${
         hasPicture ? "min-h-[max(35rem,88svh)] sm:min-h-[max(37.5rem,min(51.25rem,88svh))]" : "min-h-[28rem] sm:min-h-[32rem]"
       }`}
     >
@@ -143,7 +143,9 @@ export function HeroStage({ still, video, children }: Pick<HeroMedia, "still" | 
               className="ml-4 grid size-11 cursor-pointer place-items-center self-end rounded-full border border-white/60 bg-black/45 transition hover:bg-black motion-safe:active:scale-95 max-sm:col-start-2 max-sm:row-start-1 max-sm:mb-1 sm:mb-2 sm:size-12"
             >
               {isPlaying ? (
-                <Pause aria-hidden className="size-5" strokeWidth={1.5} />
+                <svg aria-hidden viewBox="0 0 24 24" className="size-5 fill-none stroke-current stroke-[1.5] [stroke-linecap:round]">
+                  <path d="M9 6v12M15 6v12" />
+                </svg>
               ) : (
                 <Play aria-hidden className="size-5" strokeWidth={1.5} />
               )}

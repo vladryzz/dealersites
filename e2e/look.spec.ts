@@ -241,6 +241,30 @@ test("several words, a year, and clearing the search", async ({ page }) => {
   await expect(cards(page)).toHaveCount(12);
 });
 
+test("a single car needs no types and no sorting, unless one was sold", async ({ page }) => {
+  await prisma.vehicle.deleteMany({ where: { vin: { notIn: ["TSTSAMPLE00000001", "TSTSAMPLE00000002"] } } });
+  await prisma.vehicle.update({ where: byVin("02"), data: { status: "SOLD", soldAt: new Date() } });
+  const types = page.getByRole("navigation", { name: "Vehicle type" });
+  await page.goto("/");
+  await expect(types.getByRole("link")).toHaveText(["All", "Cars", "Sold"]);
+  await prisma.vehicle.delete({ where: byVin("02") });
+  await page.goto("/");
+  await expect(cards(page)).toHaveCount(1);
+  await expect(types).toHaveCount(0);
+  await expect(page.getByRole("navigation", { name: "Sort" })).toHaveCount(0);
+});
+
+test("a field with an error is in view with its label, below the header", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 600 });
+  await page.goto("/finance");
+  await page.getByRole("button", { name: "Continue" }).click();
+  const field = page.getByLabel("First name");
+  await expect(field).toBeFocused();
+  const header = (await page.getByRole("banner").boundingBox())!;
+  const label = (await page.locator('label[for="firstName"]').boundingBox())!;
+  expect(label.y).toBeGreaterThanOrEqual(header.y + header.height);
+});
+
 test("the menu marks the page that is open", async ({ page }) => {
   const current = page.getByRole("banner").locator("nav:visible [aria-current]");
   await page.goto("/finance");
