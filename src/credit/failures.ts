@@ -1,8 +1,8 @@
 import { prisma } from "@/db/client";
 import { errorCode } from "./error-code";
 
-// Credit applications that couldn't be saved through no fault of the shopper: how many per dealer, when and why, as a
-// short code. Nothing about the application. Without the database nothing is counted, but then /api/health fails.
+// Credit applications that weren't saved as far as we can tell, through no fault of the shopper: how many per dealer,
+// when and why, as a short code. Nothing about the application. Without the database nothing is counted, but then /api/health fails.
 
 const COUNTED_BY_MS = 10 * 60_000;
 const DAY_MS = 24 * 60 * 60_000;

@@ -85,7 +85,7 @@ async function submit(input: CreditAppInput, dealer: DealerConfig): Promise<Subm
     authorization: { text: details.authorization, agreedAt: new Date(now).toISOString() },
   };
   const encrypted = encryptPII(stored, { kind: "credit-app", ...owner });
-  const { result, isNew, settled, isUnsure } = await saveOnce(form, async (tx) => {
+  const { result, isNew, settled, wasSaved } = await saveOnce(form, async (tx) => {
     // Fails if the purge took the upload for a stray one.
     if (idScanKey) await tx.idScanUpload.delete({ where: { key: idScanKey } });
     return {
@@ -105,7 +105,11 @@ async function submit(input: CreditAppInput, dealer: DealerConfig): Promise<Subm
     if (settled) after(() => settled.then(discard));
     else await discard();
   }
-  if (isUnsure) after(() => noteFailedApplication(dealer.slug, "error"));
+  if (wasSaved) {
+    after(async () => {
+      if (!(await wasSaved())) await noteFailedApplication(dealer.slug, "error");
+    });
+  }
   return submitResult(result);
 }
 

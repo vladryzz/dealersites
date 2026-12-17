@@ -653,6 +653,7 @@ describe("a failure at any stage saves nothing, logs nothing sensitive and says 
     await failing(input);
     const { idScanKey } = await prisma.creditApp.findFirstOrThrow();
     expect([...bucket.objects.keys()]).toEqual([idScanKey]);
+    expect(await counted()).toEqual([]); // the owner hears nothing of it
     // And it was worked on, although nobody could tell the shopper that it was saved.
     expect((await prisma.lead.findFirstOrThrow()).attempts).toBe(1);
     expect((await submitCreditApp(input)).ok).toBe(true);
