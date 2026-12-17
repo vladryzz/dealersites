@@ -7,6 +7,7 @@ import { aamotorpdx } from "@/dealers/aamotorpdx";
 import { parseFeed } from "@/inventory/feed";
 import { importInventory } from "@/inventory/import";
 import { formToken } from "@/leads/bot-check";
+import { ownerAddressMark } from "@/watch/owner-address";
 import { resetDb } from "../tests/helpers/db";
 
 const sample = readFileSync(path.join(import.meta.dirname, "../tests/fixtures/dealercenter-sample.csv"), "utf8");
@@ -56,6 +57,10 @@ export async function readNotice(kind: keyof typeof NOTICE_FILES): Promise<strin
   await expect.poll(async () => (await prisma.$transaction([prisma.notice.count({ where: { kind, sentAt: { not: null } } })]))[0]).toBe(1);
   return readFile(path.join(MAILBOX, (await find())[0]), "utf8");
 }
+
+/** The owner had an email at this address before. Without one, the jobs first send "Alerts now go to this address". */
+export const ownerHadAnEmail = () =>
+  prisma.notice.create({ data: { kind: "OWNER", subject: "Earlier", text: "t", lastTriedAt: new Date(), sentTo: ownerAddressMark() } });
 
 /** Has this page arrive as a copy from 25 hours ago, for example from the browser's own storage. */
 export async function makeOld(page: Page, url: string) {

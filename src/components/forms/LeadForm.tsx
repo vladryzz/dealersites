@@ -18,6 +18,8 @@ import { useFormToken } from "./useFormToken";
 export type LeadFormProps = {
   /** Only the number: the rest of the dealer's config must not reach the browser. */
   phone: string;
+  /** Whether the dealer sends texts. Without that there is nothing to agree to. */
+  smsEnabled: boolean;
   /** Made by the server for this page view. */
   idempotencyKey: string;
   /** Made by the server too: says when the form was opened. */
@@ -63,6 +65,7 @@ export function LeadForm(props: Props) {
 
 function LeadFormRound({
   phone,
+  smsEnabled,
   idempotencyKey,
   formToken,
   tokenToSend,
@@ -194,19 +197,21 @@ function LeadFormRound({
             )}
           </div>
 
-          <div className="mt-4 flex gap-3">
-            <Checkbox id="smsConsent" name="smsConsent" defaultChecked={values.smsConsent !== undefined} />
-            <div className="text-ink-2">
-              <label htmlFor="smsConsent">{consentLabel}</label>{" "}
-              <Link
-                href="/texting-terms"
-                target="_blank"
-                className="font-medium whitespace-nowrap text-ink underline underline-offset-4 hover:no-underline"
-              >
-                Texting terms<span className="sr-only"> (opens in a new tab)</span>
-              </Link>
+          {smsEnabled && (
+            <div className="mt-4 flex gap-3">
+              <Checkbox id="smsConsent" name="smsConsent" defaultChecked={values.smsConsent !== undefined} />
+              <div className="text-ink-2">
+                <label htmlFor="smsConsent">{consentLabel}</label>{" "}
+                <Link
+                  href="/texting-terms"
+                  target="_blank"
+                  className="font-medium whitespace-nowrap text-ink underline underline-offset-4 hover:no-underline"
+                >
+                  Texting terms<span className="sr-only"> (opens in a new tab)</span>
+                </Link>
+              </div>
             </div>
-          </div>
+          )}
 
           {/* aria-disabled, not disabled, so the button keeps focus while the form is sent. */}
           <button

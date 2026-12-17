@@ -9,7 +9,7 @@ export function CallButton({
   shortOnPhones = false,
   className = "",
 }: {
-  dealer: DealerConfig;
+  dealer: Pick<DealerConfig, "phone">;
   variant: ButtonVariant;
   /** Shows just "Call" on phones, for rows where the full number does not fit. */
   shortOnPhones?: boolean;

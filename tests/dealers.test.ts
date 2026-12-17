@@ -1,9 +1,13 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { DealerConfigSchema } from "@/dealers/schema";
+import { chooseHero } from "@/dealers/hero";
 import { allDealers, getDealer, resolveDealer } from "@/dealers";
 import { isPlatformHost } from "@/auth/platform";
-import { middleware } from "@/middleware";
+import { aamotorpdx } from "@/dealers/aamotorpdx";
+import { withFacts } from "@/dealers/format";
+import { config, middleware } from "@/middleware";
+import { unstable_doesMiddlewareMatch } from "next/experimental/testing/server";
 
 afterEach(() => vi.unstubAllEnvs());
 
@@ -89,6 +93,88 @@ describe("dealer config", () => {
   });
 });
 
+describe("the dealer's accent and video", () => {
+  const withBrand = (brand: object) => DealerConfigSchema.parse({ ...getDealer("aamotorpdx"), brand: { logoUrl: "/logo.svg", ...brand } });
+  const withVideo = (heroVideo: unknown) => () => DealerConfigSchema.parse({ ...getDealer("aamotorpdx"), heroVideo });
+  const video = { mp4: "https://media.example.com/lot.mp4", still: "/dealers/aamotorpdx/lot.jpg" };
+
+  test("the accent may be left out, as A&A does", () => {
+    expect(withBrand({}).brand.accent).toBeUndefined();
+    expect(withBrand({ accent: "#1f3a5f" }).brand.accent).toBe("#1f3a5f");
+    expect(getDealer("aamotorpdx").brand.accent).toBeUndefined();
+  });
+  test("an accent that a button would vanish in is refused, with the reason", () => {
+    for (const accent of ["#ffffff", "#f2f2f2", "#ffe600", "#9fd3ff", "#ff9900"])
+      expect(() => withBrand({ accent }), accent).toThrow(/accent is too light.*darker/);
+    for (const accent of ["#e8590c", "#1c4fd0", "#b3261e", "#767676", "#000000"]) expect(() => withBrand({ accent }), accent).not.toThrow();
+  });
+  test("a video is optional; it needs an mp4 and a still, and may have a webm and a credit line", () => {
+    expect(getDealer("aamotorpdx").heroVideo).toBeUndefined();
+    expect(withVideo(undefined)).not.toThrow();
+    expect(withVideo(video)).not.toThrow();
+    expect(withVideo({ ...video, webm: "/dealers/aamotorpdx/lot.webm", credit: "Video: Jane Roe" })).not.toThrow();
+    expect(withVideo({ mp4: video.mp4 })).toThrow(/still/);
+    expect(withVideo({ webm: "/a.webm", still: video.still })).toThrow(/mp4/);
+  });
+  test("its addresses are https or a path of the site", () => {
+    for (const address of ["http://media.example.com/lot.mp4", "//media.example.com/lot.mp4", "lot.mp4", "javascript:alert(1)", ""]) {
+      expect(withVideo({ ...video, mp4: address }), address).toThrow(/mp4/);
+    }
+  });
+});
+
+describe("what the home page opens with", () => {
+  const heroVideo = { mp4: "/lot.mp4", webm: "/lot.webm", still: "/lot.jpg", credit: "Video: Jane Roe" };
+  const car = { year: 2020, make: "Honda", model: "Civic", trim: "EX", photos: ["https://photos.example.com/1.jpg"] };
+  const carPhoto = { src: car.photos[0], alt: "2020 Honda Civic EX" };
+  const SAMPLE = "https://media.example.com/sample.webm";
+
+  test("the dealer's video with its still and credit, the smaller webm first", () => {
+    expect(chooseHero({ heroVideo }, [car])).toEqual({
+      still: { src: "/lot.jpg", alt: "" },
+      video: [
+        { src: "/lot.webm", type: "video/webm" },
+        { src: "/lot.mp4", type: "video/mp4" },
+      ],
+      credit: "Video: Jane Roe",
+    });
+    expect(chooseHero({ heroVideo: { mp4: "/lot.mp4", still: "/lot.jpg" } }, []).video).toEqual([{ src: "/lot.mp4", type: "video/mp4" }]);
+  });
+  test("or else the photo of the newest car that has one", () => {
+    expect(chooseHero({}, [{ ...car, photos: [] }, car, { ...car, year: 2010 }])).toEqual({ still: carPhoto });
+  });
+  test("or else nothing, which is a black area", () => {
+    expect(chooseHero({}, [])).toEqual({});
+    expect(chooseHero({}, [{ ...car, photos: [] }])).toEqual({});
+  });
+  test("outside production a sample address stands in for a dealer's video, and says so", () => {
+    vi.stubEnv("SAMPLE_HERO_VIDEO", SAMPLE);
+    const sample = { video: [{ src: SAMPLE, type: "video/webm" }], credit: expect.stringMatching(/sample/i) };
+    expect(chooseHero({}, [car])).toEqual({ ...sample, still: carPhoto });
+    vi.stubEnv("SAMPLE_HERO_STILL", "https://media.example.com/sample.jpg");
+    expect(chooseHero({}, [car])).toEqual({ ...sample, still: { src: "https://media.example.com/sample.jpg", alt: "" } });
+    vi.stubEnv("SAMPLE_HERO_CREDIT", "Sample video: Jane Roe, CC BY 3.0");
+    expect(chooseHero({}, [car]).credit).toBe("Sample video: Jane Roe, CC BY 3.0");
+    expect(chooseHero({ heroVideo }, [car]).credit).toBe("Video: Jane Roe");
+    vi.stubEnv("SAMPLE_HERO_VIDEO", `${SAMPLE} https://media.example.com/sample.mp4`);
+    expect(chooseHero({}, [car]).video).toEqual([
+      { src: SAMPLE, type: "video/webm" },
+      { src: "https://media.example.com/sample.mp4", type: "video/mp4" },
+    ]);
+  });
+  test("production refuses the sample, whatever the host sets", () => {
+    vi.stubEnv("SAMPLE_HERO_VIDEO", SAMPLE);
+    vi.stubEnv("SAMPLE_HERO_STILL", "https://media.example.com/sample.jpg");
+    vi.stubEnv("SAMPLE_HERO_CREDIT", "Sample video: Jane Roe, CC BY 3.0");
+    vi.stubEnv("NODE_ENV", "production");
+    expect(chooseHero({}, [car])).toEqual({ still: carPhoto });
+    vi.stubEnv("E2E_BUILD", "1"); // the e2e run is a production build too
+    expect(chooseHero({}, [car]).video).toBeDefined();
+    vi.stubEnv("VERCEL", "1");
+    expect(chooseHero({}, [car])).toEqual({ still: carPhoto });
+  });
+});
+
 describe("TODO_FROM_OWNER placeholders", () => {
   const dealer = () => getDealer("aamotorpdx");
 
@@ -108,7 +194,7 @@ describe("TODO_FROM_OWNER placeholders", () => {
   /** Everything filled in, with the legal approval still to come. */
   const filled = () => {
     const d = structuredClone(dealer());
-    d.dealercenter = { companyId: "123", leadEmail: "leads@example.com", feedPath: "feeds/a.csv", fieldMap: { vin: "VIN" } };
+    d.dealercenter = { companyId: "123", leadEmail: "leads@example.com", feedPath: "feeds/a.csv", fieldMap: { vin: "VIN" }, photoSeparator: "|" };
     d.notifyEmails = ["owner@example.com"];
     d.legalApprovedOn = "TODO_FROM_OWNER";
     return d;
@@ -146,6 +232,27 @@ describe("TODO_FROM_OWNER placeholders", () => {
   });
 });
 
+describe("the texts of /about and /faq", () => {
+  test("get their address, hours and phone from the config", () => {
+    const { about, faq } = getDealer("aamotorpdx");
+    const HOURS = "Monday to Friday 10 AM to 6 PM, Saturday 10 AM to 3 PM, Sunday closed";
+    expect(about).toBe(`A&A MOTOR PDX is a car dealership at 5713 SE 82nd Ave, Portland, OR 97266. Our hours are ${HOURS}. Stop by, or call us at (503) 386-2867.`);
+    expect(faq.map(({ a }) => a)).toEqual(["5713 SE 82nd Ave, Portland, OR 97266.", `${HOURS}.`, "Call us at (503) 386-2867."]);
+    const moved = withFacts({ ...aamotorpdx, phone: "(503) 555-0100", hours: [{ day: "Monday" }] });
+    expect(moved.about).toContain("Our hours are Monday closed. Stop by, or call us at (503) 555-0100.");
+  });
+  test("no dealer's text repeats a fact that the config already has", () => {
+    for (const { about, faq, phone, address } of [aamotorpdx]) {
+      for (const fact of [phone, address.street, address.zip, " AM", " PM"]) expect(about + faq.map(({ a }) => a).join(), fact).not.toContain(fact);
+    }
+  });
+  test("schema refuses a placeholder that doesn't exist", () => {
+    const d = getDealer("aamotorpdx");
+    expect(() => DealerConfigSchema.parse({ ...d, about: "Open {times}" })).toThrow(/\{times\}/);
+    expect(() => DealerConfigSchema.parse({ ...d, faq: [{ q: "When?", a: "{vehicle}" }] })).toThrow(/\{vehicle\}/);
+  });
+});
+
 describe("redirects in a dealer's config", () => {
   const withRedirects = (redirects: Record<string, string>) => () => DealerConfigSchema.parse({ ...getDealer("aamotorpdx"), redirects });
 
@@ -159,6 +266,10 @@ describe("redirects in a dealer's config", () => {
   });
   test("the new address is a path of ours", () => {
     for (const path of ["https://aamotorpdx.com/about", "about", "//evil.example.com", ""]) expect(withRedirects({ "/old": path }), path).toThrow(/redirects/);
+  });
+  test("the same old path twice is refused, however it is written", () => {
+    const listed: Record<string, string>[] = [{ "/a": "/b", "/A": "/c" }, { "/a/": "/b", "/a": "/b" }];
+    for (const twice of listed) expect(withRedirects(twice), JSON.stringify(twice)).toThrow(/twice/);
   });
   test("circles are refused, however they are written and however long they are", () => {
     const circles: Record<string, string>[] = [{ "/a": "/b", "/b": "/a" }, { "/A/": "/b/", "/B": "/a?x=1" }, { "/a": "/b", "/b": "/c", "/c": "/a" }, { "/start": "/a", "/a": "/b", "/b": "/a" }];
@@ -196,6 +307,16 @@ describe("middleware", () => {
     const res = middleware(req("cron.vercel.example", "/api/cron/import-inventory"));
     expect(res.status).toBe(200);
     expect(forwarded(res, "x-dealer-slug")).toBeNull();
+  });
+  test("the tab's icon follows the host like any page, so nobody can ask for another dealer's", () => {
+    for (const path of ["/favicon.ico", "/dealer-icon"]) {
+      expect(forwarded(middleware(req("aamotorpdx.localhost:3000", path)), "x-dealer-slug"), path).toBe("aamotorpdx");
+      expect(middleware(req("evil.example.com", path, { "x-dealer-slug": "aamotorpdx" })).status, path).toBe(404);
+      const portal = middleware(req("app.localhost:3000", path, { accept: "*/*", "x-dealer-slug": "aamotorpdx", "x-platform-path": "/portal" }));
+      expect(portal.status, path).toBe(200);
+      expect(passedOn(portal)).toEqual(expect.not.arrayContaining(["x-dealer-slug", "x-platform-path"]));
+      expect(unstable_doesMiddlewareMatch({ config, url: path }), path).toBe(true);
+    }
   });
   test("strips a client-sent x-dealer-slug on a cron path", () => {
     const res = middleware(req("cron.vercel.example", "/api/cron/x", { accept: "*/*", "x-dealer-slug": "aamotorpdx" }));

@@ -28,10 +28,15 @@ const loose = (text: string) =>
     .replace(/-/g, "[\\s-]?");
 const standalone = (pattern: string) => new RegExp(`(?<![\\p{L}\\d])(?:${pattern})(?![\\p{L}\\d])`, "giu");
 
+/** What some cars are called in place of their model: the BMW 3 Series with the trim "328i xDrive" is a "BMW 328i". */
+const TRIM_CODE = /^[a-z]{0,3}[\s-]?\d{3}[a-z]{0,2}(?![a-z\d])/i;
+
 /** "2020 Honda Civic EX", "Honda Civic", "2020 Civic"... longest first. Never a bare number. */
 function carNames({ year, make, model, trim }: Named): string[] {
   if (!model) return [];
   const models = trim ? [`${model} ${trim}`, model] : [model];
+  const code = trim && TRIM_CODE.exec(trim)?.[0];
+  if (code) models.push(trim, code, code.replace(/\s/, ""));
   return models
     .flatMap((m) => [`${year} ${make} ${m}`, `${year} ${m}`, `${make} ${m}`, m])
     .filter((name) => /\p{L}/u.test(name));
@@ -76,11 +81,22 @@ function replaceNamesakes(text: string, similar: Vehicle[]): string {
   return result;
 }
 
+/** "4WD", "8-Speed Automatic" or just "8-speed", if the car's data says so. Anything without a digit needs no replacing. */
+function replaceSpecs(text: string, { drivetrain, transmission, fuel, exteriorColor }: Vehicle): string {
+  const values = [drivetrain, transmission, fuel, exteriorColor].flatMap((value) => (value ? [value, ...value.split(/\s+/)] : []));
+  return values
+    .filter((value) => /\d/.test(value) && /\p{L}/u.test(value))
+    .reduce((result, value) => result.replace(standalone(loose(value)), "knownspec"), text);
+}
+
 const DAY = "(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*";
 const DAYS = `(?:(?<first>${DAY})(?:\\s*(?:to|through|thru|and|&|-)\\s*(?<last>${DAY}))?|(?<weekdays>weekdays))`;
 const TIMES =
   "(?<openHour>\\d{1,2})(?::(?<openMinute>\\d\\d))?\\s*(?:(?<openHalf>[ap])(?:m\\b|\\.m\\b\\.?))?\\s*(?:to|until|through|and|-)\\s*" +
   "(?<closeHour>\\d{1,2})(?::(?<closeMinute>\\d\\d))?\\s*(?<closeHalf>[ap])(?:m\\b|\\.m\\b\\.?)";
+
+/** What may stand between a day and its hours: "On Saturday we are open from 10 AM to 3 PM." */
+const ARE_OPEN = "(?:we(?:'re| are)(?: here| open)?|our hours are|you can (?:stop by|come by|visit)(?: us)?)";
 
 /** Replaces opening hours that match the dealer's. Wrong hours keep their digits and are rejected. */
 function replaceHours(text: string, hours: ReplyContext["dealer"]["hours"]): string {
@@ -105,7 +121,7 @@ function replaceHours(text: string, hours: ReplyContext["dealer"]["hours"]): str
   };
   return text
     .replace(new RegExp(`\\b${TIMES}[ \\t]+(?:on[ \\t]+)?${DAYS}\\b`, "gi"), check)
-    .replace(new RegExp(`\\b${DAYS}[ \\t]*[,:]?[ \\t]*(?:(?:from|between)[ \\t]+)?${TIMES}`, "gi"), check);
+    .replace(new RegExp(`\\b${DAYS}[ \\t]*[,:]?[ \\t]*(?:${ARE_OPEN}[ \\t]+)?(?:(?:from|between)[ \\t]+)?${TIMES}`, "gi"), check);
 }
 
 /** The listed price, and only where the words around it say that it is the listed price. */
@@ -122,6 +138,7 @@ function replaceListedPrice(text: string, price: number): string {
 const HARMLESS: [RegExp, string][] = [
   [/\bfeel free to\b/g, "please"],
   [/\b(?:will (?:confirm|check|verify)|ask(?:ed|ing)? about|questions? about) (?:(?:the|its|current) )*availability\b/g, "thanks"],
+  [/\b(?:check(?:ing)? on|inquiring about|(?:thanks|thank you) for checking) (?:(?:the|its|current) )*availability\b/g, "thanks"],
   [/\b(?:confirm|check|ask|asked|asking|see|know) (?:whether|if) (?:it|that|askedcar|the askedcar) is (?:still )?available\b/g, "thanks"],
   [/\b(?:team|someone|staff|we) (?:is|are|will be) available to (?:help|talk|answer)\b/g, "thanks"],
 ];
@@ -150,6 +167,23 @@ const ENGLISH =
 const CLOSING = /^(?:thanks|thank you|many thanks|thanks again|best|best regards|kind regards|warm regards|regards|sincerely|all the best)[,.]?$/i;
 
 const sentences = (text: string) => text.split(/[.!?]+|\n/).map((s) => s.trim()).filter(Boolean);
+
+/**
+ * Whether the price of the car asked about is given for a similar one: the car named last before the price,
+ * or else right after it, or else in the sentences before.
+ */
+function pricesAnotherCar(words: string): boolean {
+  let earlier: string | undefined;
+  for (const sentence of sentences(words)) {
+    const cars = [...sentence.matchAll(/\b(?:askedcar|othercar)\b/g)];
+    for (const { index } of sentence.matchAll(/\bknownprice\b/g)) {
+      const nearest = cars.findLast((car) => car.index < index) ?? cars[0];
+      if ((nearest?.[0] ?? earlier) === "othercar") return true;
+    }
+    earlier = cars.at(-1)?.[0] ?? earlier;
+  }
+  return false;
+}
 
 /** "has sold", "was recently sold". Not "hasn't sold" or "if it has sold". */
 const SAYS_SOLD = /\b(?:has|have|was|is|been|it's|that's)(?: \w+){0,2} sold\b|\baskedcar(?: you asked about)?(?: (?:just|recently|already))? sold\b/;
@@ -213,6 +247,7 @@ export function guardReply({ subject, text }: { subject: string; text: string },
     .replace(standalone(loose(city)), "thecity")
     .replace(new RegExp(phone, "g"), "thephone");
   known = replaceCars(replaceNamesakes(replaceHours(known, dealer.hours), similar), cars);
+  if (vehicle) known = replaceSpecs(known, vehicle);
   if (vehicle && vehicle.status === "LISTED" && vehicle.price > 0) known = replaceListedPrice(known, vehicle.price);
 
   // 2 and 3. No other number, and no unusual character. What the shopper typed is taken out for these
@@ -232,6 +267,7 @@ export function guardReply({ subject, text }: { subject: string; text: string },
   // 4. The words.
   const words = HARMLESS.reduce((result, [phrase, replacement]) => result.replace(phrase, replacement), known.toLowerCase());
   for (const [reason, pattern] of FORBIDDEN) if (pattern.test(words)) return reject(reason);
+  if (pricesAnotherCar(words)) return reject("price_of_other");
   if (/(?:\b[a-z]\b[\s.-]*){3}/.test(words) || HIDDEN_WORDS.test(words.replace(/[^a-z]/g, ""))) return reject("hidden_word");
 
   for (const sentence of sentences(words)) {

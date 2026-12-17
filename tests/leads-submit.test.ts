@@ -9,8 +9,12 @@ import { resetDb } from "./helpers/db";
 const { after, processLead, request } = vi.hoisted(() => ({
   after: vi.fn<(task: () => unknown) => void>(),
   processLead: vi.fn(async () => {}),
-  request: { dealerSlug: "aamotorpdx" },
+  request: { dealerSlug: "aamotorpdx", smsEnabled: false },
 }));
+vi.mock("@/dealers", async (original) => {
+  const dealers = await original<typeof import("@/dealers")>();
+  return { ...dealers, currentDealer: async () => ({ ...(await dealers.currentDealer()), smsEnabled: request.smsEnabled }) };
+});
 vi.mock("next/server", async (original) => ({ ...(await original<object>()), after }));
 vi.mock("next/headers", () => ({ headers: async () => new Headers({ "x-dealer-slug": request.dealerSlug }) }));
 vi.mock("@/leads/process", () => ({ processLead }));
@@ -83,6 +87,7 @@ beforeEach(async () => {
   after.mockReset();
   processLead.mockClear();
   request.dealerSlug = DEALER;
+  request.smsEnabled = false;
 });
 
 describe("submitLead stores a lead", () => {
@@ -150,6 +155,14 @@ describe("vehicle", () => {
 });
 
 describe("text consent", () => {
+  beforeEach(() => void (request.smsEnabled = true));
+
+  test("a dealer that sends no texts gets no agreement to them, whatever was sent", async () => {
+    request.smsEnabled = false;
+    expect((await store(lead({ smsConsent: true, phone: "503-555-0100" }))).smsConsent).toBe(false);
+    expect((await store(lead({ smsConsent: true }))).phone).toBeNull(); // and no phone number is asked for
+  });
+
   test.each([true, false])("ticked %s with a phone number is stored as chosen", async (smsConsent) => {
     expect((await store(lead({ smsConsent, phone: "503-555-0100" }))).smsConsent).toBe(smsConsent);
   });
@@ -349,7 +362,21 @@ describe("submitLeadForm", () => {
     return data;
   }
 
+  test("a lead's time is when it arrived, not when it was saved", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date() });
+    try {
+      const arrived = Date.now();
+      const saving = submitLead(lead());
+      vi.setSystemTime(arrived + 9_000); // as if the database had been slow
+      await saving;
+      expect((await prisma.lead.findFirstOrThrow()).createdAt.getTime()).toBe(arrived);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   test("stores the lead and confirms with the name and address it will reply to", async () => {
+    request.smsEnabled = true;
     const state = await submitLeadForm(START, form({ phone: "503-555-0100", smsConsent: "on" }));
     expect(state).toEqual({ status: "sent", firstName: "Testy", email: "testy@example.com" });
     expect(await prisma.lead.findFirst()).toMatchObject({ phone: "503-555-0100", smsConsent: true });

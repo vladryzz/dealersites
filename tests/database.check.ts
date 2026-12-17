@@ -80,7 +80,7 @@ const there = (count: number, extra: Partial<Prisma.LeadCreateManyInput> = {}) =
 /** Sends a form as a shopper does who is asked to send it again while we are busy. */
 async function send(server: Server, extra: Partial<SentForm> = {}) {
   const form: SentForm = {
-    dealer: server.dealer, formKey: randomUUID(), contentHash: "h", email: `${randomUUID()}@example.com`, suspicion: null, visitorKey: null, ...extra,
+    dealer: server.dealer, sentAt: new Date(), formKey: randomUUID(), contentHash: "h", email: `${randomUUID()}@example.com`, suspicion: null, visitorKey: null, ...extra,
   };
   for (let tries = 0; tries < 50; tries++) {
     const { result } = await server.saveOnce(form, async () => person);
@@ -113,7 +113,7 @@ test.each<[string, number, Partial<Prisma.LeadCreateManyInput>, Partial<SentForm
 });
 
 test("the same form sent 12 times at once is one lead", async () => {
-  const form = { formKey: randomUUID(), ...EMAIL };
+  const form = { sentAt: new Date(), formKey: randomUUID(), ...EMAIL };
   expect(tally(await atOnce(12, (server) => send(server, form)))).toEqual({ sent: 12 });
   expect(await prisma.lead.count()).toBe(1);
 });
@@ -176,7 +176,7 @@ test.skipIf(!inject("runsTogether"))("nobody waits without limit for a lock that
   const [server] = servers;
   const start = performance.now();
   const took = async (work: Promise<unknown>) => (await work.catch(() => {}), performance.now() - start);
-  const form: SentForm = { dealer: server.dealer, formKey: randomUUID(), contentHash: "h", ...EMAIL, suspicion: null, visitorKey: null };
+  const form: SentForm = { dealer: server.dealer, sentAt: new Date(), formKey: randomUUID(), contentHash: "h", ...EMAIL, suspicion: null, visitorKey: null };
   const [lead, login, notice, check, importing] = await Promise.all([
     took(server.saveOnce(form, async () => person)),
     took(server.startAttempt({ email: "pat@dealer.example", address: "203.0.113.10" })),

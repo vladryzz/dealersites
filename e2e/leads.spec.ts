@@ -1,14 +1,12 @@
 import { expect, test, type Page } from "@playwright/test";
 import { prisma } from "@/db/client";
 import {
-  byVin, collectErrors, comeBack, emptyMailbox, hasEmails, makeOld, readEmail, readHeldNotice, seedInventory, typeLikePeople,
+  byVin, collectErrors, comeBack, emptyMailbox, hasEmails, makeOld, ownerHadAnEmail, readEmail, readHeldNotice, seedInventory, typeLikePeople,
 } from "./helpers";
 
 const CAR = "/cars/2020-honda-civic-000001";
 const PHONE = "(503) 386-2867";
 const CONFIRMATION = "Thanks, Testy. We're sending a reply to testy@example.com.";
-const VEHICLE_CONSENT = "Text me about this vehicle. Message and data rates may apply. Reply STOP to opt out.";
-const REQUEST_CONSENT = "Text me about my request. Message and data rates may apply. Reply STOP to opt out.";
 
 const main = (page: Page) => page.locator("main");
 const field = (page: Page, label: string) => main(page).getByRole("textbox", { name: label });
@@ -17,6 +15,12 @@ const confirmation = (page: Page) => main(page).getByText(CONFIRMATION);
 
 const phoneBesideConfirmation = (page: Page) =>
   page.locator("main section").filter({ hasText: CONFIRMATION }).locator('a[href="tel:+15033862867"]');
+
+/** No dealer sends texts yet, so no form asks whether it may. */
+async function expectNoTexts(page: Page) {
+  await expect(main(page).getByRole("checkbox")).toHaveCount(0);
+  await expect(main(page).getByText(/text me|texting/i)).toHaveCount(0);
+}
 
 async function fillContact(page: Page, email = "testy@example.com") {
   await field(page, "First name").fill("Testy");
@@ -32,11 +36,10 @@ test.afterAll(() => prisma.$disconnect());
 test("a question about a car is saved and confirmed", async ({ page }) => {
   const errors = collectErrors(page);
   await page.goto(CAR);
-  await expect(page.getByLabel(VEHICLE_CONSENT)).not.toBeChecked();
+  await expectNoTexts(page);
   await fillContact(page);
   await field(page, "Phone").fill("503-555-0100");
   await field(page, "Message").fill("Can I see it on Saturday?");
-  await page.getByLabel(VEHICLE_CONSENT).check();
   await submit(page, "Check availability").click();
 
   await expect(confirmation(page)).toBeVisible();
@@ -50,7 +53,7 @@ test("a question about a car is saved and confirmed", async ({ page }) => {
       vehicleId: car.id,
       phone: "503-555-0100",
       message: "Can I see it on Saturday?",
-      smsConsent: true,
+      smsConsent: false,
     }),
   ]);
   expect(errors).toEqual([]);
@@ -77,7 +80,7 @@ test("a question about a car sends the reply, the ADF and the dealer's alert", a
   expect(adf).toContain("<email>testy@example.com</email>");
 
   const alert = await readEmail(id, "alert");
-  expect(alert).toContain("To: dealer@example.com\nReply-To: testy@example.com\nSubject: New VEHICLE lead: Testy McSample — 2020 Honda Civic");
+  expect(alert).toContain("To: dealer@example.com\nReply-To: testy@example.com\nSubject: New lead (Car question): Testy McSample — 2020 Honda Civic");
   expect(alert).toContain("> Can I see it on Saturday?");
   expect(alert).not.toContain("NOT ANSWERED");
 
@@ -94,7 +97,6 @@ test("errors appear at their fields, keep what was typed and move focus to the f
   await field(page, "Email").fill("testy@");
   await field(page, "Phone").fill("503-555-0100");
   await field(page, "Message").fill("Hello");
-  await page.getByLabel(VEHICLE_CONSENT).check();
   await submit(page, "Check availability").click();
 
   await expect(main(page).getByRole("alert")).toHaveText("Please check 2 fields below.");
@@ -104,7 +106,6 @@ test("errors appear at their fields, keep what was typed and move focus to the f
   await expect(field(page, "Last name")).not.toHaveAttribute("aria-invalid");
   await expect(field(page, "Email")).toHaveValue("testy@");
   await expect(field(page, "Message")).toHaveValue("Hello");
-  await expect(page.getByLabel(VEHICLE_CONSENT)).toBeChecked();
   expect(await prisma.lead.count()).toBe(0);
 
   await fillContact(page);
@@ -225,19 +226,6 @@ test.describe("when a lead is saved but the answer is lost", () => {
   });
 });
 
-test("asking for texts without a phone number is pointed out at the phone field", async ({ page }) => {
-  await page.goto(CAR);
-  await fillContact(page);
-  await page.getByLabel(VEHICLE_CONSENT).check();
-  await submit(page, "Check availability").click();
-  await expect(field(page, "Phone")).toBeFocused();
-  await expect(field(page, "Phone")).toHaveAccessibleDescription(
-    "Enter a phone number to get texts, or untick the box below",
-  );
-  await expect(page.getByLabel(VEHICLE_CONSENT)).toBeChecked();
-  expect(await prisma.lead.count()).toBe(0);
-});
-
 for (const [url, button] of [[CAR, "Check availability"], ["/contact", "Send message"]]) {
   test(`the phone number appears once beside the confirmation: ${url}`, async ({ page }) => {
     await page.goto(url);
@@ -252,7 +240,7 @@ test("a sold car's form asks about similar cars", async ({ page }) => {
   await prisma.vehicle.update({ where: byVin("01"), data: { status: "SOLD", soldAt: new Date() } });
   await page.goto(CAR);
   await expect(page.getByRole("heading", { name: "Ask about similar cars" })).toBeVisible();
-  await expect(page.getByLabel(REQUEST_CONSENT)).not.toBeChecked();
+  await expectNoTexts(page);
   await expect(main(page)).not.toContainText(/available|availability/i);
   await fillContact(page);
   await submit(page, "Ask about similar cars").click();
@@ -263,7 +251,7 @@ test("a sold car's form asks about similar cars", async ({ page }) => {
 
 test("a car to sell is saved with its details", async ({ page }) => {
   await page.goto("/sell");
-  await expect(page.getByLabel(REQUEST_CONSENT)).not.toBeChecked();
+  await expectNoTexts(page);
   await submit(page, "Send car details").click();
   await expect(field(page, "Year")).toBeFocused();
   await expect(main(page).getByRole("alert")).toHaveText("Please check 7 fields below.");
@@ -284,7 +272,7 @@ test("a car to sell is saved with its details", async ({ page }) => {
 
 test("a message from the contact page is saved", async ({ page }) => {
   await page.goto("/contact");
-  await expect(page.getByLabel(REQUEST_CONSENT)).not.toBeChecked();
+  await expectNoTexts(page);
   await fillContact(page);
   await submit(page, "Send message").click();
   await expect(confirmation(page)).toBeVisible();
@@ -302,7 +290,7 @@ test("people cannot reach the honeypot", async ({ page }) => {
     visited.push(await page.evaluate(() => document.activeElement?.getAttribute("name") ?? null));
     await page.keyboard.press("Tab");
   }
-  expect(visited).toEqual(expect.arrayContaining(["firstName", "lastName", "email", "phone", "message", "smsConsent"]));
+  expect(visited).toEqual(expect.arrayContaining(["firstName", "lastName", "email", "phone", "message"]));
   expect(visited).not.toContain("website");
 });
 
@@ -324,6 +312,7 @@ const tokensSent = (page: Page) => {
 for (const [url, button] of [[CAR, "Check availability"], ["/contact", "Send message"], ["/sell", "Send car details"]]) {
   test(`a form with its hidden field filled is held: ${url}`, async ({ page, request }) => {
     await emptyMailbox();
+    await ownerHadAnEmail();
     await page.goto(url);
     if (url === "/sell") for (const [label, text] of [["Year", "2015"], ["Make", "Subaru"], ["Model", "Outback"], ["Mileage", "9"]]) await field(page, label).fill(text);
     await fillContact(page);

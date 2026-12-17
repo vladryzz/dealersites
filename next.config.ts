@@ -25,6 +25,8 @@ const nextConfig: NextConfig = {
     // Last, because of several rules for one header the last wins.
     { source: "/portal/leads/:id/id-scan", headers: Object.entries(SCAN_HEADERS).map(([key, value]) => ({ key, value })) },
   ],
+  // Browsers and search engines also ask for this address without reading a page.
+  rewrites: async () => [{ source: "/favicon.ico", destination: "/dealer-icon" }],
   // The host refuses a request over 4.5 MB. An ID scan may be 4 MB (MAX_SCAN_BYTES in src/credit/scan.ts).
   experimental: { serverActions: { bodySizeLimit: 4_500_000 } },
   distDir: isE2e ? ".next-e2e" : ".next",

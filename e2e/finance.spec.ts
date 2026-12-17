@@ -160,6 +160,42 @@ test("a whole application without an ID photo is saved encrypted, confirmed and 
   expect(errors).toEqual([]);
 });
 
+test("a car's page leads to an application for that car", async ({ page }) => {
+  await prisma.vehicle.create({
+    data: {
+      dealerSlug: "aamotorpdx", vin: "TESTVIN0000000001", stockNumber: "S1", year: 2020, make: "Honda", model: "Civic", trim: "EX",
+      price: 18995, mileage: 42100, bodyType: "CAR",
+    },
+  });
+  const car = main(page).getByText("For the 2020 Honda Civic EX", { exact: true });
+  await fillAll(page, async () => {
+    await page.goto("/cars/2020-honda-civic-000001");
+    await main(page).getByRole("link", { name: "Apply for financing" }).click();
+    await expect(page).toHaveURL("/finance?car=2020-honda-civic-000001");
+    await expect(car).toBeVisible();
+    await expect(main(page).getByText("Nothing from your application goes into our emails except your name, email address, phone number and the car you chose.")).toBeVisible();
+  });
+  await expect(car).toBeVisible();
+  await agree(page);
+  await press(page, "Send application");
+  await expect(confirmation(page)).toBeVisible();
+  const { app } = await stored();
+  expect(app.lead.vehicleId).toBe((await prisma.vehicle.findFirstOrThrow()).id);
+  expect(await readEmail(app.leadId, "adf")).toContain("<vin>TESTVIN0000000001</vin>");
+  expect(await readEmail(app.leadId, "alert")).toContain("CAR THEY WANT TO FINANCE\n2020 Honda Civic EX");
+  expect(await readEmail(app.leadId, "reply")).not.toContain("Civic");
+
+  // A car that is sold, or never was there, doesn't stop anyone.
+  await prisma.vehicle.updateMany({ data: { status: "SOLD", soldAt: new Date() } });
+  await page.goto("/cars/2020-honda-civic-000001");
+  await expect(main(page).getByRole("link", { name: "Apply for financing" })).toHaveCount(0);
+  for (const slug of ["2020-honda-civic-000001", "nope"]) {
+    await page.goto(`/finance?car=${slug}`);
+    await expect(heading(page, "About you")).toBeVisible();
+    await expect(main(page).getByText(/^For the/)).toHaveCount(0);
+  }
+});
+
 test("a large ID photo is shrunk, loses its name, can be checked and arrives encrypted", async ({ page }) => {
   await page.goto("/finance");
   await fillYou(page);

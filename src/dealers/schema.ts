@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { circleIn } from "./redirect";
+import { isVisibleAccent } from "./format";
+import { circleIn, listedTwice } from "./redirect";
 
 /** Marker for values only the dealership owner can supply. */
 export const PLACEHOLDER = "TODO_FROM_OWNER";
@@ -10,15 +11,19 @@ export const PLACEHOLDER = "TODO_FROM_OWNER";
  */
 export const REPLY_PLACEHOLDERS = ["vehicle", "dealerName", "phone", "address", "hours"] as const;
 
+/** Those allowed in `about` and the answers in `faq`, so that a change of hours, phone or address is made in one place. */
+export const PAGE_PLACEHOLDERS = ["dealerName", "phone", "address", "hours"] as const;
+
 const nonEmpty = z.string().trim().min(1);
 
-const templateText = nonEmpty.superRefine((text, ctx) => {
-  for (const [, name] of text.matchAll(/\{(\w+)\}/g)) {
-    if (!(REPLY_PLACEHOLDERS as readonly string[]).includes(name)) {
-      ctx.addIssue({ code: "custom", message: `Unknown reply placeholder {${name}}` });
+const textWith = (placeholders: readonly string[]) =>
+  nonEmpty.superRefine((text, ctx) => {
+    for (const [, name] of text.matchAll(/\{(\w+)\}/g)) {
+      if (!placeholders.includes(name)) ctx.addIssue({ code: "custom", message: `Unknown placeholder {${name}}` });
     }
-  }
-});
+  });
+const templateText = textWith(REPLY_PLACEHOLDERS);
+const pageText = textWith(PAGE_PLACEHOLDERS);
 
 function isTimeZone(name: string): boolean {
   try {
@@ -29,13 +34,20 @@ function isTimeZone(name: string): boolean {
   }
 }
 
-/** Today at the dealership, as YYYY-MM-DD. */
-const today = (timeZone: string) => new Intl.DateTimeFormat("en-CA", { timeZone, dateStyle: "short" }).format(new Date());
+/** Today at the dealership, as YYYY-MM-DD. From its parts: how a language writes a whole date can change with an update. */
+function today(timeZone: string): string {
+  const parts = new Intl.DateTimeFormat("en-US", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date());
+  const part = (type: string) => parts.find((p) => p.type === type)!.value;
+  return `${part("year")}-${part("month")}-${part("day")}`;
+}
 
 /** A path of this site: no full address, and not "//other.site". */
 const sitePath = z.string().regex(/^\/(?!\/)/, 'must be a path that starts with one "/", like "/about"');
 /** What follows "?" or "#" in an old address is never looked at, so an entry with it would never match. */
 const oldPath = sitePath.regex(/^[^?#]*$/, 'must end before any "?" or "#"');
+
+/** Where a picture or a video is: on the web with https, or a path of this site. */
+const mediaAddress = z.string().regex(/^(https:\/\/[^/\s]+\/|\/(?!\/))\S+$/, 'must be an https address, or a path that starts with one "/"');
 
 /** Where the placeholder still stands, like "dealercenter.leadEmail". */
 function placeholderPaths(value: unknown, path = ""): string[] {
@@ -54,6 +66,8 @@ export const DealerConfigSchema = z
       leadEmail: nonEmpty,
       feedPath: nonEmpty,
       fieldMap: z.record(z.string(), z.string()),
+      /** What stands between the photo links in their column, like "|" or ",". */
+      photoSeparator: z.string().min(1),
     }),
     notifyEmails: z.array(nonEmpty).min(1),
     phone: nonEmpty,
@@ -66,14 +80,34 @@ export const DealerConfigSchema = z
       .min(1),
     brand: z.object({
       logoUrl: nonEmpty,
-      accent: z.string().regex(/^#[0-9a-fA-F]{6}$/, "accent must be a #rrggbb hex color"),
+      /** The color of the main buttons. Without it they are black. */
+      accent: z
+        .string()
+        .regex(/^#[0-9a-fA-F]{6}$/, "accent must be a #rrggbb hex color")
+        .refine(isVisibleAccent, "accent is too light: buttons would be hard to see on white and light grey. Choose a darker color (at least 3:1 on #f2f2f2)")
+        .optional(),
     }),
+    /** Plays at the top of the home page, without sound and in black and white. Without it the newest car's photo is there. */
+    heroVideo: z
+      .object({
+        /** H.264, which every phone plays. */
+        mp4: mediaAddress,
+        /** The same video, smaller, for browsers that can play it. */
+        webm: mediaAddress.optional(),
+        /** A picture from the video. Shown first, and instead of it where the video doesn't load. */
+        still: mediaAddress,
+        /** Shown at the end of the home page, like "Video: Jane Roe". */
+        credit: nonEmpty.optional(),
+      })
+      .optional(),
     tagline: nonEmpty,
-    about: nonEmpty,
-    faq: z.array(z.object({ q: nonEmpty, a: nonEmpty })),
+    about: pageText,
+    faq: z.array(z.object({ q: nonEmpty, a: pageText })),
     sendingDomain: z.string().optional(),
     /** Old address to ours, both as paths: { "/inventory.aspx": "/" }. See `redirectTarget`. */
     redirects: z.record(oldPath, sitePath).superRefine((redirects, ctx) => {
+      const twice = listedTwice(redirects);
+      if (twice !== null) ctx.addIssue({ code: "custom", message: `redirects has "${twice}" twice (upper and lower case and a slash at the end make no difference)` });
       const path = circleIn(redirects);
       if (path !== null) ctx.addIssue({ code: "custom", message: `redirects go round in a circle from "${path}"` });
     }),
