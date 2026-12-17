@@ -89,11 +89,29 @@ enum NoticeKind {
 enum AccessPart {
   DETAILS
   ID_SCAN
+  /// The whole Social Security number. The details show only its last four digits.
+  SSN
 }
 
 enum Role {
   OWNER
   DEALER
+}
+
+/// What was tried at a login. Only the last three open the portal.
+enum LoginStep {
+  PASSWORD
+  CODE
+  RECOVERY_CODE
+  /// The first code of a newly set up authenticator app.
+  SETUP
+}
+
+/// What the owner did that can't be undone.
+enum OwnerActionKind {
+  DELETED_APPLICATION
+  DELETED_LEAD
+  RESET_SECOND_STEP
 }
 
 model Vehicle {
@@ -287,17 +305,20 @@ model RefusedForms {
 
 model CreditApp {
   id         String    @id @default(cuid())
-  leadId     String    @unique
-  /// Base64 AES-GCM payload. Empty once its time is up, also while the ID scan can't be deleted yet.
+  /// Null once the owner has deleted the lead. This row stays, because the record of who opened it hangs on it.
+  leadId     String?   @unique
+  /// AES-GCM payload with the id of its key (src/credit/crypto.ts). Empty once its time is up, also while the ID scan can't be deleted yet.
   encrypted  String
   /// Where the encrypted ID scan is stored.
   idScanKey  String?
   purgeAfter DateTime
   /// Set once both the payload and the ID scan are gone.
   purgedAt   DateTime?
+  /// Set if the owner deleted it before its time was up.
+  deletedEarlyAt DateTime?
 
   // Restrict: a lead with a credit app is never silently deleted.
-  lead     Lead              @relation(fields: [leadId], references: [id], onDelete: Restrict)
+  lead     Lead?             @relation(fields: [leadId], references: [id], onDelete: Restrict)
   accesses CreditAppAccess[]
 }
 
@@ -321,6 +342,7 @@ model CreditAppAccess {
   user      User      @relation(fields: [userId], references: [id], onDelete: Restrict)
 
   @@index([creditAppId])
+  @@index([userId, at])
 }
 
 model User {
@@ -331,8 +353,72 @@ model User {
   dealerSlug   String?
   /// Part of every session of this user. Logging out raises it, which ends them all.
   sessionVersion Int @default(0)
+  /// The key of their authenticator app, encrypted like a credit application. Null: they set one up at the next login.
+  totpSecret     String?
+  totpSetUpAt    DateTime?
+  /// The 30 seconds that the last accepted code belongs to. No code of these or earlier ones is taken again.
+  totpLastStep   Int?
 
-  accesses CreditAppAccess[]
+  accesses      CreditAppAccess[]
+  recoveryCodes RecoveryCode[]
+  logins        LoginEvent[]
+}
+
+/// For somebody whose phone is gone. Each works once.
+model RecoveryCode {
+  id       String    @id @default(cuid())
+  userId   String
+  codeHash String
+  usedAt   DateTime?
+  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, codeHash])
+}
+
+/// Every password and code that was checked at the login, right or wrong, but never what was typed. Kept for a year.
+model LoginEvent {
+  id     String    @id @default(cuid())
+  /// Null: there is no such user.
+  userId String?
+  step   LoginStep
+  ok     Boolean
+  at     DateTime  @default(now())
+  user   User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId, at])
+  @@index([at])
+}
+
+/// What the owner deleted or reset, and when. Only ids: what was deleted must not live on here.
+model OwnerAction {
+  id           String          @id @default(cuid())
+  kind         OwnerActionKind
+  /// The owner's. Ids without relations, so that this stays whatever happens to the rest.
+  byUserId     String
+  dealerSlug   String?
+  leadId       String?
+  targetUserId String?
+  at           DateTime        @default(now())
+
+  @@index([at])
+}
+
+/// One known text, encrypted with PII_ENCRYPTION_KEY, to notice at once when that key is a wrong one.
+model KeyCheck {
+  id      String @id
+  payload String
+}
+
+/// How many credit applications couldn't be saved, and why, as a short code. Nothing of them is stored.
+model FailedApplications {
+  dealerSlug String
+  /// The start of the ten minutes in which they came.
+  startsAt   DateTime
+  code       String
+  forms      Int
+  lastAt     DateTime
+
+  @@id([dealerSlug, startsAt, code])
 }
 
 model ImportRun {

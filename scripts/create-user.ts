@@ -2,6 +2,7 @@
 //   pnpm user pat@example.com --dealer aamotorpdx
 //   pnpm user sam@example.com --owner
 //   pnpm user pat@example.com                      (new password for an existing user)
+// A new password leaves the authenticator app as it is. To let somebody set up a new one: pnpm reset-code <email>
 // It asks for the password. Never put one in the command: the shell keeps a history.
 import path from "node:path";
 import { parseArgs } from "node:util";
@@ -40,7 +41,7 @@ async function main() {
     const saved = await saveUser({ ...user, password });
     if (!saved.ok) throw new Error(`${saved.problem} Nothing was saved.`);
     const who = saved.role === "OWNER" ? "owner" : `dealer user of ${saved.dealerSlug}`;
-    console.log(saved.isNew ? `Created the ${who}.` : `Changed the password of the ${who}. They are signed out everywhere.`);
+    console.log(saved.isNew ? `Created the ${who}. At the first login they set up an authenticator app on their phone.` : `Changed the password of the ${who}. They are signed out everywhere.`);
   } finally {
     await prisma.$disconnect();
   }

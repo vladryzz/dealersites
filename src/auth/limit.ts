@@ -15,9 +15,14 @@ export const WINDOW_MS = 15 * 60 * 1000;
  * browser that signed in before has only its own.
  */
 export const ATTEMPT_LIMITS = { accountAndAddress: 5, address: 20, accountAndNetwork: 20, network: 100, account: 500, knownBrowser: 10 };
+/**
+ * For the codes of the second step. Whoever gets there knows the password already, so the account's limit is low:
+ * of a million codes three are right at a time, and 10 guesses in 15 minutes find one in about a year.
+ */
+export const CODE_LIMITS: typeof ATTEMPT_LIMITS = { ...ATTEMPT_LIMITS, account: 10 };
 
 export type LoginSource = {
-  /** Trimmed and in lowercase. */
+  /** Whose password: the email, trimmed and in lowercase. For a code, the user's id after "code:". */
   email: string;
   /** Null if the host didn't say. */
   address: string | null;
@@ -41,7 +46,7 @@ function keysOf({ email, address, browserId }: LoginSource) {
  * Counts an attempt as failed before its password is checked, so that simultaneous ones can't all
  * pass. False if there were too many; that one isn't counted, so trying again never extends the wait.
  */
-export async function startAttempt(source: LoginSource): Promise<boolean> {
+export async function startAttempt(source: LoginSource, most = ATTEMPT_LIMITS): Promise<boolean> {
   const keys = keysOf(source);
   const { accountKey, addressKey, networkKey, browserKey } = keys;
   const now = new Date();
@@ -52,22 +57,22 @@ export async function startAttempt(source: LoginSource): Promise<boolean> {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`login:${key}`}))`;
     }
     const limits = browserKey
-      ? [{ where: { accountKey, browserKey }, limit: ATTEMPT_LIMITS.knownBrowser }]
+      ? [{ where: { accountKey, browserKey }, limit: most.knownBrowser }]
       : [
           // Without an address there is nothing to tell strangers apart by, so they don't share a limit.
           ...(addressKey
             ? [
-                { where: { accountKey, addressKey, browserKey: null }, limit: ATTEMPT_LIMITS.accountAndAddress },
-                { where: { addressKey }, limit: ATTEMPT_LIMITS.address },
+                { where: { accountKey, addressKey, browserKey: null }, limit: most.accountAndAddress },
+                { where: { addressKey }, limit: most.address },
               ]
             : []),
           ...(networkKey
             ? [
-                { where: { accountKey, networkKey, browserKey: null }, limit: ATTEMPT_LIMITS.accountAndNetwork },
-                { where: { networkKey }, limit: ATTEMPT_LIMITS.network },
+                { where: { accountKey, networkKey, browserKey: null }, limit: most.accountAndNetwork },
+                { where: { networkKey }, limit: most.network },
               ]
             : []),
-          { where: { accountKey, browserKey: null }, limit: ATTEMPT_LIMITS.account },
+          { where: { accountKey, browserKey: null }, limit: most.account },
         ];
     for (const { where, limit } of limits) {
       if ((await tx.loginAttempt.count({ where: { ...where, ...recent } })) >= limit) return false;

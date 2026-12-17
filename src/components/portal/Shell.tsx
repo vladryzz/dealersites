@@ -6,6 +6,8 @@ import type { SessionUser } from "@/auth/session";
 import { allDealers } from "@/dealers";
 import { PrivatePage } from "./PrivatePage";
 
+export { PAGE_TITLE, SECTION_TITLE } from "./styles";
+
 /** Around every page that needs a login. The pages check the login themselves. */
 export function Shell({ user, children }: { user: SessionUser; children: ReactNode }) {
   const dealer = allDealers().find(({ slug }) => slug === user.dealerSlug);
@@ -36,6 +38,3 @@ export function Shell({ user, children }: { user: SessionUser; children: ReactNo
     </>
   );
 }
-
-export const PAGE_TITLE = "text-[1.75rem] leading-[1.15] font-semibold tracking-[-0.02em] text-balance wrap-anywhere sm:text-[2rem]";
-export const SECTION_TITLE = "text-lg font-semibold tracking-tight";
