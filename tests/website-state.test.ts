@@ -74,9 +74,9 @@ describe("isPaused", () => {
   });
 
   describe.each([
-    ["fails", () => Promise.reject(Object.assign(new Error("password=hunter2 refused"), { code: "P1001" }))],
-    ["hangs", () => new Promise<never>(() => {})],
-  ])("a database that %s", (_, query) => {
+    ["fails", "P1001", 0, () => Promise.reject(Object.assign(new Error("password=hunter2 refused"), { code: "P1001" }))],
+    ["hangs", "timeout", 1_000, () => new Promise<never>(() => {})],
+  ])("a database that %s", (_, code, failsAfter, query) => {
     const breaks = () => vi.spyOn(prisma.dealerAccount, "findUnique").mockImplementation(query as never);
 
     test.each([true, false])("leaves the website as it was last known (paused: %s)", async (paused) => {
@@ -94,17 +94,16 @@ describe("isPaused", () => {
       const started = Date.now();
       expect(await isPaused(slugs(), T0)).toBe(false);
       expect(Date.now() - started).toBeLessThan(1_200);
-      expect(logged).toHaveBeenCalledTimes(1);
-      expect(JSON.stringify(logged.mock.calls)).not.toMatch(/hunter2|refused/);
+      expect(logged.mock.calls).toEqual([["Website state not read", { code }]]);
     });
 
-    test("is not asked again for 5 seconds, then is", async () => {
+    test("is not asked again for 5 seconds after the failure, then is", async () => {
       const slug = slugs();
       const ask = breaks();
       await isPaused(slug, T0);
-      await isPaused(slug, T0 + 4_999);
+      await isPaused(slug, T0 + failsAfter + 4_900);
       expect(ask).toHaveBeenCalledTimes(1);
-      await isPaused(slug, T0 + 5_001);
+      await isPaused(slug, T0 + failsAfter + 5_200);
       expect(ask).toHaveBeenCalledTimes(2);
     });
   });
@@ -139,9 +138,36 @@ describe("isPaused", () => {
     ask.mockReturnValueOnce(new Promise((resolve) => (older = resolve)) as never);
     expect(await isPaused(slug, T0)).toBe(false); // the first question times out
     await set(slug, "ACTIVE");
-    expect(await isPaused(slug, T0 + 6_000)).toBe(false); // a newer question is answered
+    expect(await isPaused(slug, T0 + 7_000)).toBe(false); // a newer question is answered
     older({ websiteState: "PAUSED" }); // the first answer comes at last
     await new Promise((resolve) => setTimeout(resolve, 10));
-    expect(await isPaused(slug, T0 + 7_000)).toBe(false);
+    expect(await isPaused(slug, T0 + 8_000)).toBe(false);
+  });
+
+  test("a late answer counts although a newer question failed", async () => {
+    const slug = slugs();
+    let late!: (row: { websiteState: WebsiteState }) => void;
+    const ask = vi.spyOn(prisma.dealerAccount, "findUnique");
+    ask.mockReturnValueOnce(new Promise((resolve) => (late = resolve)) as never);
+    expect(await isPaused(slug, T0)).toBe(false); // the first question times out
+    ask.mockRejectedValueOnce(new Error("away"));
+    expect(await isPaused(slug, T0 + 7_000)).toBe(false); // a newer one fails
+    late({ websiteState: "PAUSED" });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(await isPaused(slug, T0 + 8_000)).toBe(true);
+    expect(ask).toHaveBeenCalledTimes(2);
+  });
+
+  test("a question that timed out and then fails too doesn't put the next one off any longer", async () => {
+    const slug = slugs();
+    let fail!: (error: Error) => void;
+    const ask = vi.spyOn(prisma.dealerAccount, "findUnique");
+    ask.mockReturnValueOnce(new Promise((_, reject) => (fail = reject)) as never);
+    await isPaused(slug, T0);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    fail(new Error("late"));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    await isPaused(slug, T0 + 6_200);
+    expect(ask).toHaveBeenCalledTimes(2);
   });
 });

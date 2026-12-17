@@ -22,8 +22,8 @@ type Memory = {
   askedAt?: number;
   /** When the last question failed, until one is answered. */
   failedAt?: number;
-  /** The number of the question that made this entry. Only a later one may change it. */
-  question: number;
+  /** The number of the last question that was answered, or 0. What an earlier one brings no longer counts. */
+  answered: number;
 };
 
 // One entry per dealer that has a website here, so they don't grow without bound.
@@ -34,7 +34,8 @@ let questions = 0;
 /**
  * For the middleware: whether the dealer's website is paused. Remembers an answer for 15 seconds, asks the
  * database once for many requests at once, and never takes longer than a second or throws. When the database
- * can't say, the last known answer counts, and otherwise the website is open.
+ * can't say, the last known answer counts, and otherwise the website is open. Only for the slug of a dealer who
+ * exists, so resolve the host first: each slug asked for costs a question and is remembered for good.
  */
 export function isPaused(slug: string, now: number = Date.now()): Promise<boolean> {
   const known = memory.get(slug);
@@ -49,21 +50,22 @@ export function isPaused(slug: string, now: number = Date.now()): Promise<boolea
 
 async function ask(slug: string, now: number): Promise<boolean> {
   const number = ++questions;
-  const remember = (change: Omit<Memory, "question">) => {
-    const current = memory.get(slug);
-    if (current && current.question > number) return; // a later question was answered first
-    memory.set(slug, { ...current, ...change, question: number });
-  };
+  const started = performance.now();
+  let hasFailed = false;
   const failed = (error: unknown) => {
     console.error("Website state not read", { code: errorCode(error) });
-    remember({ failedAt: now });
-    return memory.get(slug)?.paused ?? false;
+    const known: Memory = memory.get(slug) ?? { answered: 0 };
+    // Only its first failure counts: after the wait, the query usually fails as well.
+    if (!hasFailed && known.answered < number) memory.set(slug, { ...known, failedAt: now + performance.now() - started });
+    hasFailed = true;
+    return known.paused ?? false;
   };
 
   // The query goes on after the wait: a late answer still updates the memory, a late failure is only logged.
   const query = readAccount(slug).then(({ state }) => {
-    remember({ paused: state === "PAUSED", askedAt: now, failedAt: undefined });
-    return state === "PAUSED";
+    const paused = state === "PAUSED";
+    if ((memory.get(slug)?.answered ?? 0) < number) memory.set(slug, { paused, askedAt: now, answered: number });
+    return paused;
   });
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<boolean>((resolve) => {
