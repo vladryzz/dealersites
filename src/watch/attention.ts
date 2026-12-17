@@ -29,7 +29,7 @@ export type ImportState = "ok" | "failed" | "overdue" | "never" | "old-file";
 /** DealerCenter sends its file once a day. At an import, one this old means that a new one didn't come. */
 const OLD_FILE_MS = 26 * HOUR_MS;
 
-type Gaps = Pick<ImportRun, "rows" | "skipped" | "noPrice" | "noMileage" | "noPhoto">;
+type Gaps = Pick<ImportRun, "rows" | "skipped" | "waiting" | "noPrice" | "noMileage" | "noPhoto">;
 
 /**
  * What the last file lacked, or null if nothing that matters. A few cars without a photo or a price are normal.
@@ -38,11 +38,11 @@ type Gaps = Pick<ImportRun, "rows" | "skipped" | "noPrice" | "noMileage" | "noPh
  */
 export function importGaps(last: Gaps | null) {
   if (!last || last.skipped === null) return null;
-  const { rows: cars, skipped, noPrice, noMileage, noPhoto } = last;
+  const { rows: cars, skipped, noPrice, noMileage, noPhoto, waiting } = last;
   const most = (count: number | null) => count !== null && count >= 2 && count >= cars / 2;
   const isSerious = (skipped >= 2 && skipped >= (cars + skipped) / 10) || [noPrice, noMileage, noPhoto].some(most);
   if (!isSerious && skipped === 0) return null;
-  return { isSerious, cars, skipped, noPrice: noPrice ?? 0, noMileage: noMileage ?? 0, noPhoto: noPhoto ?? 0 };
+  return { isSerious, cars, skipped, noPrice: noPrice ?? 0, noMileage: noMileage ?? 0, noPhoto: noPhoto ?? 0, waiting: waiting ?? 0 };
 }
 
 /** Overdue comes before failed: then the job itself doesn't run any more. */
@@ -135,7 +135,7 @@ export async function attentionOf({ slug: dealerSlug }: DealerConfig, now: Date)
   const recentRefusals = refusals.filter(({ startsAt }) => startsAt.getTime() > now.getTime() - HOUR_MS);
   const sum = (rows: typeof refusals) => rows.reduce((total, { forms }) => total + forms, 0);
 
-  const newestRun = { orderBy: { startedAt: "desc" }, select: { startedAt: true, ok: true, fileChangedAt: true, rows: true, skipped: true, noPrice: true, noMileage: true, noPhoto: true, skippedRows: true } } as const;
+  const newestRun = { orderBy: { startedAt: "desc" }, select: { startedAt: true, ok: true, fileChangedAt: true, rows: true, skipped: true, noPrice: true, noMileage: true, noPhoto: true, waiting: true, skippedRows: true } } as const;
   const lastImport = await prisma.importRun.findFirst({ where: { dealerSlug }, ...newestRun });
   const lastGood = lastImport?.ok ? lastImport : await prisma.importRun.findFirst({ where: { dealerSlug, ok: true }, ...newestRun });
   return {

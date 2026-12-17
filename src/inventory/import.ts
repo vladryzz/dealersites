@@ -1,6 +1,6 @@
 import { prisma } from "@/db/client";
 import { takeLock } from "@/db/lock";
-import { DUPLICATE, type SkippedRow, type VehicleInput } from "./feed";
+import { DUPLICATE, namesCar, type SkippedRow, type VehicleInput } from "./feed";
 import { vehicleTitle } from "./format";
 
 export type ImportResult = { ok: boolean; added: number; updated: number; sold: number; error?: string };
@@ -23,6 +23,12 @@ function changed(existing: VehicleInput & { status: string }, next: VehicleInput
     existing.photos.join("|") !== next.photos.join("|")
   );
 }
+
+/**
+ * If a skipped row names no car, it may be about any that is missing from the file. Such a car stays listed, without
+ * a price, until it was last seen this long ago.
+ */
+const WAITS_MS = 48 * 60 * 60 * 1000;
 
 /** So many skipped rows are kept, for the owner's page. */
 const MAX_SKIPPED_ROWS = 50;
@@ -79,8 +85,8 @@ export async function recordFailedImport(dealerSlug: string, error: string, star
  * Applies a feed to one dealer's inventory in a single transaction and records an ImportRun.
  * A feed with no rows, or fewer than half the currently listed count, is rejected and nothing changes.
  * Listed cars missing from the feed become SOLD, except those whose VIN stands in a row that was `skipped`: they
- * are probably still on the lot. They keep everything but their price, which is the row's if it can be read and
- * "Call for price" if not, or if the row's cells may have shifted: we must not go on asking an old one.
+ * are probably still on the lot. They keep everything but their price, which becomes "Call for price": we must not go
+ * on asking an old one, and the row's can't be trusted. If a skipped row names no car, the others wait too (WAITS_MS).
  * `fileChangedAt`: when the feed's file was last written, to notice one that has stopped coming.
  */
 export async function importInventory(
@@ -111,11 +117,11 @@ export async function importInventory(
 
         const now = new Date();
         const feedVins = new Set(rows.map((r) => r.vin));
-        const keep = new Map<string, number>();
-        for (const row of skipped) {
-          const vin = knownVin(row, byVin);
-          if (vin && !feedVins.has(vin)) keep.set(vin, row.price ?? 0);
-        }
+        const missing = existing.filter((v) => v.status === "LISTED" && !feedVins.has(v.vin));
+        const named = new Set(skipped.map((row) => knownVin(row, byVin)));
+        const isAnyUnnamed = skipped.some((row) => !knownVin(row, byVin) && !namesCar(row));
+        const waiting = missing.filter((v) => !named.has(v.vin) && isAnyUnnamed && now.getTime() - v.lastSeenAt.getTime() < WAITS_MS);
+        const kept = new Set([...missing.filter((v) => named.has(v.vin)), ...waiting]);
         let added = 0;
         let updated = 0;
 
@@ -136,14 +142,12 @@ export async function importInventory(
           });
         }
 
-        for (const { id, vin, status, price } of existing) {
-          const readable = keep.get(vin);
-          if (status !== "LISTED" || readable === undefined || readable === price) continue;
-          await tx.vehicle.update({ where: { id }, data: { price: readable } });
-          updated++;
-        }
+        // Not their lastSeenAt: the file doesn't have them.
+        const priced = [...kept].filter(({ price }) => price !== 0).map(({ id }) => id);
+        if (priced.length) await tx.vehicle.updateMany({ where: { id: { in: priced } }, data: { price: 0 } });
+        updated += priced.length;
 
-        const toSell = existing.filter((v) => v.status === "LISTED" && !feedVins.has(v.vin) && !keep.has(v.vin));
+        const toSell = missing.filter((v) => !kept.has(v));
         if (toSell.length) {
           await tx.vehicle.updateMany({
             where: { id: { in: toSell.map((v) => v.id) } },
@@ -153,7 +157,7 @@ export async function importInventory(
 
         const ok = { ok: true, added, updated, sold: toSell.length };
         await tx.importRun.create({
-          data: { dealerSlug, startedAt, fileChangedAt, finishedAt: new Date(), ok: true, rows: rows.length, added, updated, sold: toSell.length, ...gapsOf(rows, skipped, byVin) },
+          data: { dealerSlug, startedAt, fileChangedAt, finishedAt: new Date(), ok: true, rows: rows.length, added, updated, sold: toSell.length, ...gapsOf(rows, skipped, byVin), waiting: waiting.length },
         });
         return ok;
       },

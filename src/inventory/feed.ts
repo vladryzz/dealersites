@@ -27,8 +27,6 @@ export type SkippedRow = {
   reason: string;
   /** Present when the row's VIN was readable, so the car is not mistaken for a sold one. */
   vin?: string;
-  /** The price in the row, if its VIN was readable. 0 or missing: none that we can read or trust. */
-  price?: number;
   /** Only if they may have shifted: what stands in the row, to find out which car it is about. Not stored. */
   cells?: string[];
 };
@@ -73,21 +71,15 @@ function photoUrls(value: string | undefined, separator: string): string[] {
 
 const isEmpty = (cell: string) => cell === "";
 const LOOKS_LIKE_VIN = /^(?=.*\d)(?=.*[A-Z])[A-Z\d]{17}$/;
+/** More than any VIN has. The database refuses the whole import for a very long one. */
+const MAX_VIN = 30;
 
-/**
- * How many cells each row has to have: as many as the header, or as most rows have if those differ from the header
- * only by empty cells at the end. Empty cells at the end of a single row don't count as that: a car without a photo,
- * whose price has a comma without quotes, looks just the same.
- */
-function cellsPerRow(header: string[], rows: string[][]): number {
-  const named = header.findLastIndex((name) => !isEmpty(name)) + 1;
-  const counts = new Map<number, number>();
-  for (const row of rows) {
-    if (row.length >= named && row.slice(named).every(isEmpty)) counts.set(row.length, (counts.get(row.length) ?? 0) + 1);
-  }
-  const [usual] = [...counts].find(([, count]) => count >= 2 && count > rows.length / 2) ?? [];
-  return usual ?? header.length;
-}
+/** "18,500" without quotes around it is two cells, "18" and "500". Then everything after it has shifted. */
+const NUMBER_START = /^(?:US\s?\$|USD\s*\$?|\$)?\s?\d{1,3}$/i;
+const NUMBER_REST = /^\d{3}(?:\.\d{1,2})?(?:\s?(?:mi\.?|miles?|USD|dollars))?$/i;
+
+/** Whether a skipped row says which car it is about, be it one that we have or a new one. */
+export const namesCar = ({ vin }: SkippedRow): boolean => vin !== undefined && LOOKS_LIKE_VIN.test(vin);
 
 /**
  * Parses a DealerCenter CSV. Throws when the feed cannot be read at all (no header, or a column
@@ -101,6 +93,7 @@ export function parseFeed(csv: string, fieldMap: Record<string, string>, photoSe
   const [first, ...records] = parse(csv, {
     bom: true,
     skip_empty_lines: true,
+    skip_records_with_empty_values: true,
     relax_column_count: true,
     trim: true,
     info: true,
@@ -113,7 +106,17 @@ export function parseFeed(csv: string, fieldMap: Record<string, string>, photoSe
 
   const places = new Map(header.map((name, place) => [name, place]));
   const col = (record: string[], field: string): string | undefined => record[places.get(fieldMap[field]) ?? -1];
-  const expected = cellsPerRow(header, records.map(({ record }) => record));
+  // Some headers end with a comma, and their rows may or may not. Anything else in a row means that it has shifted.
+  const named = header.findLastIndex((name) => !isEmpty(name)) + 1;
+  const fits = (row: string[]) => row.length === named || (row.length === header.length && row.slice(named).every(isEmpty));
+  const splitNumber = (row: string[]): [string, string] | null => {
+    for (const field of ["price", "mileage"]) {
+      const place = places.get(fieldMap[field]) ?? -1;
+      const [start = "", rest = ""] = place < 0 ? [] : row.slice(place, place + 2);
+      if (NUMBER_START.test(start) && NUMBER_REST.test(rest)) return [start, rest];
+    }
+    return null;
+  };
 
   const maxYear = new Date().getFullYear() + 2;
   const byVin = new Map<string, { row: VehicleInput; line: number }>();
@@ -121,29 +124,29 @@ export function parseFeed(csv: string, fieldMap: Record<string, string>, photoSe
 
   for (const { record, info: { lines: line } } of records) {
     const vin = (col(record, "vin") ?? "").trim().toUpperCase();
-    if (record.length !== expected) {
+    const split = splitNumber(record);
+    if (!fits(record) || split) {
       // A cell is missing, or a comma has no quotes around it: the mileage may stand where the price belongs.
       const cells = record.filter((cell) => !isEmpty(cell)).map((cell) => cell.toUpperCase());
-      skipped.push({
-        line,
-        reason: `${record.length} cells instead of ${expected}, so nothing in this row was used`,
-        vin: [vin, ...cells].find((cell) => LOOKS_LIKE_VIN.test(cell)),
-        cells,
-      });
+      const what = fits(record) ? `a number split at its comma ("${split![0]}" and "${split![1]}")` : `${record.length} cells instead of ${named}`;
+      skipped.push({ line, reason: `${what}, so nothing in this row was used`, vin: [vin, ...cells].find((cell) => LOOKS_LIKE_VIN.test(cell)), cells });
       continue;
     }
     if (!vin) {
       skipped.push({ line, reason: "missing VIN" });
       continue;
     }
-    const price = wholeNumber(col(record, "price"), "dollars");
+    if (vin.length > MAX_VIN) {
+      skipped.push({ line, reason: "VIN too long" });
+      continue;
+    }
     const year = Number(col(record, "year"));
     const make = plainLine(col(record, "make"));
     const model = plainLine(col(record, "model"));
     const problem =
       !Number.isInteger(year) || year < 1950 || year > maxYear ? "invalid year" : !make ? "missing make" : !model ? "missing model" : null;
     if (problem) {
-      skipped.push({ line, reason: problem, vin, price });
+      skipped.push({ line, reason: problem, vin });
       continue;
     }
 
@@ -158,7 +161,7 @@ export function parseFeed(csv: string, fieldMap: Record<string, string>, photoSe
         make: make!,
         model: model!,
         trim: plainLine(col(record, "trim")),
-        price,
+        price: wholeNumber(col(record, "price"), "dollars"),
         mileage: wholeNumber(col(record, "mileage"), "miles"),
         bodyType: mapBodyType(col(record, "bodyStyle") ?? ""),
         drivetrain: plainLine(col(record, "drivetrain")),

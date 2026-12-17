@@ -192,11 +192,72 @@ describe("a row whose cells may have shifted", () => {
     expect(skipped).toMatchObject([{ vin: VIN }]);
     expect(read(row({ 0: [] })).skipped[0].vin).toBeUndefined();
   });
-  test("empty cells at the end are fine where most rows have them, and a missing cell still shows", () => {
-    const ends = (line: string) => `${line},`;
-    const { rows, skipped } = parseFeed(csv(ends(row()), ends(row({ 0: "1GCWGAFP0K1200002", 1: [] })), ...others.map(ends)), fieldMap);
-    expect(rows.map(({ price }) => price)).toEqual([18500, 10000, 10000, 10000]);
-    expect(skipped).toMatchObject([{ line: 3, reason: "15 cells instead of 16, so nothing in this row was used", vin: "1GCWGAFP0K1200002" }]);
+  test("rows longer than the header are never used, however many there are", () => {
+    const { rows, skipped } = parseFeed(csv(`${row()},`, ...others.map((line) => `${line},`)), fieldMap);
+    expect(rows).toEqual([]);
+    expect(skipped).toHaveLength(4);
+  });
+  test("cells beyond the header's names have to be empty", () => {
+    expect(parseFeed([`${HEADER},`, `${row()},x`, `${row()},`].join("\n"), fieldMap)).toMatchObject({ rows: [{ vin: VIN }], skipped: [{ line: 2 }] });
+  });
+  test("rows with nothing in them are no rows", () => {
+    expect(parseFeed(csv(row(), ",".repeat(14), ",,"), fieldMap)).toMatchObject({ rows: [{ vin: VIN }], skipped: [] });
+  });
+
+  describe("the same comma without quotes in many rows", () => {
+    const vinOf = (i: number) => `1GCWGAFP0K12000${10 + i}`;
+    const file = (header: string, change: (i: number) => Record<number, string | string[]>, end = "") =>
+      [header, ...Array.from({ length: 6 }, (_, i) => row({ 0: vinOf(i), ...change(i) }) + end)].join("\n");
+    test("in every price, and the last column is always empty: no row is used", () => {
+      const text = file(HEADER, () => ({ 6: "$18,500", 14: "" }));
+      expect(parseFeed(text, fieldMap)).toMatchObject({ rows: [], skipped: { length: 6 } });
+    });
+    test("the same where the empty last cell is left out", () => {
+      const { rows, skipped } = parseFeed(file(HEADER, () => ({ 6: "$18,500", 14: [] })), fieldMap);
+      expect(rows).toEqual([]);
+      expect(skipped[0]).toMatchObject({ vin: vinOf(0), reason: 'a number split at its comma ("$18" and "500"), so nothing in this row was used' });
+    });
+    test.each([["", ""], ["[]", []]] as const)("in every mileage, with plain prices and no photos (%s)", (_, photo) => {
+      const text = file(HEADER, () => ({ 6: "18500", 7: "98,200", 14: photo as string | string[] }));
+      expect(parseFeed(text, fieldMap)).toMatchObject({ rows: [], skipped: { length: 6 } });
+    });
+    test.each([["", ""], ["[]", []]] as const)("in a price of 118,500 dollars, without photos (%s)", (_, photo) => {
+      const text = file(HEADER, () => ({ 6: "$118,500", 14: photo as string | string[] }));
+      expect(parseFeed(text, fieldMap)).toMatchObject({ rows: [], skipped: { length: 6 } });
+    });
+    test.each([["and the rows do too", ","], ["and the rows don't", ""]])("in half of the rows, and the header ends with a comma %s: the good ones are used", (_, end) => {
+      const { rows, skipped } = parseFeed(file(`${HEADER},`, (i) => ({ 6: i % 2 ? "$18,500" : '"$18,500"', 14: "" }), end), fieldMap);
+      expect(rows.map(({ vin, price, mileage }) => [vin, price, mileage])).toEqual([0, 2, 4].map((i) => [vinOf(i), 18500, 98200]));
+      expect(skipped.map(({ vin }) => vin)).toEqual([1, 3, 5].map(vinOf));
+    });
+    test("such a file is rejected and changes nothing", async () => {
+      await resetDb();
+      await importInventory(SLUG, [0, 1].map((i) => vehicle(vinOf(i), { price: 18500 })));
+      const { rows, skipped } = parseFeed(file(HEADER, () => ({ 6: "$18,500", 14: "" })), fieldMap);
+      expect(await importInventory(SLUG, rows, skipped)).toMatchObject({ ok: false });
+      expect(await prisma.vehicle.count({ where: { status: "LISTED", price: 18500 } })).toBe(2);
+    });
+  });
+  test.each<[string, Record<number, string | string[]>]>([
+    ["a price with cents", { 6: "$18,500.00", 14: [] }],
+    ["a mileage with its unit", { 7: "98,200 mi", 14: [] }],
+    ["a price with its currency", { 6: "18,500 USD", 14: [] }],
+  ])("a split number is found too: %s", (_, changes) => {
+    expect(read(row(changes))).toMatchObject({ rows: { length: 3 }, skipped: [{ vin: VIN }] });
+  });
+  test.each<[string, Record<number, string | string[]>]>([
+    ["a new car with 12 miles", { 7: "12" }],
+    ["and a mileage with its unit", { 7: "12 mi" }],
+    ["a new car without a price", { 6: "", 7: "12" }],
+    ["a price of three digits", { 6: "$950" }],
+    ["a mileage before a word of three letters", { 7: "7", 8: "SUV" }],
+  ])("a real small number is fine: %s", (_, changes) => {
+    expect(read(row(changes))).toMatchObject({ rows: { length: 4 }, skipped: [] });
+  });
+  test("a small mileage before a year or a name with digits is fine", () => {
+    const header = "VIN,Price,Mileage,Year,Make,Model";
+    const map = { vin: "VIN", price: "Price", mileage: "Mileage", year: "Year", make: "Make", model: "Model" };
+    expect(parseFeed([header, `${VIN},18500,12,2026,Mazda,3`].join("\n"), map)).toMatchObject({ rows: [{ mileage: 12, year: 2026, price: 18500 }], skipped: [] });
   });
   test("empty cells at the end of the header only, or of every line, are fine", () => {
     expect(parseFeed([`${HEADER},,`, row(), ...others].join("\n"), fieldMap)).toMatchObject({ rows: { length: 4 }, skipped: [] });
@@ -240,6 +301,55 @@ describe("a row whose cells may have shifted", () => {
       expect(text).toContain(`The ${vehicleTitle(ctx.vehicle!)} is currently listed.`);
       expect(text).not.toContain("$");
       for (const price of ["$18,500", "$98,200"]) expect(guardReply(email(`The Chevrolet Express is currently listed at ${price}.`), ctx)).toMatchObject({ ok: false });
+    });
+    describe("and a row that names no car", () => {
+      const unnamed = row({ 0: [] });
+      const good = others.slice(1);
+      const HOUR = 60 * 60 * 1000;
+      const seen = (hours: number) => prisma.vehicle.updateMany({ where: { vin: VIN }, data: { lastSeenAt: new Date(Date.now() - hours * HOUR) } });
+      const now = () => prisma.vehicle.findFirstOrThrow({ where: { vin: VIN } });
+      const importFile = async (...lines: string[]) => {
+        const { rows, skipped } = parseFeed(csv(...lines), fieldMap);
+        return importInventory(SLUG, rows, skipped);
+      };
+      const lastRun = () => prisma.importRun.findFirstOrThrow({ orderBy: { startedAt: "desc" } });
+
+      test("a car that is missing waits for 48 hours without a price, and is sold then", async () => {
+        await listBefore();
+        await seen(47.9);
+        const { lastSeenAt } = await now();
+        expect(await importFile(unnamed, ...others)).toMatchObject({ ok: true, sold: 0, updated: expect.any(Number) });
+        expect(await now()).toMatchObject({ status: "LISTED", price: 0, mileage: 98200, lastSeenAt });
+        expect(await lastRun()).toMatchObject({ waiting: 1, sold: 0, skipped: 1 });
+        expect(await importFile(unnamed, ...others)).toMatchObject({ sold: 0, updated: 0 });
+        expect(await now()).toMatchObject({ lastSeenAt });
+        await seen(48.1);
+        expect(await importFile(unnamed, ...others)).toMatchObject({ sold: 1 });
+        expect(await now()).toMatchObject({ status: "SOLD" });
+        expect(await lastRun()).toMatchObject({ waiting: 0 });
+      });
+      test("it gets its price back with a good row", async () => {
+        await listBefore();
+        await importFile(unnamed, ...others);
+        await importFile(row(), ...others);
+        expect(await now()).toMatchObject({ status: "LISTED", price: 18500 });
+      });
+      test("every missing car waits, also with a missing VIN in a whole row", async () => {
+        await listBefore();
+        expect(await importFile(row({ 0: "" }), ...good)).toMatchObject({ sold: 0 });
+        expect(await lastRun()).toMatchObject({ waiting: 2 });
+      });
+      test.each([["a row that names its car", row({ 0: "1GCWGAFP0K1200009", 1: [] })], ["a car that came twice", others[1]]])("%s lets a missing one be sold at once", async (_, line) => {
+        await listBefore();
+        expect(await importFile(line, ...others)).toMatchObject({ sold: 1 });
+        expect(await lastRun()).toMatchObject({ waiting: 0 });
+      });
+      test("the stock number isn't used to find the car", async () => {
+        await listBefore();
+        await prisma.vehicle.updateMany({ where: { vin: VIN }, data: { stockNumber: "UNIQUE" } });
+        await seen(49);
+        expect(await importFile(row({ 0: [], 1: "UNIQUE" }), ...others)).toMatchObject({ sold: 1 });
+      });
     });
     test("a good row of the same car counts", async () => {
       await listBefore();
@@ -286,6 +396,17 @@ describe("what a cell can hold", () => {
     ["Call <us today>, a<b", "Call <us today>, a<b"],
     ["", null],
   ])("the text %j becomes %j", (typed, shown) => expect(plainText(typed)).toBe(shown));
+  test("a huge cell is cut before it is cleaned, so it can't hold up the import", () => {
+    const started = performance.now();
+    for (const part of ["<a =", "<!--", "<script>", " ", "<a " + "= ".repeat(9), "&lt;", "</script ", "\n "]) {
+      expect(plainText(`Nice ${part.repeat(300_000)}`)?.length ?? 0).toBeLessThanOrEqual(20_000);
+    }
+    for (const text of [" ".repeat(1_000_000), "1".repeat(1_000_000), ", ".repeat(500_000)]) expect(wholeNumber(`1${text}x`, "miles")).toBe(0);
+    expect(wholeNumber("9".repeat(1000), "dollars")).toBe(0);
+    expect(performance.now() - started).toBeLessThan(1500);
+    expect(plainText("x".repeat(19_000))).toHaveLength(19_000);
+    expect(parseFeed(csv(csvRow({ vin: "V".repeat(5000) })), fieldMap)).toMatchObject({ rows: [], skipped: [{ reason: "VIN too long" }] });
+  });
   test("names are cleaned too, and stay on one line", () => {
     expect(parseFeed(csv(csvRow({ make: "Chrysler", model: "Town &amp; Country" })), fieldMap).rows[0].model).toBe("Town & Country");
   });
@@ -427,7 +548,7 @@ describe("importInventory", () => {
   test("VINs to preserve are not marked SOLD", async () => {
     const [v1, v2, v3] = vins(3);
     await importInventory(SLUG, [vehicle(v1), vehicle(v2), vehicle(v3)]);
-    const result = await importInventory(SLUG, [vehicle(v1), vehicle(v2)], [{ line: 4, reason: "invalid year", vin: v3, price: 10000 }]);
+    const result = await importInventory(SLUG, [vehicle(v1), vehicle(v2)], [{ line: 4, reason: "invalid year", vin: v3 }]);
     expect(result.sold).toBe(0);
     expect((await get(v3)).status).toBe("LISTED");
     // without the preserve list the same feed sells it
@@ -443,8 +564,8 @@ describe("importInventory", () => {
     expect(await importInventory(SLUG, rows, skipped)).toMatchObject({ ok: false }); // under half
     expect((await get(v2)).price).toBe(10000);
     const more = [vehicle("VINMORE0000000001"), vehicle("VINMORE0000000002")];
-    expect(await importInventory(SLUG, [...rows, ...more], skipped)).toMatchObject({ ok: true, updated: 2, sold: 0 });
-    expect([(await get(v2)).price, (await get(v3)).price, (await get(v4)).price]).toEqual([9000, 0, 10000]);
+    expect(await importInventory(SLUG, [...rows, ...more], skipped)).toMatchObject({ ok: true, updated: 3, sold: 0 });
+    expect([(await get(v2)).price, (await get(v3)).price, (await get(v4)).price]).toEqual([0, 0, 0]);
     expect(await listed()).toBe(6);
   });
 

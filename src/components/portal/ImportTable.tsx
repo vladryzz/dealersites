@@ -2,7 +2,7 @@ import type { ImportRun } from "@/generated/prisma/client";
 import type { StoredRow } from "@/inventory/import";
 import { oneLine } from "@/leads/details";
 import { formatTime } from "@/portal/format";
-import { skippedText } from "./skipped-text";
+import { skippedText, waitingText } from "./skipped-text";
 import { Status } from "./Status";
 import { BODY, CELL, CELL_LABEL, HEAD, HEAD_CELL, TABLE } from "./table";
 
@@ -18,6 +18,7 @@ function Gaps({ run }: { run: ImportRun }) {
   return (
     <>
       {without.length > 0 && <span className="mt-1 block text-sm text-ink-2">Cars {without.join(", ")}</span>}
+      {!!run.waiting && <span className="mt-1 block text-sm text-ink-2">{waitingText(run.waiting)}</span>}
       {skippedRows.length > 0 && (
         <details className="mt-1 text-sm text-left">
           <summary className="cursor-pointer text-ink-2">{total === 1 ? "1 row was skipped" : `${total.toLocaleString("en-US")} rows were skipped`}</summary>

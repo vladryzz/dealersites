@@ -130,22 +130,23 @@ describe("import state", () => {
       { line: 5, reason: "14 cells instead of 15", vin: "TESTVIN1", car: "2019 Chevrolet Express 2500" },
       ...[7, 8, 9, 10].map((line) => ({ line, reason: "missing VIN", vin: null })),
     ];
-    const gaps = { isSerious: false, cars: 20, skipped: 1, noPrice: 2, noMileage: 0, noPhoto: 0 };
+    const gaps = { isSerious: false, cars: 20, skipped: 1, noPrice: 2, noMileage: 0, noPhoto: 0, waiting: 2 };
     const overview = { dealer: getDealer("aamotorpdx"), importState: "ok" as const, importGaps: gaps, skippedRows, lastImport: NOW, lastGoodImport: NOW, lastFile: null };
     const status = renderToStaticMarkup(ImportStatus({ overview, now: NOW }));
     expect(status).toContain("Check this");
     expect(status).toContain("20 cars: 1 more was skipped and 2 have no price that we can use");
     for (const part of ["Line 5: 14 cells instead of 15 (2019 Chevrolet Express 2500, TESTVIN1)", "Line 8", "and 2 more"]) expect(status).toContain(part);
     expect(status).not.toContain("Line 9");
+    expect(status).toContain("2 cars that the file doesn&#x27;t have stay listed without a price for up to 48 hours, because a skipped row may be theirs.");
     expect(renderToStaticMarkup(ImportStatus({ overview: { ...overview, importGaps: null, skippedRows: [] }, now: NOW }))).toContain("Worked");
     const failed = renderToStaticMarkup(ImportStatus({ overview: { ...overview, importState: "failed", importGaps: null }, now: NOW }));
     for (const part of ["Failed", "Line 5: 14 cells"]) expect(failed).toContain(part);
     const run = {
       id: "r", dealerSlug: "aamotorpdx", startedAt: NOW, finishedAt: NOW, fileChangedAt: null, ok: true, rows: 20, added: 0, updated: 0, sold: 0, error: null,
-      skipped: 1, skippedRows: [{ line: 5, reason: "invalid year", vin: "TESTVIN1" }], noPrice: 2, noMileage: 0, noPhoto: 0,
+      skipped: 1, skippedRows: [{ line: 5, reason: "invalid year", vin: "TESTVIN1" }], noPrice: 2, noMileage: 0, noPhoto: 0, waiting: 1,
     };
     const table = renderToStaticMarkup(ImportTable({ runs: [run], timeZone: "America/Los_Angeles", now: NOW }));
-    for (const part of ["1 row was skipped", "Line 5: invalid year (TESTVIN1)", "Cars 2 without a price"]) expect(table).toContain(part);
+    for (const part of ["1 row was skipped", "Line 5: invalid year (TESTVIN1)", "Cars 2 without a price", "1 car that the file doesn&#x27;t have stays listed"]) expect(table).toContain(part);
     const rejected = renderToStaticMarkup(ImportTable({ runs: [{ ...run, ok: false, error: "Feed has no usable rows" }], timeZone: "America/Los_Angeles", now: NOW }));
     for (const part of ["Failed", "Feed has no usable rows", "Line 5: invalid year (TESTVIN1)"]) expect(rejected).toContain(part);
   });

@@ -29,10 +29,14 @@ function decode(text: string): string {
 const TAGS = /<\/?(?:a|b|big|br|center|div|em|font|h[1-6]|hr|i|img|li|ol|p|s|small|span|strong|sub|sup|table|tbody|td|th|thead|tr|u|ul)(?:\s[^<>]*)?\/?>/gi;
 const BLOCKS = /<(?:br|\/p|\/div|\/li|\/tr|\/h[1-6]|hr|\/section|\/article|\/table|\/ul|\/ol|\/d[dlt]|\/blockquote|\/pre)(?:\s[^<>]*)?\/?>/gi;
 /** Whatever else looks like a tag: one word, or with something like name="value" in it. */
-const OTHER_TAGS = /<\/?[a-z][\w:-]*(?:\s[^<>]*=[^<>]*)?\s*\/?>/gi;
+const OTHER_TAGS = /<\/?[a-z][\w:-]*(?:\s[^<>=]*=[^<>]*|\s*\/?)>/gi;
 /** Comments and what Word leaves behind, also if the text was cut off in the middle. */
 const COMMENTS = /<!--[\s\S]*?(?:-->|$)|<[!?][^<>]*>/g;
-const CUT_OFF_TAG = /<[a-z][\w:-]*\s[^<>]*=[^<>]*$/i;
+const CUT_OFF_TAG = /<[a-z][\w:-]*\s[^<>=]*=[^<>]*$/i;
+/** No description is this long. Cleaning takes longer the longer a text is. */
+const MAX_TEXT = 20_000;
+/** Nor any number. */
+const MAX_NUMBER_TEXT = 40;
 
 const withoutTags = (text: string): string =>
   text
@@ -46,7 +50,7 @@ const withoutTags = (text: string): string =>
 /** "<b>One&nbsp;owner</b><br>Clean" -> "One owner\nClean". A "<" that starts no tag stays. Null if nothing is left. */
 export function plainText(value: string | undefined): string | null {
   // The tags themselves can be written as codes too.
-  const text = withoutTags(decode(withoutTags(decode(value ?? ""))))
+  const text = withoutTags(decode(withoutTags(decode((value ?? "").slice(0, MAX_TEXT)))))
     .replace(/\r\n?/g, "\n")
     // The database refuses the first of these, and none can be seen.
     .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "")
@@ -72,6 +76,7 @@ const MIN_PRICE = 100;
  */
 export function wholeNumber(value: string | undefined, unit: "dollars" | "miles"): number {
   const text = (value ?? "").trim();
+  if (text.length > MAX_NUMBER_TEXT) return 0;
   const bare = unit === "miles" ? text.replace(/\s*(?:mi\.?|miles?)$/i, "") : text.replace(/^(?:US\s?\$|USD\s*\$?|\$)\s*/i, "").replace(/\s*(?:USD|dollars|\$)$/i, "");
   const [, whole, decimals] = /^(\d{1,3}(?:(?:,\d{3})+|(?: \d{3})+)|\d+)(?:\.(\d*))?$/.exec(bare) ?? [];
   if (!whole || (decimals?.length === 3 && whole.length <= 3)) return 0;

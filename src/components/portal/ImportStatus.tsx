@@ -3,7 +3,7 @@ import { formatTime } from "@/portal/format";
 import type { StepTone } from "@/portal/status";
 import type { ImportState } from "@/watch/attention";
 import { gapsText } from "@/watch/troubles";
-import { skippedText } from "./skipped-text";
+import { skippedText, waitingText } from "./skipped-text";
 import { Status } from "./Status";
 
 const LOOKS: Record<ImportState, { tone: StepTone; label: string }> = {
@@ -29,6 +29,7 @@ export function ImportStatus({ overview: { dealer, importState, importGaps, skip
       {isOk && importGaps ? <Status tone={importGaps.isSerious ? "failed" : "held"} label="Check this" /> : <Status {...LOOKS[importState]} />}
       {lastImport && <span className="tabular-nums">{time(lastImport)}</span>}
       {isOk && importGaps && <span className="basis-full text-ink-2 text-pretty">{gapsText(importGaps)}</span>}
+      {isOk && importGaps && importGaps.waiting > 0 && <span className="basis-full text-ink-2 text-pretty">{waitingText(importGaps.waiting)}</span>}
       {skippedRows.length > 0 && (
         <span className="basis-full text-sm text-ink-2">
           {skippedRows.slice(0, SHOWN_ROWS).map((row) => (
