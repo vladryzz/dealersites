@@ -2,12 +2,10 @@ import { formatTime } from "@/portal/format";
 import { resetDealersSecondStep } from "@/portal/owner-actions";
 import type { Person } from "@/portal/people";
 import { MANY_OPENINGS } from "@/watch/openings";
+import { MANY_WRONG_CODES } from "@/watch/wrong-codes";
 import { Confirm } from "./Confirm";
 import { Status } from "./Status";
 import { BODY, CELL, CELL_LABEL, HEAD, HEAD_CELL, TABLE } from "./table";
-
-/** So many wrong passwords or codes within a day are more than somebody who mistypes. */
-const MANY_WRONG = 10;
 
 function SecondStep({ hasSecondStep, recoveryCodesLeft }: Person) {
   if (!hasSecondStep) return <Status tone="waiting" label="Set up at next login" />;
@@ -49,7 +47,7 @@ export function PeopleTable({ people, timeZone, now, canReset }: { people: Perso
             </td>
             <td className={number}>
               <span className={`${CELL_LABEL} block`}>Wrong tries, 24 h</span>
-              {person.wrongTries >= MANY_WRONG ? <Status tone="late" label={String(person.wrongTries)} /> : person.wrongTries}
+              {person.wrongTries >= MANY_WRONG_CODES ? <Status tone="late" label={String(person.wrongTries)} /> : person.wrongTries}
             </td>
             <td className={number}>
               <span className={`${CELL_LABEL} block`}>Applications opened, 24 h</span>

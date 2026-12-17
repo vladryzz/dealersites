@@ -16,7 +16,7 @@ import { jobStates, type JobState } from "@/watch/jobs";
 import { lastTimes } from "@/watch/last-time";
 import { ownerAddresses } from "@/watch/owner-address";
 import { siteTroubles } from "@/watch/site";
-import { JOB_WORDS } from "@/watch/troubles";
+import { dealerOf, JOB_WORDS } from "@/watch/troubles";
 import { undelivered, undeliveredWords } from "@/watch/undelivered";
 
 export const metadata: Metadata = { title: "Dealers" };
@@ -70,7 +70,9 @@ async function warningsFor(now: Date, jobs: JobState[], timeZone: string): Promi
     urgent.push({ label: "Stopped", note: lastSuccess ? `Last worked: ${time(lastSuccess)}` : "Never worked", what, todo });
   }
   for (const { key, words } of await siteTroubles(now)) {
-    urgent.push({ label: key === "all:owner-openings" ? "Check this" : "Not working", what: words.what, todo: words.todo });
+    const dealer = dealerOf(key);
+    const isAboutPeople = /^all:owner-openings$|:wrong-codes:/.test(key);
+    urgent.push({ label: isAboutPeople ? "Check this" : "Not working", what: dealer ? `${dealer.name}: ${words.what}` : words.what, todo: words.todo });
   }
   const unborn = jobs.filter(({ state }) => state === "new").map(({ name }) => JOB_WORDS[name].name);
   if (unborn.length > 0) {
@@ -146,7 +148,7 @@ export default async function AdminPage() {
                 )}
                 {row.failedApplications && (
                   <span className="mt-1 block font-normal">
-                    <Status tone="failed" label={`Applications not saved: ${row.failedApplications.count}`} />
+                    <Status tone="failed" label={`Applications maybe not saved: ${row.failedApplications.count}`} />
                   </span>
                 )}
                 {row.unusualOpenings && (

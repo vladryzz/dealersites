@@ -3,12 +3,13 @@ import type { StepName } from "@/leads/delivery";
 import type { Attention, ImportState } from "./attention";
 import type { JobName, JobState } from "./jobs";
 import { UNBLOCK } from "./undelivered";
+import { MANY_WRONG_CODES, type WrongCodes } from "./wrong-codes";
 
 // What the owner is told about, in words for somebody who isn't a programmer. Never anything about a shopper.
 
 type DealerTrouble = "late" | "reply" | "adf" | "alert" | "import" | "deletions" | "refused" | "applications" | "openings";
 /** What concerns every dealer, besides the jobs. */
-export type SiteTrouble = "key-missing" | "key-wrong" | "scan-storage" | "session-secret" | "owner-openings";
+export type SiteTrouble = "key-missing" | "key-wrong" | "scan-storage" | "session-secret" | "owner-openings" | "wrong-codes";
 
 /** One thing that is wrong now. `key` stays the same for as long as it goes on. */
 export type Trouble = {
@@ -118,8 +119,8 @@ export function dealerTroubles(dealer: DealerConfig, attention: Attention, impor
   if (attention.failedApplications) {
     const { count, since } = attention.failedApplications;
     add("applications", since, count, {
-      short: count === 1 ? "a credit application wasn't saved" : "credit applications weren't saved",
-      what: `${many(count, "credit application")} couldn't be saved ${DAY}. Nothing of ${count === 1 ? "it" : "them"} is stored. The ${count === 1 ? "shopper was" : "shoppers were"} asked to try again or call.`,
+      short: count === 1 ? "a credit application may not have been saved" : "credit applications may not have been saved",
+      what: `${many(count, "credit application")} may not have been saved ${DAY}. The ${count === 1 ? "shopper was" : "shoppers were"} asked to send ${count === 1 ? "it" : "them"} again or call.`,
       todo: "Let the dealer know that somebody may call. If there is no other email from us about the encryption key or the storage for ID photos, ask whoever looks after the website to look for \"Credit application\" in the log.",
     });
   }
@@ -141,8 +142,15 @@ export const openingWords = (count: number, who: string): TroubleWords => ({
   todo: "Ask them whether it was them. If not, give their login a new password at once: that signs them out everywhere. Each opened application says who opened it and when.",
 });
 
+/** Without saying whose login it is: this goes into an email. The page shows it. */
+export const wrongCodeWords = ({ role }: WrongCodes): TroubleWords => ({
+  short: "many wrong codes at a login",
+  what: `Somebody who knows the password of ${role === "OWNER" ? "an owner's" : "one"} login typed at least ${MANY_WRONG_CODES} wrong codes within an hour. Without the right code nobody gets in.`,
+  todo: `"Wrong tries" in the list of ${role === "OWNER" ? "owners" : "who can sign in, on the dealer's page,"} shows which login. Ask that person whether it was them. If not, give the login a new password at once.`,
+});
+
 const READ_BY = "Until then nobody can read the stored applications or finish signing in, and you can't either.";
-export const SITE_WORDS: Record<Exclude<SiteTrouble, "owner-openings">, TroubleWords> = {
+export const SITE_WORDS: Record<Exclude<SiteTrouble, "owner-openings" | "wrong-codes">, TroubleWords> = {
   "key-missing": {
     short: "credit applications are off",
     what: "The encryption key is missing or damaged, so the websites take no credit applications and show the phone number instead.",
@@ -151,7 +159,7 @@ export const SITE_WORDS: Record<Exclude<SiteTrouble, "owner-openings">, TroubleW
   "key-wrong": {
     short: "the encryption key is a wrong one",
     what: "The encryption key isn't the one that the stored credit applications were encrypted with.",
-    todo: `Ask whoever looks after the website to put back the right PII_ENCRYPTION_KEY from the safe copy, and to keep the wrong one: applications that came in meanwhile need it. The README says how. ${READ_BY}`,
+    todo: `Ask whoever looks after the website to put back the right PII_ENCRYPTION_KEY from the safe copy, and to keep the wrong one: applications that came in meanwhile need it. The README says how, also if every copy of the right one is lost. ${READ_BY}`,
   },
   "scan-storage": {
     short: "ID photos can't be stored",
@@ -210,6 +218,7 @@ const OVER: Record<DealerTrouble | SiteTrouble | JobName, Omit<Ending, "how">> =
   applications: { short: "credit applications are saved again", what: "A later credit application was saved, or none has failed in the last 24 hours." },
   openings: { short: "no more unusual openings", what: "Nobody at the dealer opened an unusual number of credit applications in the last 24 hours. Each opened one still says who opened it and when." },
   "owner-openings": { short: "no more unusual openings", what: "No owner's login opened an unusual number of credit applications in the last 24 hours." },
+  "wrong-codes": { short: "no more wrong codes at a login", what: "Nobody typed many wrong codes for it in the last 24 hours." },
   "key-missing": { short: "the encryption key is back", what: "The websites take credit applications again." },
   "key-wrong": { short: "the encryption key is right again", what: "The stored credit applications can be read again." },
   "scan-storage": { short: "ID photos can be stored again", what: "The storage for ID photos passed its test." },
@@ -229,7 +238,8 @@ const STEP_TESTS: Record<StepName, string> = {
 
 /** In words only what we know. `attention` is the dealer's, null for a job or a dealer who left. `givenUp`: emails given up since the trouble began. */
 export function endingOf(key: string, attention: Attention | null, givenUp: number): Ending {
-  const kind = key.slice(key.indexOf(":") + 1);
+  // A third part says whose login it is about.
+  const kind = key.split(":")[1];
   if (kind === "late" && givenUp > 0) {
     return {
       how: "given-up",

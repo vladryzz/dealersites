@@ -135,10 +135,13 @@ dealer that fail. So is a scheduled job that has stopped.
   Replies go to a different shopper each time, so they also need fewer than 3 failures in the last 24 hours.
   Without a later one, the last email after 24 hours says that we can't tell whether it is fixed, and how to test it.
 - Refused forms count from 20 within an hour. They are counted by ten minutes.
-- A credit application that couldn't be saved counts from the first, for 24 hours or until a later one was saved. If its
+- A credit application that may not have been saved counts from the first, for 24 hours or until a later one was saved. One
+  that turns out to be saved after all, a few seconds after the shopper's answer, doesn't count. If its
   ID photo couldn't be stored, the later one must have a photo too. `FailedApplications` holds the number and a code.
 - 15 different applications opened by one login within 24 hours are unusual: a used-car lot gets a few a week, so that is
   more than a month's worth. The number is in `src/watch/openings.ts`.
+- Five wrong codes of one login within an hour, after the right password, can mean a stolen password. Each login is a
+  trouble of its own for 24 hours, so the owner hears of it once a day (`src/watch/wrong-codes.ts`).
 
 Some troubles concern every dealer (`src/watch/site.ts`). A known text is stored encrypted (`KeyCheck`), so a wrong
 `PII_ENCRYPTION_KEY` shows within a minute. Once a day the retry job stores, reads and deletes a file without anything
@@ -202,15 +205,16 @@ openssl rand -base64 32
 ```
 
 Without a valid key the page shows the dealer's phone number instead of the form, and the server refuses
-applications. Use a different key on the host, and keep a safe copy of that one: nothing can be decrypted
-without it. Never just replace it: that makes every stored application unreadable and locks everybody out of the portal.
+applications. Use a different key on the host, and keep **two** safe copies of that one in different places, such as a
+password manager and a sealed envelope: nothing can be decrypted without it. Never just replace it: that makes every stored application unreadable and locks everybody out of the portal.
 
 **Changing the encryption key**, for example because somebody may have seen it. Each encrypted value carries the id of
 its key, so two keys can be in use at the same time.
 
 1. Make a new key and save it in two safe places. Keep the one before until step 5.
 2. On the host set `PII_ENCRYPTION_KEY` to the new key and `PII_ENCRYPTION_KEY_OLD` to the one before, and deploy.
-3. Run this here. It asks for the host's settings one by one, shows none of them and saves none of them:
+3. Run this here. It asks for the host's settings one by one, shows none of them and saves none of them. For
+   `DATABASE_URL` it needs the direct address, without `-pooler`, so that only one run at a time can start:
 
    ```bash
    ( export ID_SCAN_STORAGE=; for name in DATABASE_URL PII_ENCRYPTION_KEY PII_ENCRYPTION_KEY_OLD S3_ENDPOINT S3_BUCKET S3_ACCESS_KEY S3_SECRET_KEY; do read -rs "value?$name: "; echo; export "$name=$value"; done; pnpm rotate-key )
@@ -224,6 +228,20 @@ its key, so two keys can be in use at the same time.
 The same way back leads out of a wrong key: put the right one into `PII_ENCRYPTION_KEY` and the wrong one into
 `PII_ENCRYPTION_KEY_OLD`, then go on with step 3.
 
+**When the key is lost**, with every copy of it, make a new one, save two copies, set it as `PII_ENCRYPTION_KEY` on the
+host and deploy. The site then takes applications again, but the owner's page keeps saying that the key is a wrong one,
+and nobody can finish signing in. To accept the new key, run this here with the direct address again:
+
+```bash
+( for name in DATABASE_URL PII_ENCRYPTION_KEY; do read -rs "value?$name: "; echo; export "$name=$value"; done; pnpm accept-lost-key )
+```
+
+It shows what is lost and changes nothing before you have typed a sentence. The stored applications and ID photos can't
+be read any more, so the dealers have to ask these shoppers to apply again. Everybody whose app was set up with the lost
+key is signed out and sets up a new one; until then their password alone is enough, so have them sign in right away.
+It refuses while the old key still works. The unreadable applications stay until their 90 days are over: if a copy of the
+key turns up before that, put it into `PII_ENCRYPTION_KEY_OLD` and run `pnpm rotate-key`.
+
 Name, email and phone go on the lead. Everything else is one encrypted value in `CreditApp.encrypted`, and the
 ID scan is encrypted into the bucket `S3_BUCKET`. To keep scans in `.id-scans/` (git-ignored) instead, add
 `ID_SCAN_STORAGE=file`; it refuses to run in production. The bucket must be private and must not keep old
@@ -232,7 +250,7 @@ versions of deleted files, or scans would outlive their 90 days. DealerCenter's 
 
 The portal gets only the last four digits of a Social Security number. The whole number is a request of its own, and
 `CreditAppAccess` notes each: the details, the number and the scan. `/finance`, `/login`, `/portal` and `/admin` have a
-strict content security policy (`src/csp.ts`), so a link to the form loads it as a new page.
+strict content security policy (`src/csp.ts`), so a link to the form or away from it loads a new page.
 
 Messages of other forms are cleaned before they are saved (`cleanMessage` in `src/leads/details.ts`): what looks like a
 Social Security number or a date of birth is replaced.

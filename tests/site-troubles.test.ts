@@ -35,6 +35,7 @@ const { default: AdminPage } = await import("@/app/(platform)/admin/page");
 const { noteFailedApplication } = await import("@/credit/failures");
 const { keyState } = await import("@/credit/key-check");
 const { MANY_OPENINGS } = await import("@/watch/openings");
+const { MANY_WRONG_CODES } = await import("@/watch/wrong-codes");
 const { testScanStorage } = await import("@/watch/storage-test");
 
 const SLUG = "aamotorpdx";
@@ -170,14 +171,15 @@ describe("applications that weren't saved", () => {
   test("are a trouble from the first, without a word about the shopper, until a later one is saved", async () => {
     await noteFailedApplication(SLUG, "error");
     const [email] = await watch();
-    expect(email).toContain("1 credit application couldn't be saved");
-    expect(await page()).toContain("Applications not saved: 1");
+    expect(email).toContain("1 credit application may not have been saved in the last 24 hours");
+    expect(email).not.toMatch(/nothing of/i); // nobody knows that
+    expect(await page()).toContain("Applications maybe not saved: 1");
     later(2 * HOUR);
     await makeLead(); // another kind of form proves nothing
     expect(await watch()).toEqual([]);
     await makeApplication({ lead: { createdAt: new Date() } });
     expect((await watch())[0]).toContain("A later credit application was saved");
-    expect(await page()).not.toContain("Applications not saved");
+    expect(await page()).not.toContain("Applications maybe not saved");
   });
 
   test("after a problem with the storage only one with a scan proves that it works", async () => {
@@ -196,7 +198,7 @@ describe("applications that weren't saved", () => {
     await watch();
     expect(await keys()).toEqual([]);
     await Promise.all([1, 2, 3].map(() => noteFailedApplication(SLUG, "error")));
-    expect((await watch())[0]).toContain("3 credit applications couldn't be saved");
+    expect((await watch())[0]).toContain("3 credit applications may not have been saved");
     later(25 * HOUR);
     await watch();
     expect(await keys()).toEqual([]);
@@ -233,6 +235,48 @@ describe("somebody who opens very many applications", () => {
   test("also if it is an owner's login", async () => {
     await open((await user("owner@example.com", "OWNER")).id, await apps(MANY_OPENINGS));
     expect((await watch())[0]).toContain(`All dealers: An owner's login opened ${MANY_OPENINGS}`);
+  });
+});
+
+describe("many wrong codes after the right password", () => {
+  const user = (email: string, role: "OWNER" | "DEALER") =>
+    prisma.user.create({ data: { email, passwordHash: "x", role, dealerSlug: role === "DEALER" ? SLUG : null } });
+  const wrong = (userId: string, count: number, step: "CODE" | "RECOVERY_CODE" | "PASSWORD" | "SETUP" = "CODE") =>
+    prisma.loginEvent.createMany({ data: Array.from({ length: count }, () => ({ userId, step, ok: false, at: new Date() })) });
+
+  test("are told once a day for each login, without saying whose", async () => {
+    const [pat, kim] = [await user("pat@example.com", "DEALER"), await user("kim@example.com", "DEALER")];
+    await wrong(pat.id, MANY_WRONG_CODES - 1);
+    await wrong(pat.id, 20, "PASSWORD"); // anybody can do that
+    await wrong(pat.id, 20, "SETUP");
+    await wrong(kim.id, 1);
+    expect(await watch()).toEqual([]);
+    await wrong(pat.id, 1, "RECOVERY_CODE");
+    const [email] = await watch();
+    expect(email).toContain("A&A MOTOR PDX: Somebody who knows the password of one login typed");
+    expect(email).not.toMatch(/pat@|\d{6}/);
+    expect(await page()).toContain("A&A MOTOR PDX: Somebody who knows the password");
+    for (let hour = 0; hour < 20; hour++) {
+      later(HOUR);
+      await wrong(pat.id, 10);
+      expect(await watch()).toEqual([]);
+    }
+    await wrong(kim.id, MANY_WRONG_CODES); // another login is news
+    expect(await watch()).toHaveLength(1);
+    later(25 * HOUR);
+    await watch();
+    expect(await keys()).toEqual([]);
+  });
+
+  test("spread over the day they are typing mistakes; an owner's login counts too", async () => {
+    const sam = await user("sam@example.com", "OWNER");
+    for (let i = 0; i < MANY_WRONG_CODES; i++) {
+      await wrong(sam.id, 1);
+      later(HOUR);
+    }
+    expect(await watch()).toEqual([]);
+    await wrong(sam.id, MANY_WRONG_CODES);
+    expect((await watch())[0]).toContain("All dealers: Somebody who knows the password of an owner's login typed");
   });
 });
 
