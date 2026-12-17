@@ -278,9 +278,16 @@ it is old. **Nothing in the program brings the file there.** Which way fits depe
 **Never give DealerCenter, or a service in between, a token for the bucket with the ID photos.** Whoever has one can delete
 them.
 
-First look at the sample file as plain text, not in a spreadsheet. Every price and mileage with a comma must have quotes
-around it, like `"$18,500"`, and no row may have more cells than the header. Otherwise ask DealerCenter to change the
-export: the program skips such rows, and rejects the file if too few are left.
+First look at the sample file as plain text, not in a spreadsheet:
+
+- Everything with a comma in it must have quotes around it: prices and mileage, like `"$18,500"`, and texts such as the
+  trim and the description.
+- Every row must have as many cells as the header: none more, and none fewer, also for a car without a photo.
+- The header line must not end with a comma. **If it does, stop before going live:** the import then needs one more check,
+  that every row has the same number of cells.
+
+Otherwise ask DealerCenter to change the export: the program skips such rows where it can tell, and rejects the file if
+too few are left.
 
 With the real sample file: set `companyId`, `leadEmail`, `feedPath` and every name in `fieldMap`. Add the sample,
 without personal details, to `tests/fixtures` and to the feed's tests. Check that it has a header row, one dealer only,

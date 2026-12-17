@@ -254,6 +254,9 @@ describe("a row whose cells may have shifted", () => {
   ])("a real small number is fine: %s", (_, changes) => {
     expect(read(row(changes))).toMatchObject({ rows: { length: 4 }, skipped: [] });
   });
+  test.each(["0", "$0"])("a nearly new car with the price %s has no price, but its 500 miles", (price) => {
+    expect(read(row({ 6: price, 7: "500" }))).toMatchObject({ rows: [{ vin: VIN, price: 0, mileage: 500 }, {}, {}, {}], skipped: [] });
+  });
   test("a small mileage before a year or a name with digits is fine", () => {
     const header = "VIN,Price,Mileage,Year,Make,Model";
     const map = { vin: "VIN", price: "Price", mileage: "Mileage", year: "Year", make: "Make", model: "Model" };
