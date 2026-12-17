@@ -2,6 +2,10 @@
 
 Multi-dealer car dealership sites on Next.js 15, Prisma and Postgres.
 
+**Putting a dealer online:** follow [docs/onboarding/checklist.md](docs/onboarding/checklist.md). A production build refuses every dealer
+whose config still has `TODO_FROM_OWNER`, among them `legalApprovedOn`: the day the lawyer and the dealer had approved the legal texts.
+`ALLOW_PLACEHOLDER_CONFIG=1 pnpm build` builds anyway, on your own computer only.
+
 ## Database
 
 Development and tests use two separate local Postgres servers from Prisma's own
