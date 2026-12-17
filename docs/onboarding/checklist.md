@@ -285,7 +285,7 @@ import, open the dealer at `/admin`: the list of imports says how many rows were
 have no price, mileage or photo. Photos are shown as they come and aren't made smaller: below about 1,200 pixels wide
 they look soft, and at several megabytes each they are slow on a phone.
 
-**T7. The AI's judgment.** `pnpm check:replies` without `--yes` only prints the number of calls: 250. With the real key
+**T7. The AI's judgment.** `pnpm check:replies` without `--yes` only prints the number of calls: 253. With the real key
 they cost an estimated $2 to $5 at [$4 per million tokens in and $20
 out](https://platform.claude.com/docs/en/about-claude/pricing):
 

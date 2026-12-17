@@ -121,17 +121,22 @@ dealer that fail. So is a scheduled job that has stopped.
   less than it takes to start, or failures that come every 8 hours would be news several times a day.
   Without a later one, the last email after 24 hours says that we can't tell whether it is fixed, and how to test it.
 - Replies from the dealer's template instead of Claude count when the latest 5 were, or more than half of at least 5 in
-  24 hours. It is over once Claude wrote most of the latest 5. The email says why, from the code in `Lead.replyReason`:
-  a missing key, no credit, a limit, Claude too slow, our own check, or `AI_REPLIES=off`. `/admin` shows Claude's share.
+  24 hours. It is over once Claude wrote most of the latest 5 and, with at least 5 in 24 hours, three quarters of those,
+  or a middling share would be news several times a day. The email says why, from the code in `Lead.replyReason`:
+  a missing key, no credit, a limit, Claude too slow, our own check, or `AI_REPLIES=off`. That last
+  one has no daily reminder, because somebody wants it so. `/admin` shows Claude's share, and the reason while it lasts.
 - A car file counts if a tenth of its rows had to be skipped, or if half of the cars have no price, mileage or photo that
-  we can use. Fewer gaps are only marked on `/admin`. The list of imports on a dealer's page has the rows and reasons.
+  we can use. Fewer gaps are only marked on `/admin`. `/admin` names the first three rows, each with its reason and its car
+  if we know it, and the list of imports on the dealer's page has up to 50, also when the file was rejected.
 - Refused forms count from 20 within an hour. They are counted by ten minutes.
 
 **When these emails fail themselves.** No email tells about that, or there would be a loop. `/admin` warns while the
 latest one to the owner, or to a dealer, came back, was marked as spam, was given up or has been waiting for more than
 15 minutes. The warning ends with the next one that arrives, after 30 days, or after 24 hours if it came back maybe only
 for now. It ends sooner once `OWNER_ALERT_EMAIL` has changed, or once an alert about a lead has reached the dealer
-without a problem for an hour. To see a change, `Notice.sentTo` holds four characters of a hash of the owner's addresses.
+without a problem for an hour. While the last one to the owner failed and nothing else is due, a test goes there once a
+day, so the warning ends by itself after a repair. A test that fails too doesn't make the warning or the 503 of
+`/api/health` last longer; after that `/admin` still says quietly that nothing arrives. To see a change, `Notice.sentTo` holds four characters of a hash of the owner's addresses.
 Without `OWNER_ALERT_EMAIL` nobody is told of anything, and in production `/admin` says so.
 
 **A new `OWNER_ALERT_EMAIL`** gets an email at once, "Alerts now go to this address", and `/admin` shows "Checking your
@@ -220,7 +225,9 @@ the past.
 `import-inventory` also notes when each dealer's file was last written. If that was 26 hours or more before the import,
 the dealer needs attention and the owner gets an email, until an import finds a newer file. So a dealer's file has to come
 at least once a day, also when no car has changed. A listed car whose row can't be used stays listed, with the price in the
-row if it can be read, and otherwise with "Call for price".
+row if it can be read, and otherwise with "Call for price". If a row has more or fewer cells than the others, nothing in
+it is used, not even the price: a cell is missing, or a comma has no quotes around it, and the mileage may stand where the
+price belongs.
 
 `purge-pii` deletes credit applications and ID scans 90 days after they were sent, and scans whose application
 was never saved. It also deletes login attempts and the hashes of visitors' addresses that no longer count, and the counts of refused

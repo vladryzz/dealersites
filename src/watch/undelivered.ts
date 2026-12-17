@@ -8,6 +8,8 @@ import { worksAgain } from "./proof";
 
 /** Waiting longer than this, an email isn't just having a hiccup. */
 const WAITS_LONG_MS = 15 * 60_000;
+/** Of the email that goes to the owner once a day while their emails fail (owner-alert.ts). */
+export const TEST_SUBJECT = "Test: do our alerts arrive?";
 const DAY_MS = 24 * 60 * 60_000;
 /** /admin shows a problem until a later email went out, but not for longer than this. */
 const SHOWN_DAYS = 30;
@@ -18,11 +20,12 @@ export type Undelivered = { problem: Problem; since: Date };
 /**
  * What is wrong with our emails to the owner or to one dealer, going by the latest that isn't on its way any
  * more. A problem counts for `days` after it became known, and one that may be only for now for a day. It is
- * over sooner once the owner's address has changed, or an alert about a lead has reached the dealer.
+ * over sooner once the owner's address has changed, or an alert about a lead has reached the dealer. A daily test
+ * to the owner that failed too doesn't make it count longer, or /api/health could hide other problems for good.
  */
 export async function undelivered(to: "owner" | { dealerSlug: string }, now: Date, days = SHOWN_DAYS): Promise<Undelivered | null> {
   const rows = await prisma.notice.findMany({
-    where: to === "owner" ? { kind: "OWNER" } : to,
+    where: to === "owner" ? { kind: "OWNER", NOT: { subject: TEST_SUBJECT, failedAt: { not: null } } } : to,
     orderBy: { createdAt: "desc" },
     take: 20,
     select: { createdAt: true, failedAt: true, problem: true, nextAttemptAt: true, sentTo: true },
@@ -65,6 +68,8 @@ export function undeliveredWords(problem: Problem, to: "owner" | "dealer", addre
   const { what, todo } = words[KINDS[problem]];
   const label = isOwner ? "Your alerts don't arrive" : "Emails to them fail";
   // An alert about a lead proves the dealer's address only after an hour without a report (proof.ts).
-  const ends = `This warning goes away ${isOwner ? "with" : "within about an hour of"} the next email that arrives.`;
+  const ends = isOwner
+    ? "We send a test once a day, and this warning goes away with the first email that arrives."
+    : "This warning goes away within about an hour of the next email that arrives.";
   return { label, what, todo: problem === "WAITING" ? todo : `${todo} ${ends}` };
 }

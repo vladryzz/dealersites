@@ -5,6 +5,7 @@ import type { Prisma } from "@/generated/prisma/client";
 import { EmailFailure, setEmailTransport } from "@/leads/email";
 import { ownerAddressMark } from "@/watch/owner-address";
 import { checkForTrouble } from "@/watch/owner-alert";
+import { undelivered } from "@/watch/undelivered";
 import { noteProblem } from "@/leads/bounce";
 import { sendDueNotices } from "@/leads/notice";
 import { countRefusal } from "@/leads/refusals";
@@ -320,6 +321,82 @@ describe("what counts", () => {
     test("more than half of at least five within a day are too, however they are mixed", async () => {
       for (const source of ["TEMPLATE", "AI", "TEMPLATE", "AI", "TEMPLATE"] as const) await many(1, source, source === "AI" ? null : "guard_number");
       await starts(/3 of the last 5 replies .* because our check turned down what Claude wrote/);
+    });
+    // As at a dealer who has leads from 8 AM to 10 PM. The same numbers each time, and no pattern in them.
+    test.each([30, 40, 50].flatMap((percent) => [8, 40].map((perDay) => [percent, perDay])))(
+      "%i percent of %i replies a day are told about once a day, however the share swings", async (percent, perDay) => {
+        let seed = percent * 1000 + perDay;
+        const random = () => (seed = (seed * 48_271) % 2_147_483_647) / 2_147_483_647;
+        const DAYS = 6;
+        for (let hour = 0; hour < DAYS * 24; hour++) {
+          const isOpen = hour % 24 < 14;
+          const count = isOpen ? Math.floor(perDay / 14 + random()) : 0;
+          for (let i = 0; i < count; i++) {
+            const isTemplate = random() * 100 < percent;
+            await replied(isTemplate ? "TEMPLATE" : "AI", isTemplate ? "guard_number" : null);
+            later(Math.floor(HOUR / count));
+            await watch();
+          }
+          if (count === 0) {
+            later(HOUR);
+            await watch();
+          }
+        }
+        expect(provider.delivered.length).toBeLessThanOrEqual(DAYS + 3);
+        expect(subjects().filter((subject) => subject.startsWith("Over")).length).toBeLessThanOrEqual(2);
+      }, 120_000,
+    );
+    test("once told, it goes on with more than a quarter of the day's, and the email says how it ends", async () => {
+      await many(6, "TEMPLATE", "timeout");
+      await starts(/6 of the last 6/);
+      expect(last().text).toContain("This ends after three replies written by Claude, once they are at least three quarters of a day's replies.");
+      await many(14, "AI");
+      later(2 * HOUR);
+      await watch();
+      expect(provider.delivered).toHaveLength(1); // 6 of 20
+      expect(await page()).toContain("1 dealer needs attention");
+      await many(4, "AI");
+      await watch();
+      expect(last().subject).toBe("Over: Claude writes the replies again (A&A MOTOR PDX)"); // 6 of 24
+      expect(await page()).toContain("running fine");
+    });
+    test("with a lead a day it ends with Claude's third", async () => {
+      for (let i = 0; i < 5; i++) {
+        await replied("TEMPLATE", "timeout");
+        later(DAY);
+      }
+      await watch();
+      for (let i = 0; i < 3; i++) {
+        expect(subjects().some((subject) => subject.startsWith("Over"))).toBe(false);
+        await replied("AI");
+        later(DAY);
+        await watch();
+      }
+      expect(last().subject).toMatch(/^Over: Claude writes/);
+    });
+    test("turned off on purpose is told once, and stays on the owner's page", async () => {
+      await many(5, "TEMPLATE", "off");
+      await starts(/Claude is turned off/);
+      expect(last().text).toContain("We write again when something changes.");
+      expect(last().text).not.toContain("once a day");
+      for (let day = 0; day < 4; day++) {
+        later(DAY);
+        await many(2, "TEMPLATE", "off");
+        await watch();
+      }
+      expect(provider.delivered).toHaveLength(1);
+      expect(await page()).toContain("1 dealer needs attention");
+      expect(await page()).toContain("Claude is turned off");
+      // Another trouble has its reminders, and doesn't bring this one along.
+      await failLead();
+      await watch();
+      expect(last().text).toContain("once a day until then");
+      expect(last().text).not.toContain("turned off");
+      // Turned on again, but the key is wrong: that is no longer on purpose.
+      later(DAY);
+      await many(6, "TEMPLATE", "api_401");
+      await watch();
+      expect(last().text).toMatch(/key for Claude is missing or refused/);
     });
     test("half of them aren't, nor a few old ones", async () => {
       await many(3, "TEMPLATE", "timeout");
@@ -731,7 +808,18 @@ describe("a new address for alerts", () => {
     later(MINUTE);
     expect(await watch()).toBe(0);
   });
-  test("if it comes back, the owner's page says that instead, and it isn't sent again", async () => {
+  test("the owner's page says what is really happening", async () => {
+    await prisma.notice.deleteMany();
+    await allWell();
+    expect(await page()).toContain("No email has gone to the address in OWNER_ALERT_EMAIL yet");
+    expect(await checkForTrouble()).toBe(true);
+    expect(await page()).toContain("An email to the address in OWNER_ALERT_EMAIL is on its way");
+    await sendDueNotices();
+    expect(await page()).toContain("We sent an email to the address in OWNER_ALERT_EMAIL (today, 10:00 AM)");
+    later(61 * MINUTE);
+    expect(await page()).not.toContain("Checking your address");
+  });
+  test("if it comes back, the owner's page says that instead, and it isn't sent again at once", async () => {
     vi.stubEnv("OWNER_ALERT_EMAIL", "sam@new.example.com");
     await watch();
     await prisma.notice.updateMany({ where: NOT_OLD, data: { problem: "BOUNCED", failedAt: new Date() } });
@@ -814,7 +902,7 @@ describe("when the owner's own alerts don't arrive", () => {
     await consoleOf(() => report("email.bounced", idOfLast()));
     later(2 * DAY);
     expect(await page()).toMatch(/Since Dec 16, 10:00 AM/);
-    expect(await page()).toMatch(/goes away with the next email that arrives/);
+    expect(await page()).toMatch(/We send a test once a day, and this warning goes away with the first email that arrives/);
     const { sentTo } = await prisma.notice.findFirstOrThrow({ where: NOT_OLD });
     expect(sentTo).toMatch(/^[0-9a-f]{4}$/);
     // The same addresses, written differently.
@@ -838,6 +926,87 @@ describe("when the owner's own alerts don't arrive", () => {
     expect(await page()).toContain("Your alerts don't arrive");
     vi.stubEnv("OWNER_ALERT_EMAIL", "sam@new.example.com");
     expect(await page()).not.toContain("Your alerts don't arrive");
+  });
+
+  describe("a test once a day", () => {
+    const TEST = "Test: do our alerts arrive?";
+    const comesBack = async (type = "email.bounced") => void (await consoleOf(() => report(type, idOfLast())));
+
+    test("goes out until one arrives, and never two in a day", async () => {
+      await failLead();
+      await watch();
+      await comesBack();
+      await prisma.lead.updateMany({ data: { adfProblem: null, adfFailedAt: null } });
+      await prisma.trouble.deleteMany();
+      for (let hour = 0; hour < 23; hour++) {
+        later(HOUR);
+        await watch();
+      }
+      expect(provider.delivered).toHaveLength(1);
+      expect(await page()).toContain("We send a test once a day");
+      for (let day = 1; day <= 3; day++) {
+        later((day === 1 ? 1.1 : 24.1) * HOUR);
+        expect(await watch()).toBe(1);
+        expect(await watch()).toBe(0);
+        expect(last()).toMatchObject({ subject: TEST, text: expect.stringContaining("There is nothing to do.") });
+        expect(provider.delivered).toHaveLength(1 + day);
+        await comesBack();
+        // Since the first one: a test that fails too is no news.
+        expect(await page()).toMatch(day === 1 ? /Since yesterday, 10:00 AM/ : /Since Dec 16, 10:00 AM/);
+      }
+      later(24.1 * HOUR);
+      await watch();
+      expect(await page()).not.toContain("Your alerts don't arrive");
+      expect(await page()).toContain("We sent an email to the address in OWNER_ALERT_EMAIL");
+      later(61 * MINUTE);
+      await watch();
+      expect(await page()).not.toContain("Checking your address");
+      later(3 * DAY);
+      await watch();
+      expect(provider.delivered).toHaveLength(5);
+    });
+    test("not while something else is due, and not before an email has failed", async () => {
+      await failLead();
+      await watch();
+      await comesBack();
+      later(24.1 * HOUR);
+      await failLead();
+      expect(await watch()).toBe(1);
+      expect(last().subject).not.toBe(TEST);
+      later(5 * DAY);
+      await watch();
+      expect(subjects()).not.toContain(TEST);
+    });
+    test.each([["BOUNCED", 31], ["BOUNCED_OTHER", 1.5]] as const)("after %s the warning ages out, and the owner's page still says that nothing arrives", async (problem, days) => {
+      await watch();
+      const first = { kind: "OWNER" as const, subject: "s", text: "t", createdAt: new Date(), lastTriedAt: new Date(), sentAt: new Date(), failedAt: new Date(), sentTo: ownerAddressMark(), problem };
+      await prisma.notice.create({ data: first });
+      const isTested = async () => {
+        await watch();
+        await prisma.notice.updateMany({ where: { subject: TEST, failedAt: null }, data: { failedAt: new Date(), problem } });
+      };
+      for (let day = 0; day < days; day++) {
+        later(24.1 * HOUR);
+        await isTested();
+      }
+      const shown = await page();
+      expect(shown).not.toContain("Your alerts don't arrive");
+      expect(shown).toContain("Your alerts may not arrive");
+      expect(shown).toContain("We send a test there once a day until one arrives");
+      expect(shown).not.toContain("is on its way");
+      expect((await undelivered("owner", new Date(), 1))).toBeNull(); // the health address
+    });
+    test("to a new address there is none: that one is told that alerts go there now", async () => {
+      await failLead();
+      await watch();
+      await comesBack();
+      vi.stubEnv("OWNER_ALERT_EMAIL", "sam@new.example.com");
+      later(25 * HOUR);
+      await prisma.trouble.deleteMany();
+      await prisma.lead.deleteMany();
+      await watch();
+      expect(last().subject).toBe("Alerts now go to this address");
+    });
   });
 
   test("a bounce that is only for now counts for 24 hours, for the owner and for a dealer", async () => {

@@ -15,6 +15,8 @@ export type Trouble = {
   /** How many leads or forms it is about, if it is about some. */
   count: number | null;
   words: TroubleWords;
+  /** Somebody wants it so: told once, without a reminder every day. */
+  isOnPurpose?: boolean;
 };
 type TroubleWords = {
   /** For the subject, after the dealer's name. */
@@ -47,10 +49,11 @@ function isFailing(step: StepName, { newFailures, isReplyTroubleKnown }: Attenti
 
 /**
  * The group of replies that shows that Claude doesn't write them, or null: the latest five, or most of at least
- * five within a day. Once told, it goes on until Claude has written most of the latest five.
+ * five within a day. Once told, it goes on until Claude has written most of the latest five and three quarters of
+ * the day's: with a middling share, each swing would be an email. With few leads only the latest five count.
  */
 function templateTrouble({ templates: { latest, ofDay, isTroubleKnown } }: Attention) {
-  if (ofDay.replies >= 5 && ofDay.templates > ofDay.replies / 2) return ofDay;
+  if (ofDay.replies >= 5 && ofDay.templates > ofDay.replies / (isTroubleKnown ? 4 : 2)) return ofDay;
   return latest.replies >= 5 && latest.templates >= (isTroubleKnown ? 3 : 5) ? latest : null;
 }
 
@@ -72,6 +75,7 @@ const TEMPLATE_REASONS: { codes: RegExp; why: string; todo: string }[] = [
   },
   { codes: /^(?:guard|review)_/, why: "our check turned down what Claude wrote", todo: `Please ${WEBSITE} to run check:replies, which shows what is turned down.` },
 ];
+const TURNED_OFF = TEMPLATE_REASONS[0];
 const OTHER_REASON = { why: "Claude's answers couldn't be used", todo: `Please ${WEBSITE} to look into it.` };
 
 /** The most common one. */
@@ -79,6 +83,12 @@ function reasonOf(codes: (string | null)[]) {
   const reasons = codes.map((code) => TEMPLATE_REASONS.find(({ codes }) => codes.test(code ?? "")) ?? OTHER_REASON);
   const times = (reason: (typeof reasons)[number]) => reasons.filter((other) => other === reason).length;
   return reasons.reduce((most, reason) => (times(reason) > times(most) ? reason : most));
+}
+
+/** Why Claude doesn't write the replies now, or null if it does. For /admin. */
+export function whyNoClaude(attention: Attention): string | null {
+  const template = templateTrouble(attention);
+  return template && reasonOf(template.reasons).why;
 }
 
 /** "1 lead", "3 leads". */
@@ -122,8 +132,8 @@ const IMPORT_WORDS: Record<Exclude<ImportState, "ok">, TroubleWords> = {
 export function dealerTroubles(dealer: DealerConfig, attention: Attention, importJob: JobState["state"], now: Date): Trouble[] {
   const { newFailures, lateLeads, importState, importGaps, overdueDeletions, manyRefusals } = attention;
   const troubles: Trouble[] = [];
-  const add = (kind: DealerTrouble, since: Date | null, count: number | null, words: TroubleWords) =>
-    troubles.push({ key: `${dealer.slug}:${kind}`, since: since ?? now, count, words });
+  const add = (kind: DealerTrouble, since: Date | null, count: number | null, words: TroubleWords, isOnPurpose = false) =>
+    troubles.push({ key: `${dealer.slug}:${kind}`, since: since ?? now, count, words, isOnPurpose });
 
   const DAY = "in the last 24 hours";
   if (lateLeads > 0) {
@@ -143,12 +153,13 @@ export function dealerTroubles(dealer: DealerConfig, attention: Attention, impor
   }
   const template = templateTrouble(attention);
   if (template) {
-    const { why, todo } = reasonOf(template.reasons);
+    const reason = reasonOf(template.reasons);
+    const { why, todo } = reason;
     add("template", template.since, null, {
       short: "Claude doesn't write the replies",
       what: `${template.templates} of the last ${template.replies} replies were the dealer's standard text, because ${why}. The shoppers did get an answer, only not to what they asked.`,
-      todo,
-    });
+      todo: `${todo} This ends after three replies written by Claude, once they are at least three quarters of a day's replies.`,
+    }, reason === TURNED_OFF);
   }
   if (isFailing("adf", attention)) {
     add("adf", adf.since, adf.count, {
