@@ -5,8 +5,9 @@ import { PLACEHOLDER, type DealerConfig } from "./schema";
 export const aamotorpdx: DealerConfig = {
   slug: "aamotorpdx",
   name: "A&A MOTOR PDX",
-  // OWNER REVIEW: the owner has not confirmed this domain.
-  domains: ["aamotorpdx.com"],
+  // OWNER REVIEW: the owner has not confirmed this domain. With "www." because the old website sends everybody there
+  // for good, and browsers remember that. Without "www." works too.
+  domains: ["www.aamotorpdx.com"],
   dealercenter: {
     companyId: PLACEHOLDER,
     leadEmail: PLACEHOLDER,

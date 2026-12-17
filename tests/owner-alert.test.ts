@@ -34,8 +34,8 @@ const ago = (ms: number) => new Date(Date.now() - ms);
 
 const jobRan = (name: JobName, at = new Date()) =>
   prisma.jobRun.upsert({ where: { name }, create: { name, lastSuccessAt: at }, update: { lastSuccessAt: at } });
-const imported = (ok: boolean, startedAt = new Date()) =>
-  prisma.importRun.create({ data: { dealerSlug: SLUG, ok, startedAt, rows: 1, added: 0, updated: 0, sold: 0, error: ok ? null : "NoSuchKey" } });
+const imported = (ok: boolean, startedAt = new Date(), fileChangedAt: Date | null = null) =>
+  prisma.importRun.create({ data: { dealerSlug: SLUG, ok, startedAt, fileChangedAt, rows: 1, added: 0, updated: 0, sold: 0, error: ok ? null : "NoSuchKey" } });
 /** All is well at this moment. */
 async function allWell() {
   for (const name of ["retry-leads", "import-inventory", "purge-pii"] as const) await jobRan(name);
@@ -152,7 +152,7 @@ describe("from start to end", () => {
     }
     later(DAY);
     await watch();
-    expect(subjects()).toEqual(["A&A MOTOR PDX: the inventory import failed", "Over: the inventory import works again (A&A MOTOR PDX)"]);
+    expect(subjects()).toEqual(["A&A MOTOR PDX: the inventory import failed", "Over: cars come in from DealerCenter again (A&A MOTOR PDX)"]);
   });
 
   test("several at once go into one email", async () => {
@@ -281,6 +281,33 @@ describe("what counts", () => {
     await sendDueNotices();
     expect(last().text).toMatch(/last inventory import failed/i);
     expect(last().text).toContain("Dec 16, 10:00 AM"); // since the last good one
+  });
+  test("a file from DealerCenter that stopped changing, until a newer one arrives", async () => {
+    const jobsRan = async () => {
+      for (const name of ["retry-leads", "import-inventory", "purge-pii"] as const) await jobRan(name);
+    };
+    const file = new Date();
+    later(25 * HOUR);
+    await jobsRan();
+    await imported(true, new Date(), file);
+    await watch({ jobs: false });
+    expect(provider.delivered).toHaveLength(0);
+    expect(await page()).toContain("All dealers are running fine");
+
+    later(3 * HOUR);
+    await jobsRan();
+    await imported(true, new Date(), file);
+    await watch({ jobs: false });
+    expect(subjects()).toEqual(["A&A MOTOR PDX: DealerCenter's file is old"]);
+    for (const part of ["more than a day", "Dec 16, 10:00 AM", "Ask DealerCenter"]) expect(last().text).toContain(part);
+    expect(await page()).toMatch(/1 dealer needs attention/);
+
+    later(3 * HOUR);
+    await jobsRan();
+    await imported(true, new Date(), ago(HOUR));
+    await watch({ jobs: false });
+    expect(last().subject).toBe("Over: cars come in from DealerCenter again (A&A MOTOR PDX)");
+    expect(await page()).toContain("All dealers are running fine");
   });
   test("overdue deletions", async () => {
     await makeApplication({ app: { purgeAfter: ago(27 * HOUR) } });

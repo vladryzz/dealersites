@@ -80,7 +80,7 @@ test("content pages have their own title and description", async ({ page }) => {
   const seen = new Set<string | null>();
   for (const url of ["/", ...CONTENT_PAGES]) {
     await page.goto(url);
-    await expect(page.locator('link[rel="canonical"]')).toHaveAttribute("href", `https://aamotorpdx.com${url === "/" ? "" : url}`);
+    await expect(page.locator('link[rel="canonical"]')).toHaveAttribute("href", `https://www.aamotorpdx.com${url === "/" ? "" : url}`);
     seen.add(await page.title());
     seen.add(await page.locator('meta[name="description"]').getAttribute("content"));
   }
@@ -241,10 +241,10 @@ test("sitemap and robots use the dealer's domain and only its cars", async ({ re
   const sitemap = await (await request.get("/sitemap.xml")).text();
   const urls = [...sitemap.matchAll(/<loc>(.*?)<\/loc>/g)].map((m) => m[1]);
   expect(urls).toHaveLength(19); // home, eight content pages, ten listed cars
-  for (const path of CONTENT_PAGES) expect(urls).toContain(`https://aamotorpdx.com${path}`);
-  expect(urls.every((u) => u.startsWith("https://aamotorpdx.com/"))).toBe(true);
+  for (const path of CONTENT_PAGES) expect(urls).toContain(`https://www.aamotorpdx.com${path}`);
+  expect(urls.every((u) => u.startsWith("https://www.aamotorpdx.com/"))).toBe(true);
   expect(urls.join()).not.toMatch(/000001|000002/);
-  expect(await (await request.get("/robots.txt")).text()).toContain("Sitemap: https://aamotorpdx.com/sitemap.xml");
+  expect(await (await request.get("/robots.txt")).text()).toContain("Sitemap: https://www.aamotorpdx.com/sitemap.xml");
 });
 
 for (const url of ["/", "/cars/2020-honda-civic-000001", "/?type=sold", ...CONTENT_PAGES]) {

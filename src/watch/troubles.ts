@@ -45,6 +45,11 @@ const IMPORT_WORDS: Record<Exclude<ImportState, "ok">, TroubleWords> = {
     todo: CHECK_JOBS,
   },
   never: { short: "no inventory import has run", what: "No inventory import has run yet, so the website has no cars from DealerCenter.", todo: CHECK_JOBS },
+  "old-file": {
+    short: "DealerCenter's file is old",
+    what: "DealerCenter hasn't sent a new file with the cars for more than a day. The website still shows the cars of the old one, so sold cars may be on it and new ones missing.",
+    todo: "Ask DealerCenter why the file for this dealer stopped coming. If they say that they send it, ask whoever looks after the website to check the way it takes into the storage.",
+  },
 };
 
 /**
@@ -89,7 +94,7 @@ export function dealerTroubles(dealer: DealerConfig, attention: Attention, impor
     });
   }
   if (importState !== "ok" && !isForImportJob(importState, importJob)) {
-    add("import", attention.lastGoodImport, null, IMPORT_WORDS[importState]);
+    add("import", importState === "old-file" ? attention.lastFile : attention.lastGoodImport, null, IMPORT_WORDS[importState]);
   }
   if (overdueDeletions > 0) {
     add("deletions", null, overdueDeletions, {
@@ -147,7 +152,7 @@ const OVER: Record<DealerTrouble | JobName, Omit<Ending, "how">> = {
   reply: { short: "replies go out again", what: "A later reply to a shopper went out, and no problem with it was reported for an hour." },
   adf: { short: "leads reach DealerCenter again", what: "A later lead went to DealerCenter, and no problem with it was reported for an hour." },
   alert: { short: "alerts reach the dealer again", what: "A later alert went to the dealer, and no problem with it was reported for an hour." },
-  import: { short: "the inventory import works again", what: "The inventory import works again." },
+  import: { short: "cars come in from DealerCenter again", what: "The last inventory import worked, and the file from DealerCenter isn't an old one." },
   deletions: { short: "old credit applications are deleted", what: "Everything that should have been deleted is gone." },
   refused: { short: "hardly any forms are refused now", what: "Fewer than 20 forms were refused in the last hour." },
   "retry-leads": { short: "unfinished emails are sent again", what: "The job that sends unfinished emails works again." },

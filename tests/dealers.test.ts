@@ -115,7 +115,7 @@ describe("TODO_FROM_OWNER placeholders", () => {
   };
   test("a fully filled config passes in production", () => {
     vi.stubEnv("NODE_ENV", "production");
-    expect(() => DealerConfigSchema.parse({ ...filled(), legalApprovedOn: "2027-01-15" })).not.toThrow();
+    expect(() => DealerConfigSchema.parse({ ...filled(), legalApprovedOn: "2026-01-15" })).not.toThrow();
   });
   test("production refuses a dealer whose legal texts nobody approved", () => {
     vi.stubEnv("NODE_ENV", "production");
@@ -123,9 +123,47 @@ describe("TODO_FROM_OWNER placeholders", () => {
     vi.stubEnv("ALLOW_PLACEHOLDER_CONFIG", "1");
     expect(() => DealerConfigSchema.parse(filled())).not.toThrow();
   });
+  test("the host never takes the flag: Vercel builds with it refuse placeholders all the same", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("ALLOW_PLACEHOLDER_CONFIG", "1");
+    vi.stubEnv("VERCEL", "1");
+    expect(() => DealerConfigSchema.parse(dealer())).toThrow(/TODO_FROM_OWNER/);
+    expect(() => DealerConfigSchema.parse({ ...filled(), legalApprovedOn: "2026-01-15" })).not.toThrow();
+  });
+  test("nobody can have approved the texts tomorrow, by the dealer's clock", () => {
+    vi.useFakeTimers({ now: new Date("2027-01-16T07:30:00Z") }); // still the 15th in Portland
+    try {
+      expect(() => DealerConfigSchema.parse({ ...filled(), legalApprovedOn: "2027-01-15" })).not.toThrow();
+      expect(() => DealerConfigSchema.parse({ ...filled(), legalApprovedOn: "2027-01-16" })).toThrow(/legalApprovedOn.*future/);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   test("legalApprovedOn is a real date or still open, never missing or a word", () => {
     for (const value of [undefined, "", "yes", "01/15/2027", "2027-02-30"]) {
       expect(() => DealerConfigSchema.parse({ ...filled(), legalApprovedOn: value }), String(value)).toThrow(/legalApprovedOn/);
+    }
+  });
+});
+
+describe("redirects in a dealer's config", () => {
+  const withRedirects = (redirects: Record<string, string>) => () => DealerConfigSchema.parse({ ...getDealer("aamotorpdx"), redirects });
+
+  test("paths are fine, also one after another, with a filter, or only written differently", () => {
+    expect(withRedirects({ "/a.aspx": "/b", "/b": "/about/", "/cars-for-sale": "/?make=Honda", "/About": "/about", "/sell/": "/sell" })).not.toThrow();
+  });
+  test("an old path that could never match is refused", () => {
+    for (const path of ["https://aamotorpdx.com/inventory", "inventory.aspx", "//aamotorpdx.com/x", "", "/inventory.aspx?id=3", "/a#b"]) {
+      expect(withRedirects({ [path]: "/" }), path).toThrow(/redirects/);
+    }
+  });
+  test("the new address is a path of ours", () => {
+    for (const path of ["https://aamotorpdx.com/about", "about", "//evil.example.com", ""]) expect(withRedirects({ "/old": path }), path).toThrow(/redirects/);
+  });
+  test("circles are refused, however they are written and however long they are", () => {
+    const circles: Record<string, string>[] = [{ "/a": "/b", "/b": "/a" }, { "/A/": "/b/", "/B": "/a?x=1" }, { "/a": "/b", "/b": "/c", "/c": "/a" }, { "/start": "/a", "/a": "/b", "/b": "/a" }];
+    for (const circle of circles) {
+      expect(withRedirects(circle), JSON.stringify(circle)).toThrow(/circle/);
     }
   });
 });
@@ -172,7 +210,7 @@ describe("middleware", () => {
   describe("redirects from the dealer's old site", () => {
     const { redirects } = getDealer("aamotorpdx");
     const HOST = "aamotorpdx.localhost:3000";
-    const OLD = { "/old-page": "/visit", "/Used-Cars/Index.aspx": "/", "/with-slash/": "/sell", "/About": "/about" };
+    const OLD = { "/old-page": "/visit", "/Used-Cars/Index.aspx": "/", "/with-slash/": "/sell", "/About": "/about", "/Contact": "/contact/" };
     beforeEach(() => void Object.assign(redirects, OLD));
     afterEach(() => Object.keys(OLD).forEach((path) => delete redirects[path]));
 
@@ -199,6 +237,9 @@ describe("middleware", () => {
     test("an old path that differs from ours only in its letters doesn't go round in circles", () => {
       expect(target("/About")).toBe(`http://${HOST}/about`);
       expect(target("/about")).toBe(200);
+      // Next takes the slash away again, so a new address with one would come back here.
+      expect(target("/CONTACT")).toBe(`http://${HOST}/contact`);
+      expect(target("/contact")).toBe(200);
     });
     test("leaves paths that only start the same alone", () => {
       expect(target("/old-page-2")).toBe(200);

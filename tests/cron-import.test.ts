@@ -8,8 +8,10 @@ import { resetDb } from "./helpers/db";
 import { FakeProvider } from "./helpers/email";
 import { consoleOf } from "./helpers/request";
 
+/** The text of a dealer's file. */
 const getObjectText = vi.fn();
-vi.mock("@/storage/bucket", () => ({ getObjectText: (key: string) => getObjectText(key) }));
+let changedAt: Date | null = null;
+vi.mock("@/storage/bucket", () => ({ getFeedFile: async (key: string) => ({ text: await getObjectText(key), changedAt }) }));
 
 const { GET } = await import("@/app/api/cron/import-inventory/route");
 
@@ -53,6 +55,16 @@ describe("GET /api/cron/import-inventory", () => {
       expect.objectContaining({ dealer: "aamotorpdx", ok: true, added: 12, updated: 0, sold: 0, skipped: 0 }),
     ]);
     expect(await prisma.vehicle.count({ where: { status: "LISTED" } })).toBe(12);
+  });
+
+  test("notes how old each dealer's file is", async () => {
+    getObjectText.mockResolvedValue(sample);
+    changedAt = new Date("2026-12-16T10:00:00Z");
+    await call("Bearer s3cret-value");
+    changedAt = null;
+    await call("Bearer s3cret-value");
+    const runs = await prisma.importRun.findMany({ orderBy: { startedAt: "asc" } });
+    expect(runs.map((run) => run.fileChangedAt)).toEqual([new Date("2026-12-16T10:00:00Z"), null]);
   });
 
   const lastSuccess = async () => (await prisma.jobRun.findUnique({ where: { name: "import-inventory" } }))?.lastSuccessAt ?? null;

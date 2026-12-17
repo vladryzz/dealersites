@@ -110,7 +110,7 @@ describe("dealer text", () => {
   });
 
   test("site URL uses the dealer's own domain", () => {
-    expect(siteUrl(dealer, "/cars/x")).toBe("https://aamotorpdx.com/cars/x");
+    expect(siteUrl(dealer, "/cars/x")).toBe("https://www.aamotorpdx.com/cars/x");
   });
 });
 
@@ -126,7 +126,7 @@ describe("JSON-LD", () => {
     expect(carJsonLd(vehicle, dealer)).toMatchObject({
       "@type": "Car",
       name: "2020 Honda Civic EX",
-      url: "https://aamotorpdx.com/cars/2020-honda-civic-000001",
+      url: "https://www.aamotorpdx.com/cars/2020-honda-civic-000001",
       vehicleIdentificationNumber: vehicle.vin,
       mileageFromOdometer: { value: 42100, unitCode: "SMI" },
       offers: { price: 18500, priceCurrency: "USD", availability: "https://schema.org/InStock" },

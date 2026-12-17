@@ -24,13 +24,17 @@ const PROVEN_AFTER_MS = HOUR_MS;
 /** So many refused forms in an hour are more than a shopper or two who sent too many. */
 export const MANY_REFUSALS = 20;
 
-export type ImportState = "ok" | "failed" | "overdue" | "never";
+export type ImportState = "ok" | "failed" | "overdue" | "never" | "old-file";
+/** DealerCenter sends its file once a day. At an import, one this old means that a new one didn't come. */
+const OLD_FILE_MS = 26 * HOUR_MS;
 
 /** Overdue comes before failed: then the job itself doesn't run any more. */
-export function importState(last: Pick<ImportRun, "startedAt" | "ok"> | null, now: Date): ImportState {
+export function importState(last: Pick<ImportRun, "startedAt" | "ok" | "fileChangedAt"> | null, now: Date): ImportState {
   if (!last) return "never";
   if (now.getTime() - last.startedAt.getTime() > JOB_LIMITS_MS["import-inventory"]) return "overdue";
-  return last.ok ? "ok" : "failed";
+  if (!last.ok) return "failed";
+  // Not as of now: a newer file may be waiting for the next import.
+  return last.fileChangedAt && last.startedAt.getTime() - last.fileChangedAt.getTime() >= OLD_FILE_MS ? "old-file" : "ok";
 }
 
 /** Credit applications and ID scans that the purge should have deleted long ago. */
@@ -93,7 +97,7 @@ export async function attentionOf({ slug: dealerSlug }: DealerConfig, now: Date)
   const recentRefusals = refusals.filter(({ startsAt }) => startsAt.getTime() > now.getTime() - HOUR_MS);
   const sum = (rows: typeof refusals) => rows.reduce((total, { forms }) => total + forms, 0);
 
-  const newestRun = { orderBy: { startedAt: "desc" }, select: { startedAt: true, ok: true } } as const;
+  const newestRun = { orderBy: { startedAt: "desc" }, select: { startedAt: true, ok: true, fileChangedAt: true } } as const;
   const lastImport = await prisma.importRun.findFirst({ where: { dealerSlug }, ...newestRun });
   const lastGood = lastImport?.ok ? lastImport : await prisma.importRun.findFirst({ where: { dealerSlug, ok: true }, ...newestRun });
   return {
@@ -110,6 +114,8 @@ export async function attentionOf({ slug: dealerSlug }: DealerConfig, now: Date)
     importState: importState(lastImport, now),
     lastImport: lastImport?.startedAt ?? null,
     lastGoodImport: lastGood?.startedAt ?? null,
+    /** When the file of the last good import was written. */
+    lastFile: lastGood?.fileChangedAt ?? null,
   };
 }
 export type Attention = Awaited<ReturnType<typeof attentionOf>>;

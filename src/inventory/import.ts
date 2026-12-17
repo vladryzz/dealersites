@@ -53,11 +53,13 @@ export async function recordFailedImport(dealerSlug: string, error: string, star
  * A feed with no rows, or fewer than half the currently listed count, is rejected and nothing changes.
  * Listed cars missing from the feed become SOLD, except `preserveVins` (cars whose row was
  * skipped but whose VIN was readable, so they are probably still on the lot).
+ * `fileChangedAt`: when the feed's file was last written, to notice one that has stopped coming.
  */
 export async function importInventory(
   dealerSlug: string,
   rows: VehicleInput[],
   preserveVins: string[] = [],
+  fileChangedAt: Date | null = null,
 ): Promise<ImportResult> {
   const startedAt = new Date();
   try {
@@ -111,7 +113,7 @@ export async function importInventory(
 
         const ok = { ok: true, added, updated, sold: toSell.length };
         await tx.importRun.create({
-          data: { dealerSlug, startedAt, finishedAt: new Date(), ok: true, rows: rows.length, added, updated, sold: toSell.length },
+          data: { dealerSlug, startedAt, fileChangedAt, finishedAt: new Date(), ok: true, rows: rows.length, added, updated, sold: toSell.length },
         });
         return ok;
       },

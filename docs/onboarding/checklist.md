@@ -119,8 +119,8 @@ the old website again. This works only while the old website is still running. L
 ### Afterwards
 
 - **Look at your page at `app.` every day for a week, then every week.** It should say "All dealers are running fine".
-- **Each time, compare one new and one sold car with DealerCenter.** If DealerCenter stops sending its file, nothing
-  warns you: the website goes on showing the last one.
+- **Each time, compare one new and one sold car with DealerCenter.** If DealerCenter stops sending its file, you get
+  an email after about a day. A file that comes but is wrong, only you or the dealer can notice.
 - **When an email says that something is wrong,** it also says what to do. If it isn't clear, ask Claude.
 - **Never cancel** the host, the database, the storage or the AI account without asking Claude what stops.
 
@@ -193,9 +193,9 @@ Vercel also builds every other branch as a preview; those builds fail without th
 
 - The commits must carry an email address that belongs to the owner's GitHub account, and that account must be linked to
   Vercel. In the team's settings choose Manual Approval, so that nobody becomes a paid seat by accident.
-- The first build fails and names the fields that are still `TODO_FROM_OWNER`. That is right. **Never set
-  `ALLOW_PLACEHOLDER_CONFIG` on the host** to get past it. One unfinished dealer stops the build for all, so keep a new
-  dealer on a branch until its page is complete.
+- The first build fails and names the fields that are still `TODO_FROM_OWNER`. That is right.
+  `ALLOW_PLACEHOLDER_CONFIG` doesn't get past it: the host ignores it. One unfinished dealer stops the build for all, so
+  keep a new dealer on a branch until its page is complete.
 - Set the [function region](https://vercel.com/docs/functions/configuring-functions/region) next to the database: `pdx1`
   for Oregon.
 
@@ -262,8 +262,9 @@ versions](https://developers.cloudflare.com/r2/api/s3/api/); at another provider
 photos live on. Make a [token](https://developers.cloudflare.com/r2/api/tokens/) with "Object Read & Write" for
 these two buckets only. It is for the program, and nobody else gets it.
 
-The program reads one CSV file per dealer, at `dealercenter.feedPath` in the bucket for car files, every 3 hours. **Nothing in the
-program brings the file there.** Which way fits depends on DealerCenter's answer:
+The program reads one CSV file per dealer, at `dealercenter.feedPath` in the bucket for car files, every 3 hours. The file
+has to be written again at least once a day, also when no car has changed: from 26 hours on, the owner gets an email that
+it is old. **Nothing in the program brings the file there.** Which way fits depends on DealerCenter's answer:
 
 | DealerCenter can | Then |
 | --- | --- |
@@ -345,8 +346,8 @@ forms and logins work without it ([README](../../README.md#held-leads)).
 1. In step 14: collect the old website's addresses from its `/sitemap.xml`, its menu and a Google search for
    `site:<domain>`. Enter them in `redirects`, old path to new path, such as `"/inventory.aspx": "/"`. Copy each old one
    exactly as the browser's address bar shows it, signs like `%20` included, but from the first `/` after the domain and
-   without what follows a `?`. Write the new one without a slash at the end. Upper and lower case and a slash at the end
-   of the old one don't matter. Try each one at the test address.
+   without what follows a `?`. Upper and lower case and a slash at the end don't matter. The build refuses full
+   addresses and old addresses that lead to each other in a circle. Try each one at the test address.
 2. In step 14: read the screenshot of the DNS settings, and write the owner a list of the lines to change.
    - An **MX** line that names the domain itself, or another name whose line changes, would take the dealer's email along.
      Give the mail server a name of its own first, with whoever runs that email.

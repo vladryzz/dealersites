@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { circleIn } from "./redirect";
 
 /** Marker for values only the dealership owner can supply. */
 export const PLACEHOLDER = "TODO_FROM_OWNER";
@@ -27,6 +28,14 @@ function isTimeZone(name: string): boolean {
     return false;
   }
 }
+
+/** Today at the dealership, as YYYY-MM-DD. */
+const today = (timeZone: string) => new Intl.DateTimeFormat("en-CA", { timeZone, dateStyle: "short" }).format(new Date());
+
+/** A path of this site: no full address, and not "//other.site". */
+const sitePath = z.string().regex(/^\/(?!\/)/, 'must be a path that starts with one "/", like "/about"');
+/** What follows "?" or "#" in an old address is never looked at, so an entry with it would never match. */
+const oldPath = sitePath.regex(/^[^?#]*$/, 'must end before any "?" or "#"');
 
 /** Where the placeholder still stands, like "dealercenter.leadEmail". */
 function placeholderPaths(value: unknown, path = ""): string[] {
@@ -64,7 +73,10 @@ export const DealerConfigSchema = z
     faq: z.array(z.object({ q: nonEmpty, a: nonEmpty })),
     sendingDomain: z.string().optional(),
     /** Old address to ours, both as paths: { "/inventory.aspx": "/" }. See `redirectTarget`. */
-    redirects: z.record(z.string(), z.string()),
+    redirects: z.record(oldPath, sitePath).superRefine((redirects, ctx) => {
+      const path = circleIn(redirects);
+      if (path !== null) ctx.addIssue({ code: "custom", message: `redirects go round in a circle from "${path}"` });
+    }),
     /**
      * The day a lawyer and the dealer had approved /privacy, /texting-terms and the authorization on the credit
      * application, as YYYY-MM-DD. Until then it is the placeholder, and production refuses the dealer.
@@ -77,14 +89,18 @@ export const DealerConfigSchema = z
   })
   .superRefine((config, ctx) => {
     // `next build` sets NODE_ENV=production, so local/CI builds of the
-    // placeholder config need ALLOW_PLACEHOLDER_CONFIG=1. Never set it on the host.
-    const strict = process.env.NODE_ENV === "production" && process.env.ALLOW_PLACEHOLDER_CONFIG !== "1";
+    // placeholder config need ALLOW_PLACEHOLDER_CONFIG=1. The host ignores it.
+    const isAllowed = process.env.ALLOW_PLACEHOLDER_CONFIG === "1" && !process.env.VERCEL;
+    const strict = process.env.NODE_ENV === "production" && !isAllowed;
     const open = strict ? placeholderPaths(config) : [];
     if (open.length > 0) {
       ctx.addIssue({
         code: "custom",
         message: `Dealer "${config.slug}" still has ${PLACEHOLDER} values (${open.join(", ")}); fill them in before deploying`,
       });
+    }
+    if (config.legalApprovedOn !== PLACEHOLDER && isTimeZone(config.timeZone) && config.legalApprovedOn > today(config.timeZone)) {
+      ctx.addIssue({ code: "custom", path: ["legalApprovedOn"], message: `legalApprovedOn (${config.legalApprovedOn}) is in the future` });
     }
   });
 

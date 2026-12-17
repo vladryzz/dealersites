@@ -4,7 +4,7 @@ Multi-dealer car dealership sites on Next.js 15, Prisma and Postgres.
 
 **Putting a dealer online:** follow [docs/onboarding/checklist.md](docs/onboarding/checklist.md). A production build refuses every dealer
 whose config still has `TODO_FROM_OWNER`, among them `legalApprovedOn`: the day the lawyer and the dealer had approved the legal texts.
-`ALLOW_PLACEHOLDER_CONFIG=1 pnpm build` builds anyway, on your own computer only.
+`ALLOW_PLACEHOLDER_CONFIG=1 pnpm build` builds anyway, on your own computer only: Vercel ignores it.
 
 ## Database
 
@@ -173,9 +173,10 @@ applications. Use a different key on the host, and keep a safe copy of that one:
 without it, and changing it makes every stored application unreadable.
 
 Name, email and phone go on the lead. Everything else is one encrypted value in `CreditApp.encrypted`, and the
-ID scan is encrypted into the S3 bucket. To keep scans in `.id-scans/` (git-ignored) instead, add
+ID scan is encrypted into the bucket `S3_BUCKET`. To keep scans in `.id-scans/` (git-ignored) instead, add
 `ID_SCAN_STORAGE=file`; it refuses to run in production. The bucket must be private and must not keep old
-versions of deleted files, or scans would outlive their 90 days.
+versions of deleted files, or scans would outlive their 90 days. DealerCenter's files come from another bucket,
+`S3_FEED_BUCKET`, so whoever delivers them has no way to the scans. Without it every import fails and says so.
 
 Use only invented people when you try the form. `219-09-9999` is a published specimen number that it accepts.
 
@@ -195,6 +196,10 @@ If the retries or the check for trouble failed, the status is 500 and the run do
 60 minutes after its failed attempts, and is marked `FAILED` after the sixth. A lead younger than 45
 seconds is left to the run that its form started. To retry one right away, set its `nextAttemptAt` to
 the past.
+
+`import-inventory` also notes when each dealer's file was last written. If that was 26 hours or more before the import,
+the dealer needs attention and the owner gets an email, until an import finds a newer file. So a dealer's file has to come
+at least once a day, also when no car has changed.
 
 `purge-pii` deletes credit applications and ID scans 90 days after they were sent, and scans whose application
 was never saved. It also deletes login attempts and the hashes of visitors' addresses that no longer count, and the counts of refused

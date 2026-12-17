@@ -3,7 +3,7 @@ import { isCronRequest } from "@/auth/cron";
 import { allDealers } from "@/dealers";
 import { parseFeed } from "@/inventory/feed";
 import { importInventory, recordFailedImport } from "@/inventory/import";
-import { getObjectText } from "@/storage/bucket";
+import { getFeedFile } from "@/storage/bucket";
 import { recordSuccess } from "@/watch/jobs";
 import { watchFromOtherJob } from "@/watch/owner-alert";
 
@@ -24,10 +24,11 @@ export async function GET(request: NextRequest) {
     const startedAt = new Date();
     try {
       const { feedPath, fieldMap } = dealer.dealercenter;
-      const { rows, skipped } = parseFeed(await getObjectText(feedPath), fieldMap);
+      const { text, changedAt } = await getFeedFile(feedPath);
+      const { rows, skipped } = parseFeed(text, fieldMap);
       // A row we could not use but whose VIN we could read is still on the lot: don't mark it sold.
       const preserve = skipped.flatMap((s) => (s.vin ? [s.vin] : []));
-      const result = await importInventory(dealer.slug, rows, preserve);
+      const result = await importInventory(dealer.slug, rows, preserve, changedAt);
       dealers.push({ dealer: dealer.slug, ...result, skipped: skipped.length });
     } catch (e) {
       // Missing file, unreadable CSV, missing column. Other dealers carry on.

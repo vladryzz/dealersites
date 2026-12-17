@@ -338,6 +338,8 @@ model ImportRun {
   dealerSlug String
   startedAt  DateTime  @default(now())
   finishedAt DateTime?
+  /// When the file was last written, as the storage says. Only for a run that worked.
+  fileChangedAt DateTime?
   ok         Boolean
   rows       Int
   added      Int

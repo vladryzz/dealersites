@@ -56,8 +56,8 @@ if you have it.
 >
 > Inventory:
 >
-> 1. Can you export their inventory to us automatically, several times a day or at least daily? Is there a fee, for them
->    or for us?
+> 1. Can you export their inventory to us automatically, several times a day or at least daily, also on days when no car
+>    has changed? Is there a fee, for them or for us?
 > 2. How do you deliver it: to an S3-type storage bucket, by SFTP or FTP, at a web address, or by email?
 > 3. We need a CSV file with a header row, with only this dealer's cars, always under the same name and with all cars
 >    every time. Is that possible?

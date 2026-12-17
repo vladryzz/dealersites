@@ -1,6 +1,9 @@
 import { inspect } from "node:util";
+import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { ImportStatus } from "@/components/portal/ImportStatus";
 import { prisma } from "@/db/client";
+import { getDealer } from "@/dealers";
 import { dealerOverview, leadFigures } from "@/portal/figures";
 import { importState } from "@/watch/attention";
 import { formatDuration, formatTime } from "@/portal/format";
@@ -86,7 +89,7 @@ describe("lead figures", () => {
 });
 
 describe("import state", () => {
-  const run = (hours: number, ok = true) => ({ startedAt: ago(hours * 3600), ok });
+  const run = (hours: number, ok = true) => ({ startedAt: ago(hours * 3600), ok, fileChangedAt: null });
   test("failed, overdue and missing imports are told apart from good ones", () => {
     expect(importState(null, NOW)).toBe("never");
     expect(importState(run(2.9), NOW)).toBe("ok");
@@ -94,6 +97,21 @@ describe("import state", () => {
     expect(importState(run(3.6), NOW)).toBe("overdue");
     expect(importState(run(1, false), NOW)).toBe("failed");
     expect(importState(run(9, false), NOW)).toBe("overdue");
+  });
+  test("a file that had stopped changing 26 hours before the import is old, whatever the time is now", () => {
+    const withFile = (hoursBefore: number, at = 1, ok = true) => ({ ...run(at, ok), fileChangedAt: ago((at + hoursBefore) * 3600) });
+    expect(importState(withFile(25.9), NOW)).toBe("ok");
+    expect(importState(withFile(25.9, 3.4), NOW)).toBe("ok"); // a newer one may be there by now
+    expect(importState(withFile(26), NOW)).toBe("old-file");
+    expect(importState(withFile(90, 1, false), NOW)).toBe("failed");
+    expect(importState(withFile(90, 9), NOW)).toBe("overdue");
+  });
+  test("an old file is shown with its time", () => {
+    const overview = { dealer: getDealer("aamotorpdx"), importState: "old-file" as const, lastImport: NOW, lastGoodImport: NOW, lastFile: ago(30 * 3600) };
+    const shown = renderToStaticMarkup(ImportStatus({ overview, now: NOW }));
+    expect(shown).toContain("Old file");
+    expect(shown).toContain("file: Yesterday, 6:00 AM");
+    expect(shown).not.toContain("Last good one");
   });
 });
 
