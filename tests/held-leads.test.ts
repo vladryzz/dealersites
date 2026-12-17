@@ -463,7 +463,7 @@ describe("a credit application", () => {
 
 describe("a flood", () => {
   const OTHER = { ...aamotorpdx, slug: "other" };
-  const otherForm = (): SentForm => ({ dealer: OTHER, formKey: randomUUID(), contentHash: "h", email: "b@example.com", suspicion: null, visitorKey: null });
+  const otherForm = (): SentForm => ({ dealer: OTHER, sentAt: new Date(), formKey: randomUUID(), contentHash: "h", email: "b@example.com", suspicion: null, visitorKey: null });
   const contact = async () => ({ type: "CONTACT" as const, firstName: "Testy", lastName: "McSample" });
   const spam = (extra = {}) => lead({ website: "x", email: `${randomUUID()}@example.com`, ...extra });
 

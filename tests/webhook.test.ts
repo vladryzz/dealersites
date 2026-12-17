@@ -79,22 +79,23 @@ describe("the signature", () => {
   const MINUTE = 60_000;
   const other = `whsec_${Buffer.alloc(24, "other").toString("base64")}`;
   const bounced = event("email.bounced", "r-1");
-  test.each<[string, Parameters<typeof signed>[1]]>([
-    ["of another secret", { secret: other }],
-    ["missing", { headers: { "svix-signature": null } }],
-    ["without its id", { headers: { "svix-id": null } }],
-    ["of another id", { headers: { "svix-id": "msg_2" } }],
-    ["without a time", { headers: { "svix-timestamp": null } }],
-    ["with another time", { headers: { "svix-timestamp": String(Math.floor(Date.now() / 1000) - 60) } }],
-    ["with something that is no time", { headers: { "svix-timestamp": "NaN" } }],
-    ["more than 5 minutes old", { at: Date.now() - 5.1 * MINUTE }],
-    ["more than 5 minutes early", { at: Date.now() + 5.1 * MINUTE }],
-    ["empty", { headers: { "svix-signature": "" } }],
-    ["of no length", { headers: { "svix-signature": "v1," } }],
-    ["of another version only", { headers: { "svix-signature": "v2,AAAA" } }],
+  // Functions, so that the times count from when a case runs and not from when the file was read.
+  test.each<[string, () => Parameters<typeof signed>[1]]>([
+    ["of another secret", () => ({ secret: other })],
+    ["missing", () => ({ headers: { "svix-signature": null } })],
+    ["without its id", () => ({ headers: { "svix-id": null } })],
+    ["of another id", () => ({ headers: { "svix-id": "msg_2" } })],
+    ["without a time", () => ({ headers: { "svix-timestamp": null } })],
+    ["with another time", () => ({ headers: { "svix-timestamp": String(Math.floor(Date.now() / 1000) - 60) } })],
+    ["with something that is no time", () => ({ headers: { "svix-timestamp": "NaN" } })],
+    ["more than 5 minutes old", () => ({ at: Date.now() - 5.1 * MINUTE })],
+    ["more than 5 minutes early", () => ({ at: Date.now() + 5.1 * MINUTE })],
+    ["empty", () => ({ headers: { "svix-signature": "" } })],
+    ["of no length", () => ({ headers: { "svix-signature": "v1," } })],
+    ["of another version only", () => ({ headers: { "svix-signature": "v2,AAAA" } })],
   ])("one %s changes nothing", async (_, options) => {
     const lead = await sentLead();
-    expect(await arrives(bounced, options)).toBe(401);
+    expect(await arrives(bounced, options())).toBe(401);
     expect(await again(lead)).toEqual(lead);
     expect([provider.requests.length, await prisma.notice.count()]).toEqual([0, 0]);
   });

@@ -19,6 +19,8 @@ export const BAD_KEY = { idempotencyKey: "This form is out of date. Please send 
 /** A form as it was sent: whose site it is on, and what tells a resend from an edited one. */
 export type SentForm = {
   dealer: DealerConfig;
+  /** When it reached us. The promised 30 seconds count from here, not from when its turn to be saved came. */
+  sentAt: Date;
   /** The UUID made for one page view. */
   formKey: string;
   /** Depends on everything that was sent. Stored, so a hash of anything secret must be keyed. */
@@ -131,7 +133,7 @@ async function checkEarly(form: SentForm, { alsoUsed = false } = {}): Promise<Ea
 /** The answer to a form that won't be saved, as far as that is known now. For a form with something to do before `saveOnce`. */
 export const answerEarly = async (form: SentForm): Promise<SaveResult | undefined> => (await checkEarly(form, { alsoUsed: true })).answer;
 
-type LeadData = Omit<Prisma.LeadUncheckedCreateInput, "dealerSlug" | "idempotencyKey" | "email" | "heldReason" | "visitorKey" | "nextAttemptAt">;
+type LeadData = Omit<Prisma.LeadUncheckedCreateInput, "dealerSlug" | "idempotencyKey" | "email" | "heldReason" | "visitorKey" | "createdAt" | "nextAttemptAt">;
 
 /**
  * Saves a form as a lead, once, and has it processed after the response unless it is held.
@@ -170,7 +172,7 @@ export async function saveOnce(
           const lead = await tx.lead.create({
             data: {
               ...(await leadData(tx)),
-              dealerSlug: dealer.slug, idempotencyKey: storedKeyOf(form), email, visitorKey, heldReason,
+              dealerSlug: dealer.slug, idempotencyKey: storedKeyOf(form), email, visitorKey, heldReason, createdAt: form.sentAt,
               ...(heldReason && { nextAttemptAt: null }),
             },
             select: SAVED,

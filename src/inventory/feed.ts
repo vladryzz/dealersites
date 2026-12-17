@@ -1,5 +1,6 @@
 import { parse } from "csv-parse/sync";
 import type { BodyType } from "@/generated/prisma/client";
+import { plainLine, plainText, wholeNumber } from "./feed-text";
 
 export type VehicleInput = {
   vin: string;
@@ -26,7 +27,12 @@ export type SkippedRow = {
   reason: string;
   /** Present when the row's VIN was readable, so the car is not mistaken for a sold one. */
   vin?: string;
+  /** The price in the row, if its VIN was readable. 0: none that we can read. */
+  price?: number;
 };
+
+/** Not a missing car: the later row has it. */
+export const DUPLICATE = "duplicate VIN (later row used)";
 
 export type ParsedFeed = { rows: VehicleInput[]; skipped: SkippedRow[] };
 
@@ -37,27 +43,23 @@ export function mapBodyType(raw: string): BodyType {
   const s = raw.toLowerCase();
   if (/pickup|truck/.test(s)) return "TRUCK";
   if (/suv|sport utility|crossover/.test(s)) return "SUV";
-  if (/van/.test(s)) return "VAN";
-  if (/sedan|coupe|hatch|convertible|wagon|car/.test(s)) return "CAR";
+  if (/van|cargo/.test(s)) return "VAN";
+  // "Crew Cab", "SuperCrew", "Double Cab", "Long Bed": a pickup by its cab or bed.
+  if (/\bcab\b|supercab|crew|\bbed\b/.test(s)) return "TRUCK";
+  if (/sedan|coupe|hatch|convertible|cabrio|roadster|wagon|fastback|liftback|\bcars?\b/.test(s)) return "CAR";
   return "OTHER";
 }
 
-function text(value: string | undefined): string | null {
-  const t = value?.trim();
-  return t ? t : null;
-}
+/** What separates the photo links in a cell, unless the dealer's config says otherwise. */
+const PHOTO_SEPARATOR = "|";
 
-/** "$12,500.60" -> 12501. Anything unreadable or negative is 0. */
-function wholeNumber(value: string | undefined): number {
-  const n = Number((value ?? "").replace(/[$,\s]/g, ""));
-  return Number.isFinite(n) && n > 0 ? Math.round(n) : 0;
-}
-
-function photoUrls(value: string | undefined): string[] {
+function photoUrls(value: string | undefined, separator: string): string[] {
   return (value ?? "")
-    .split("|")
+    .split(separator)
     .map((p) => p.trim())
     .filter((p) => {
+      // Two links in one: they are separated by something else. Better no photo than a broken one.
+      if (/[,;|\s]https?:/i.test(p)) return false;
       try {
         const { protocol } = new URL(p);
         return protocol === "http:" || protocol === "https:";
@@ -71,7 +73,7 @@ function photoUrls(value: string | undefined): string[] {
  * Parses a DealerCenter CSV. Throws when the feed cannot be read at all (no header, or a column
  * the field map needs is missing); otherwise returns usable rows and the rows it had to skip.
  */
-export function parseFeed(csv: string, fieldMap: Record<string, string>): ParsedFeed {
+export function parseFeed(csv: string, fieldMap: Record<string, string>, photoSeparator = PHOTO_SEPARATOR): ParsedFeed {
   for (const field of REQUIRED_FIELDS) {
     if (!fieldMap[field]) throw new Error(`Field map has no column for required field "${field}"`);
   }
@@ -104,36 +106,37 @@ export function parseFeed(csv: string, fieldMap: Record<string, string>): Parsed
       skipped.push({ line, reason: "missing VIN" });
       continue;
     }
+    const price = wholeNumber(col(record, "price"), "dollars");
     const year = Number(col(record, "year"));
-    const make = text(col(record, "make"));
-    const model = text(col(record, "model"));
+    const make = plainLine(col(record, "make"));
+    const model = plainLine(col(record, "model"));
     const problem =
       !Number.isInteger(year) || year < 1950 || year > maxYear ? "invalid year" : !make ? "missing make" : !model ? "missing model" : null;
     if (problem) {
-      skipped.push({ line, reason: problem, vin });
+      skipped.push({ line, reason: problem, vin, price });
       continue;
     }
 
     const previous = byVin.get(vin);
-    if (previous) skipped.push({ line: previous.line, reason: "duplicate VIN (later row used)", vin });
+    if (previous) skipped.push({ line: previous.line, reason: DUPLICATE, vin });
     byVin.set(vin, {
       line,
       row: {
         vin,
-        stockNumber: text(col(record, "stockNumber")) ?? "",
+        stockNumber: plainLine(col(record, "stockNumber")) ?? "",
         year,
         make: make!,
         model: model!,
-        trim: text(col(record, "trim")),
-        price: wholeNumber(col(record, "price")),
-        mileage: wholeNumber(col(record, "mileage")),
+        trim: plainLine(col(record, "trim")),
+        price,
+        mileage: wholeNumber(col(record, "mileage"), "miles"),
         bodyType: mapBodyType(col(record, "bodyStyle") ?? ""),
-        drivetrain: text(col(record, "drivetrain")),
-        transmission: text(col(record, "transmission")),
-        fuel: text(col(record, "fuel")),
-        exteriorColor: text(col(record, "exteriorColor")),
-        description: text(col(record, "description")),
-        photos: photoUrls(col(record, "photos")),
+        drivetrain: plainLine(col(record, "drivetrain")),
+        transmission: plainLine(col(record, "transmission")),
+        fuel: plainLine(col(record, "fuel")),
+        exteriorColor: plainLine(col(record, "exteriorColor")),
+        description: plainText(col(record, "description")),
+        photos: photoUrls(col(record, "photos"), photoSeparator),
       },
     });
   }

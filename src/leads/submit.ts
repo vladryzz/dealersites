@@ -21,8 +21,10 @@ export async function submitLead(input: LeadInput): Promise<SubmitResult> {
 }
 
 async function saveLead(input: LeadInput): Promise<SaveResult> {
+  const sentAt = new Date();
   const dealer = await currentDealer();
-  const parsed = parseLead(input);
+  // Nobody can agree to texts that the dealer doesn't send, whatever an old or changed page says.
+  const parsed = parseLead({ ...input, smsConsent: dealer.smsEnabled && input?.smsConsent });
   if ("errors" in parsed) {
     const { errors } = parsed;
     return { ok: false, errors: errors.idempotencyKey ? { ...errors, ...BAD_KEY } : errors };
@@ -31,6 +33,7 @@ async function saveLead(input: LeadInput): Promise<SaveResult> {
   const contentHash = createHash("sha256").update(JSON.stringify(lead)).digest("hex");
   const form: SentForm = {
     dealer,
+    sentAt,
     formKey,
     contentHash,
     email: lead.email,

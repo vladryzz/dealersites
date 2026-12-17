@@ -1,11 +1,11 @@
 # A&A MOTOR PDX: going online
 
-The steps are in [checklist.md](checklist.md). This page has what is special about A&A: the two messages to send now,
-what we know, and what is missing. As of December 16, 2026 nothing has been sent, no account is open, and the website
+The steps are in [checklist.md](checklist.md). This page has what is special about A&A: the messages to send, what
+we know, and what is missing. As of December 16, 2026 nothing has been sent, no account is open, and the website
 isn't online.
 
-**Start here:** send the message to A&A today, and the questions to the lawyer. Write to DealerCenter only after A&A has
-said yes to question 2.
+**Start here:** send the message to A&A today. Write to DealerCenter only after A&A has said yes to question 2, and to
+the lawyer only once Claude has made the three PDFs (step 3).
 
 ## Message to A&A
 
@@ -25,7 +25,7 @@ said yes to question 2.
 > 7. Your home page says "Driven by Trust, Powered by Value." May that line stay?
 > 8. When the automatic reply can't be written, customers get a standard one. Is this all right? "Hi there, this is A&A
 >    MOTOR PDX, writing back about the 2020 Honda Civic EX. We received what you sent, and someone from our team will read
->    it and follow up with you personally. If you would rather talk to someone, please call us or stop by." Your hours,
+>    it and follow up with you personally. The 2020 Honda Civic EX is currently listed at $18,995. If you would rather talk to someone, please call us or stop by." Your hours,
 >    phone and address follow.
 > 9. Is your current website part of your DealerCenter contract? What else would end if the website ended, such as the car
 >    list or the leads? Until when is it paid for?
@@ -110,7 +110,7 @@ is open.
 | ☐ | Address for leads at DealerCenter (**stops it**) | DealerCenter | step 10 |
 | ☐ | How the car list is delivered, and its file name (**stops it**) | DealerCenter | step 8 |
 | ☐ | Sample file with the real column names; ours are guesses | DealerCenter | step 8 |
-| ☐ | Whether leads without a car arrive, and ADF as plain text | DealerCenter, then the test leads | step 12 |
+| ☐ | Whether leads without a car arrive, and ADF as plain text (**before step 15**, see there) | DealerCenter, then the test leads | steps 12 and 15 |
 | ☐ | Email for new leads (**stops it**) | A&A | step 10 |
 | ☐ | Who gets a login | A&A | step 11 |
 | ☐ | Whether `aamotorpdx.com` is theirs, and who has its password | A&A | steps 10 and 14 |
@@ -120,7 +120,7 @@ is open.
 | ☐ | Logo. Today the name stands there as text; a logo needs a small change by Claude | A&A | nothing, it can come later |
 | ☐ | Brand color. The orange (`#e8590c`) is a placeholder | A&A | step 10 |
 | ☐ | The line "Driven by Trust, Powered by Value." on the home page | A&A says yes or no | step 10 |
-| ☐ | "About" text and "FAQ". Today they only repeat address, hours and phone | A&A | step 10 |
+| ☐ | "About" text and "FAQ". Today they only give address, hours and phone, which come from the settings above | A&A | step 10 |
 | ☐ | The standard reply for when the AI doesn't answer (below) | you and A&A | step 10 |
 | ☐ | Wording for the credit check that lenders or DealerCenter require | A&A and DealerCenter | step 3 |
 | ☐ | Who is responsible for the data, and an agreement about it | lawyer | step 10 |
@@ -131,6 +131,8 @@ The standard reply, here for a question about a car:
 >
 > This is A&A MOTOR PDX, writing back about the 2020 Honda Civic EX. We received what you sent, and someone from our
 > team will read it and follow up with you personally.
+>
+> The 2020 Honda Civic EX is currently listed at $18,995.
 >
 > If you would rather talk to someone, please call us at (503) 386-2867 or stop by. Our hours are (the hours above).
 >

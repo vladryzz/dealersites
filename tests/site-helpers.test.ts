@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { getDealer } from "@/dealers";
-import { accentTheme, contrast, directionsHref, groupHours, hoursText, siteUrl, telHref } from "@/dealers/format";
-import { inventoryHref, parseInventoryFilter } from "@/inventory/filters";
+import { accentTheme, contrast, directionsHref, groupHours, hoursText, initials, siteUrl, telHref } from "@/dealers/format";
+import { carHref, inventoryHref, parseInventoryFilter } from "@/inventory/filters";
 import { formatMiles, formatPrice, vehicleTitle } from "@/inventory/format";
 import { carJsonLd, dealerJsonLd, faqJsonLd, serializeJsonLd } from "@/inventory/json-ld";
 
@@ -43,6 +43,11 @@ describe("parseInventoryFilter", () => {
     expect(inventoryHref({ type: "SUV", sort: "newest" })).toBe("/?type=suv#cars");
     expect(inventoryHref({ type: "SOLD", sort: "price" })).toBe("/?type=sold&sort=price#cars");
   });
+
+  test("a car's address keeps the filter of its list, and leaves defaults out", () => {
+    expect(carHref("2020-honda-civic-000001", { sort: "newest" })).toBe("/cars/2020-honda-civic-000001");
+    expect(carHref("2020-honda-civic-000001", { type: "SUV", sort: "price" })).toBe("/cars/2020-honda-civic-000001?type=suv&sort=price");
+  });
 });
 
 describe("vehicle text", () => {
@@ -64,6 +69,10 @@ describe("dealer text", () => {
   test("phone link", () => {
     expect(telHref("(503) 386-2867")).toBe("tel:+15033862867");
     expect(telHref("+1 503-386-2867")).toBe("tel:+15033862867");
+  });
+
+  test("initials for the tab's icon", () => {
+    expect(["A&A MOTOR PDX", "Test Motors", "José's Cars", "Wheels", "dealer portal"].map(initials)).toEqual(["AA", "TM", "JS", "W", "DP"]);
   });
 
   test("groups consecutive days that share the same hours", () => {

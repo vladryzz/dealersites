@@ -15,16 +15,20 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /**
  * The figures of some leads. Null means that there is nothing to count. A lead without a reply is late
  * once its 30 seconds are over, or an outage would look like a good result. Held leads are counted, but
- * nothing is to be sent for them, so they say nothing about how well that works.
+ * nothing is to be sent for them, so they say nothing about how well that works. A reply that came back
+ * answered nobody, however soon it went out. One marked as spam did arrive.
  */
 export function leadFigures(all: StepLead[], now: Date) {
   const leads = all.filter(({ heldReason }) => heldReason === null);
-  const replyTimes = leads.flatMap(({ createdAt, replySentAt }) => (replySentAt ? [replySentAt.getTime() - createdAt.getTime()] : []));
+  const answered = leads.filter(({ replySentAt, replyProblem }) => replySentAt && (!replyProblem || replyProblem === "COMPLAINED"));
+  const replyTimes = answered.map(({ createdAt, replySentAt }) => replySentAt!.getTime() - createdAt.getTime());
   replyTimes.sort((a, b) => a - b);
   const middle = replyTimes.length / 2;
   const median = (replyTimes[Math.ceil(middle) - 1] + replyTimes[Math.floor(middle)]) / 2;
 
   const inTime = replyTimes.filter((ms) => ms <= PROMISE_MS).length;
+  const written = leads.filter(({ replySentAt, replySource }) => replySentAt && replySource);
+  const byClaude = written.filter(({ replySource }) => replySource === "AI").length;
   const decided = leads.filter((lead) => lead.replySentAt || now.getTime() - lead.createdAt.getTime() > PROMISE_MS).length;
   return {
     leads: all.length,
@@ -32,6 +36,8 @@ export function leadFigures(all: StepLead[], now: Date) {
     medianReplyMs: replyTimes.length > 0 ? median : null,
     // Rounded down, so that 100 means all of them.
     withinPercent: decided > 0 ? Math.floor((inTime / decided) * 100) : null,
+    /** The others are the dealer's template. */
+    claudePercent: written.length > 0 ? Math.floor((byClaude / written.length) * 100) : null,
     failedSteps: leads.flatMap(failedSteps).length,
   };
 }
@@ -41,7 +47,7 @@ async function overviewOf(dealer: DealerConfig, importJob: JobState["state"], no
     where: { dealerSlug: dealer.slug, createdAt: { gt: new Date(now.getTime() - FIGURE_DAYS * DAY_MS) } },
     select: {
       createdAt: true, replyStatus: true, replySentAt: true, replyUnclear: true, adfStatus: true, adfUnclear: true, dealerAlertStatus: true,
-      alertUnclear: true, replyProblem: true, adfProblem: true, alertProblem: true, heldReason: true,
+      alertUnclear: true, replyProblem: true, adfProblem: true, alertProblem: true, heldReason: true, replySource: true,
     },
   });
   const attention = await attentionOf(dealer, now);

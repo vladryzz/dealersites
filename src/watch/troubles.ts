@@ -7,7 +7,7 @@ import { MANY_WRONG_CODES, type WrongCodes } from "./wrong-codes";
 
 // What the owner is told about, in words for somebody who isn't a programmer. Never anything about a shopper.
 
-type DealerTrouble = "late" | "reply" | "adf" | "alert" | "import" | "deletions" | "refused" | "applications" | "openings";
+type DealerTrouble = "late" | "reply" | "template" | "adf" | "alert" | "import" | "cars" | "deletions" | "refused" | "applications" | "openings";
 /** What concerns every dealer, besides the jobs. */
 export type SiteTrouble = "key-missing" | "key-wrong" | "scan-storage" | "session-secret" | "owner-openings" | "wrong-codes";
 
@@ -31,6 +31,11 @@ export type TroubleWords = {
  * and the dealer is told about each one anyway.
  */
 const MANY_REPLIES = 3;
+/**
+ * Once told, it goes on down to this many. Failures that come about every 8 hours make the count swing between
+ * 2 and 3, and each swing would be an email.
+ */
+const STILL_MANY_REPLIES = 2;
 
 /**
  * Whether failed emails are trouble now. DealerCenter's and the dealer's always go to the same address, so a
@@ -39,12 +44,59 @@ const MANY_REPLIES = 3;
  */
 function isFailing(step: StepName, { newFailures, isReplyTroubleKnown }: Attention): boolean {
   const { count, worksAgain } = newFailures[step];
-  if (step === "reply" && count >= MANY_REPLIES) return true;
+  if (step === "reply" && count >= (isReplyTroubleKnown ? STILL_MANY_REPLIES : MANY_REPLIES)) return true;
   return count > 0 && !worksAgain && (step !== "reply" || isReplyTroubleKnown);
+}
+
+/**
+ * The group of replies that shows that Claude doesn't write them, or null: the latest five, or most of at least
+ * five within a day. Once told, it goes on until Claude has written most of the latest five.
+ */
+function templateTrouble({ templates: { latest, ofDay, isTroubleKnown } }: Attention) {
+  if (ofDay.replies >= 5 && ofDay.templates > ofDay.replies / 2) return ofDay;
+  return latest.replies >= 5 && latest.templates >= (isTroubleKnown ? 3 : 5) ? latest : null;
+}
+
+const WEBSITE = "ask whoever looks after the website";
+/** Why a template went out, by the start of its code (claude.ts, reply.ts). A code of the review starts with "review_". */
+const TEMPLATE_REASONS: { codes: RegExp; why: string; todo: string }[] = [
+  { codes: /^off$/, why: "Claude is turned off", todo: `If nobody meant to do that, ${WEBSITE} to remove the setting AI_REPLIES.` },
+  { codes: /^(?:missing_key$|(?:review_)?api_40[13]$)/, why: "the key for Claude is missing or refused", todo: `Please ${WEBSITE} to check the setting ANTHROPIC_API_KEY.` },
+  {
+    codes: /^(?:review_)?api_40[02]$/,
+    why: "Claude refuses our requests, which mostly means that there is no money left for it",
+    todo: `Look at the credit under Billing in your Anthropic account. If there is enough, ${WEBSITE} to look into it.`,
+  },
+  { codes: /^(?:review_)?api_429$/, why: "we ask Claude more than your account allows", todo: "Look at the limits in your Anthropic account, and raise the one that is reached." },
+  {
+    codes: /^(?:review_)?(?:timeout|no_time|api_(?:error|5\d\d))$/,
+    why: "Claude was away or too slow",
+    todo: `That mostly passes by itself. If it goes on for a day, ${WEBSITE} to look into it.`,
+  },
+  { codes: /^(?:guard|review)_/, why: "our check turned down what Claude wrote", todo: `Please ${WEBSITE} to run check:replies, which shows what is turned down.` },
+];
+const OTHER_REASON = { why: "Claude's answers couldn't be used", todo: `Please ${WEBSITE} to look into it.` };
+
+/** The most common one. */
+function reasonOf(codes: (string | null)[]) {
+  const reasons = codes.map((code) => TEMPLATE_REASONS.find(({ codes }) => codes.test(code ?? "")) ?? OTHER_REASON);
+  const times = (reason: (typeof reasons)[number]) => reasons.filter((other) => other === reason).length;
+  return reasons.reduce((most, reason) => (times(reason) > times(most) ? reason : most));
 }
 
 /** "1 lead", "3 leads". */
 const many = (count: number, one: string, more = `${one}s`) => (count === 1 ? `1 ${one}` : `${count.toLocaleString("en-US")} ${more}`);
+
+/** "20 cars: 3 more were skipped, 12 have no photo" */
+export function gapsText({ cars, skipped, noPrice, noMileage, noPhoto }: NonNullable<Attention["importGaps"]>): string {
+  const parts = [
+    skipped > 0 && `${skipped.toLocaleString("en-US")} more ${skipped === 1 ? "was" : "were"} skipped`,
+    ...([[noPrice, "price"], [noMileage, "mileage"], [noPhoto, "photo"]] as const).map(
+      ([count, what]) => count > 0 && `${count.toLocaleString("en-US")} ${count === 1 ? "has" : "have"} no ${what} that we can use`,
+    ),
+  ].filter((part) => part !== false);
+  return `${many(cars, "car")}: ${new Intl.ListFormat("en-US").format(parts)}`;
+}
 
 const CHECK_JOBS = "Ask whoever looks after the website to check the scheduled jobs in Vercel and their log.";
 const IMPORT_WORDS: Record<Exclude<ImportState, "ok">, TroubleWords> = {
@@ -71,7 +123,7 @@ const IMPORT_WORDS: Record<Exclude<ImportState, "ok">, TroubleWords> = {
  * about imports that are missing because their job has stopped or hasn't run yet: that is one trouble for all.
  */
 export function dealerTroubles(dealer: DealerConfig, attention: Attention, importJob: JobState["state"], now: Date): Trouble[] {
-  const { newFailures, lateLeads, importState, overdueDeletions, manyRefusals } = attention;
+  const { newFailures, lateLeads, importState, importGaps, overdueDeletions, manyRefusals } = attention;
   const troubles: Trouble[] = [];
   const add = (kind: DealerTrouble, since: Date | null, count: number | null, words: TroubleWords) =>
     troubles.push({ key: `${dealer.slug}:${kind}`, since: since ?? now, count, words });
@@ -92,6 +144,15 @@ export function dealerTroubles(dealer: DealerConfig, attention: Attention, impor
       todo: "The dealer is asked to contact these shoppers. Open the emails in your Resend account: they say why each one failed. If an address is right but blocked, remove it under Suppressions there.",
     });
   }
+  const template = templateTrouble(attention);
+  if (template) {
+    const { why, todo } = reasonOf(template.reasons);
+    add("template", template.since, null, {
+      short: "Claude doesn't write the replies",
+      what: `${template.templates} of the last ${template.replies} replies were the dealer's standard text, because ${why}. The shoppers did get an answer, only not to what they asked.`,
+      todo,
+    });
+  }
   if (isFailing("adf", attention)) {
     add("adf", adf.since, adf.count, {
       short: adf.count === 1 ? "a lead didn't reach DealerCenter" : "leads didn't reach DealerCenter",
@@ -108,6 +169,13 @@ export function dealerTroubles(dealer: DealerConfig, attention: Attention, impor
   }
   if (importState !== "ok" && !isForImportJob(importState, importJob)) {
     add("import", importState === "old-file" ? attention.lastFile : attention.lastGoodImport, null, IMPORT_WORDS[importState]);
+  }
+  if (importGaps?.isSerious && importState === "ok") {
+    add("cars", attention.lastGoodImport, null, {
+      short: "the car file has gaps",
+      what: `The last file from DealerCenter had ${gapsText(importGaps)}.`,
+      todo: "Open the dealer on the page below: the list of imports says which rows were skipped and why. If DealerCenter's file has changed, ask whoever looks after the website to adapt the settings for it.",
+    });
   }
   if (overdueDeletions > 0) {
     add("deletions", null, overdueDeletions, {
@@ -209,10 +277,12 @@ export type Ending = { how: "over" | "unknown" | "given-up"; short: string; what
 
 const OVER: Record<DealerTrouble | SiteTrouble | JobName, Omit<Ending, "how">> = {
   late: { short: "emails go out again", what: "No email is stuck any more." },
-  reply: { short: "replies go out again", what: `Fewer than ${MANY_REPLIES} replies failed in the last 24 hours. A later reply went out, and no problem with it was reported for an hour.` },
+  reply: { short: "replies go out again", what: `Fewer than ${STILL_MANY_REPLIES} replies failed in the last 24 hours. A later reply went out, and no problem with it was reported for an hour.` },
+  template: { short: "Claude writes the replies again", what: "Claude wrote most of the latest replies." },
   adf: { short: "leads reach DealerCenter again", what: "A later lead went to DealerCenter, and no problem with it was reported for an hour." },
   alert: { short: "alerts reach the dealer again", what: "A later alert went to the dealer, and no problem with it was reported for an hour." },
   import: { short: "cars come in from DealerCenter again", what: "The last inventory import worked, and the file from DealerCenter isn't an old one." },
+  cars: { short: "the car file has hardly any gaps now", what: "The last file from DealerCenter had the price, mileage and photos of most cars, and few or none were skipped." },
   deletions: { short: "old credit applications are deleted", what: "Everything that should have been deleted is gone." },
   refused: { short: "hardly any forms are refused now", what: "Fewer than 20 forms were refused in the last hour." },
   applications: { short: "credit applications are saved again", what: "A later credit application was saved, or none has failed in the last 24 hours." },

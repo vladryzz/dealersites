@@ -3,7 +3,10 @@ import { NextRequest } from "next/server";
 import { DealerConfigSchema } from "@/dealers/schema";
 import { allDealers, getDealer, resolveDealer } from "@/dealers";
 import { isPlatformHost } from "@/auth/platform";
-import { middleware } from "@/middleware";
+import { aamotorpdx } from "@/dealers/aamotorpdx";
+import { withFacts } from "@/dealers/format";
+import { config, middleware } from "@/middleware";
+import { unstable_doesMiddlewareMatch } from "next/experimental/testing/server";
 
 afterEach(() => vi.unstubAllEnvs());
 
@@ -108,7 +111,7 @@ describe("TODO_FROM_OWNER placeholders", () => {
   /** Everything filled in, with the legal approval still to come. */
   const filled = () => {
     const d = structuredClone(dealer());
-    d.dealercenter = { companyId: "123", leadEmail: "leads@example.com", feedPath: "feeds/a.csv", fieldMap: { vin: "VIN" } };
+    d.dealercenter = { companyId: "123", leadEmail: "leads@example.com", feedPath: "feeds/a.csv", fieldMap: { vin: "VIN" }, photoSeparator: "|" };
     d.notifyEmails = ["owner@example.com"];
     d.legalApprovedOn = "TODO_FROM_OWNER";
     return d;
@@ -146,6 +149,27 @@ describe("TODO_FROM_OWNER placeholders", () => {
   });
 });
 
+describe("the texts of /about and /faq", () => {
+  test("get their address, hours and phone from the config", () => {
+    const { about, faq } = getDealer("aamotorpdx");
+    const HOURS = "Monday to Friday 10 AM to 6 PM, Saturday 10 AM to 3 PM, Sunday closed";
+    expect(about).toBe(`A&A MOTOR PDX is a car dealership at 5713 SE 82nd Ave, Portland, OR 97266. Our hours are ${HOURS}. Stop by, or call us at (503) 386-2867.`);
+    expect(faq.map(({ a }) => a)).toEqual(["5713 SE 82nd Ave, Portland, OR 97266.", `${HOURS}.`, "Call us at (503) 386-2867."]);
+    const moved = withFacts({ ...aamotorpdx, phone: "(503) 555-0100", hours: [{ day: "Monday" }] });
+    expect(moved.about).toContain("Our hours are Monday closed. Stop by, or call us at (503) 555-0100.");
+  });
+  test("no dealer's text repeats a fact that the config already has", () => {
+    for (const { about, faq, phone, address } of [aamotorpdx]) {
+      for (const fact of [phone, address.street, address.zip, " AM", " PM"]) expect(about + faq.map(({ a }) => a).join(), fact).not.toContain(fact);
+    }
+  });
+  test("schema refuses a placeholder that doesn't exist", () => {
+    const d = getDealer("aamotorpdx");
+    expect(() => DealerConfigSchema.parse({ ...d, about: "Open {times}" })).toThrow(/\{times\}/);
+    expect(() => DealerConfigSchema.parse({ ...d, faq: [{ q: "When?", a: "{vehicle}" }] })).toThrow(/\{vehicle\}/);
+  });
+});
+
 describe("redirects in a dealer's config", () => {
   const withRedirects = (redirects: Record<string, string>) => () => DealerConfigSchema.parse({ ...getDealer("aamotorpdx"), redirects });
 
@@ -159,6 +183,10 @@ describe("redirects in a dealer's config", () => {
   });
   test("the new address is a path of ours", () => {
     for (const path of ["https://aamotorpdx.com/about", "about", "//evil.example.com", ""]) expect(withRedirects({ "/old": path }), path).toThrow(/redirects/);
+  });
+  test("the same old path twice is refused, however it is written", () => {
+    const listed: Record<string, string>[] = [{ "/a": "/b", "/A": "/c" }, { "/a/": "/b", "/a": "/b" }];
+    for (const twice of listed) expect(withRedirects(twice), JSON.stringify(twice)).toThrow(/twice/);
   });
   test("circles are refused, however they are written and however long they are", () => {
     const circles: Record<string, string>[] = [{ "/a": "/b", "/b": "/a" }, { "/A/": "/b/", "/B": "/a?x=1" }, { "/a": "/b", "/b": "/c", "/c": "/a" }, { "/start": "/a", "/a": "/b", "/b": "/a" }];
@@ -196,6 +224,16 @@ describe("middleware", () => {
     const res = middleware(req("cron.vercel.example", "/api/cron/import-inventory"));
     expect(res.status).toBe(200);
     expect(forwarded(res, "x-dealer-slug")).toBeNull();
+  });
+  test("the tab's icon follows the host like any page, so nobody can ask for another dealer's", () => {
+    for (const path of ["/favicon.ico", "/dealer-icon"]) {
+      expect(forwarded(middleware(req("aamotorpdx.localhost:3000", path)), "x-dealer-slug"), path).toBe("aamotorpdx");
+      expect(middleware(req("evil.example.com", path, { "x-dealer-slug": "aamotorpdx" })).status, path).toBe(404);
+      const portal = middleware(req("app.localhost:3000", path, { accept: "*/*", "x-dealer-slug": "aamotorpdx", "x-platform-path": "/portal" }));
+      expect(portal.status, path).toBe(200);
+      expect(passedOn(portal)).toEqual(expect.not.arrayContaining(["x-dealer-slug", "x-platform-path"]));
+      expect(unstable_doesMiddlewareMatch({ config, url: path }), path).toBe(true);
+    }
   });
   test("strips a client-sent x-dealer-slug on a cron path", () => {
     const res = middleware(req("cron.vercel.example", "/api/cron/x", { accept: "*/*", "x-dealer-slug": "aamotorpdx" }));

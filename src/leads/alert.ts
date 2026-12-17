@@ -2,6 +2,7 @@ import { platformHost } from "@/auth/platform";
 import type { DealerConfig } from "@/dealers/schema";
 import type { Lead, Vehicle } from "@/generated/prisma/client";
 import { formatMiles, formatPrice, vehicleTitle } from "@/inventory/format";
+import { formatMoment, LEAD_TYPES } from "@/portal/format";
 import { LINE_BREAK, messageForDealer, oneLine, tradeDetails } from "./details";
 
 /** Marks text that somebody else wrote, so nothing in it can pass for a line of ours. */
@@ -32,7 +33,7 @@ function carSection(lead: Lead, vehicle: Vehicle | null): { title: string; text:
   const title = oneLine(vehicleTitle(vehicle));
   const miles = formatMiles(vehicle.mileage);
   const text = section(
-    "CAR THEY ASKED ABOUT",
+    lead.type === "FINANCE" ? "CAR THEY WANT TO FINANCE" : "CAR THEY ASKED ABOUT",
     title,
     `VIN: ${vehicle.vin}`,
     vehicle.stockNumber && `Stock number: ${vehicle.stockNumber}`,
@@ -61,7 +62,7 @@ export function buildAlert({ lead, vehicle, dealer, willRetry }: {
   const portal = portalUrl(`/leads/${lead.id}`);
 
   const blocks = [
-    `A new lead from the ${dealer.name} website.`,
+    `A new lead from the ${dealer.name} website, sent on ${formatMoment(lead.createdAt, dealer.timeZone)}.`,
     lead.replyStatus !== "SENT" &&
       `${
         lead.replyUnclear
@@ -92,7 +93,7 @@ export function buildAlert({ lead, vehicle, dealer, willRetry }: {
       section("REPLY WE SENT TO THE SHOPPER", quote(`Subject: ${lead.replySubject}\n\n${lead.replyText}`)),
   ];
   return {
-    subject: `New ${lead.type} lead: ${name} — ${car?.title ?? "General"}`,
+    subject: `New lead (${LEAD_TYPES[lead.type]}): ${name}${car ? ` — ${car.title}` : ""}`,
     text: blocks.filter(Boolean).join("\n\n"),
   };
 }

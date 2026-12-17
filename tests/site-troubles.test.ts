@@ -74,6 +74,8 @@ beforeEach(async () => {
   vi.stubEnv("PII_ENCRYPTION_KEY", TEST_KEY);
   vi.stubEnv("PII_ENCRYPTION_KEY_OLD", "");
   vi.stubEnv("ID_SCAN_STORAGE", "");
+  // The first email to an address says only that it is used now.
+  expect(await watch()).toEqual([expect.stringContaining("Alerts now go to this address")]);
   expect(await watch()).toEqual([]);
 });
 afterEach(() => {

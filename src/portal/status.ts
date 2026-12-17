@@ -6,7 +6,7 @@ export type StepLead = Pick<
   | "createdAt" | "replyStatus" | "replySentAt" | "replyUnclear" | "adfStatus" | "adfUnclear" | "dealerAlertStatus" | "alertUnclear"
   | "replyProblem" | "adfProblem" | "alertProblem" | "heldReason"
 > &
-  Partial<Pick<Lead, "phone">>;
+  Partial<Pick<Lead, "phone" | "replySource">>;
 
 /**
  * "late": we are still trying. "failed": we gave up or the email came back, and somebody has to act. "held": nothing is sent

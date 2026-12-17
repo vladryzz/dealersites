@@ -20,6 +20,7 @@ export function CheckAvailability({ dealer, vehicle }: { dealer: DealerConfig; v
       </h2>
       <AvailabilityForm
         phone={dealer.phone}
+        smsEnabled={dealer.smsEnabled}
         idempotencyKey={randomUUID()}
         formToken={formToken(dealer.slug)}
         returnTo={`/cars/${vehicle.slug}#ask`}

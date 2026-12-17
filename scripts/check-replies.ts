@@ -1,17 +1,22 @@
 // Sends the invented replies in tests/fixtures/reply-checks.json to the real reviewer and lists the
 // ones it judges wrongly. Costs one Claude call per reply, so it only says how many without --yes.
+// With --whole it writes a few replies from start to end instead, as a lead would, and says how long each call took,
+// how many ended as the dealer's template, and why.
 import path from "node:path";
 import checks from "../tests/fixtures/reply-checks.json";
 
 const AT_ONCE = 5;
+/** How often --whole writes a reply to each of the good checks' questions. */
+const WHOLE_ROUNDS = 1;
 
 type Check = { about: string; message?: string; paragraphs: string; label: string; shouldPass: boolean };
 
 async function main() {
   // Before the key is read: .env has one on some machines, and these calls cost money.
   if (!process.argv.includes("--yes")) {
-    const calls = checks.good.length + checks.bad.length;
-    console.log(`This would make ${calls} paid Claude calls. None were made. To make them, run: pnpm check:replies --yes`);
+    const whole = process.argv.includes("--whole");
+    const calls = whole ? `up to ${2 * WHOLE_ROUNDS * checks.good.length}` : checks.good.length + checks.bad.length;
+    console.log(`This would make ${calls} paid Claude calls. None were made. To make them, run: pnpm check:replies${whole ? " --whole" : ""} --yes`);
     return;
   }
   try {
@@ -20,6 +25,8 @@ async function main() {
   if (!process.env.ANTHROPIC_API_KEY) {
     throw new Error("ANTHROPIC_API_KEY is not set. Add it to .env or the shell, then run pnpm check:replies --yes again.");
   }
+
+  if (process.argv.includes("--whole")) return wholeReplies();
 
   const { ClaudeFailure, createClaude } = await import("@/leads/claude");
   const { replyFacts } = await import("@/leads/reply");
@@ -60,6 +67,20 @@ async function main() {
   for (const line of wrong.sort()) console.log(line);
   console.log(`${total} checked: ${total - wrong.length} as expected, ${wrong.length - failed} judged wrongly, ${failed} without an answer.`);
   if (wrong.length > 0) process.exitCode = 1;
+}
+
+/** One after another, so that no call waits for another one and the first can be told apart. */
+async function wholeReplies() {
+  const { createClaude } = await import("@/leads/claude");
+  const { writeWhole } = await import("@/leads/whole-replies");
+  const { CONTEXTS } = await import("../tests/helpers/reply");
+  const questions = Array.from({ length: WHOLE_ROUNDS }, () => checks.good)
+    .flat()
+    .map(({ name, about, message }) => {
+      const ctx = CONTEXTS[about as keyof typeof CONTEXTS]();
+      return { name, ctx: { ...ctx, lead: { ...ctx.lead, message: message ?? ctx.lead.message } } };
+    });
+  for (const line of await writeWhole(questions, createClaude(), console.log)) console.log(line);
 }
 
 main().catch((e) => {

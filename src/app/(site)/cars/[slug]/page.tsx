@@ -9,24 +9,30 @@ import { JsonLd } from "@/components/JsonLd";
 import { PhotoGallery } from "@/components/PhotoGallery";
 import { SoldBadge } from "@/components/SoldBadge";
 import { currentDealer } from "@/dealers";
+import { carHref, inventoryHref, parseInventoryFilter } from "@/inventory/filters";
 import { formatMiles, formatPrice, vehicleTitle } from "@/inventory/format";
 import { carJsonLd } from "@/inventory/json-ld";
 import { getVehicle, type PublicVehicle } from "@/inventory/query";
 
-type Props = { params: Promise<{ slug: string }> };
+type Props = {
+  params: Promise<{ slug: string }>;
+  /** The filter of the list that the visitor came from. */
+  searchParams: Promise<{ type?: string | string[]; sort?: string | string[] }>;
+};
 
 /** The dealer's car at this URL: 404 when there is none, redirect when its slug has changed. */
-async function loadCar(params: Props["params"]) {
+async function loadCar({ params, searchParams }: Props) {
   const { slug } = await params;
+  const filter = parseInventoryFilter(await searchParams);
   const dealer = await currentDealer();
   const vehicle = await getVehicle(dealer.slug, slug);
   if (!vehicle) notFound();
-  if (vehicle.slug !== slug) redirect(`/cars/${vehicle.slug}`);
-  return { dealer, vehicle };
+  if (vehicle.slug !== slug) redirect(carHref(vehicle.slug, filter));
+  return { dealer, vehicle, filter };
 }
 
-export async function generateMetadata({ params }: Props): Promise<Metadata> {
-  const { dealer, vehicle } = await loadCar(params);
+export async function generateMetadata(props: Props): Promise<Metadata> {
+  const { dealer, vehicle } = await loadCar(props);
   const title = vehicleTitle(vehicle);
   const details = [formatPrice(vehicle.price), formatMiles(vehicle.mileage), vehicle.exteriorColor].filter(Boolean);
   const place = `${dealer.name} in ${dealer.address.city}, ${dealer.address.state}`;
@@ -53,8 +59,8 @@ function specs(v: PublicVehicle): [label: string, value: string][] {
   return rows.filter((row): row is [string, string] => row[1] !== null);
 }
 
-export default async function VehiclePage({ params }: Props) {
-  const { dealer, vehicle } = await loadCar(params);
+export default async function VehiclePage(props: Props) {
+  const { dealer, vehicle, filter } = await loadCar(props);
   const title = vehicleTitle(vehicle);
   const sold = vehicle.status === "SOLD";
   const price = formatPrice(vehicle.price);
@@ -64,7 +70,7 @@ export default async function VehiclePage({ params }: Props) {
     <>
       <div className="mx-auto max-w-7xl px-5 pt-4 pb-16 sm:px-8 lg:pt-8 lg:pb-24">
         <Link
-          href="/#cars"
+          href={inventoryHref(filter)}
           className="inline-flex min-h-11 items-center gap-2 font-medium text-ink-2 underline-offset-4 hover:text-ink hover:underline"
         >
           <ArrowLeft aria-hidden className="size-4" strokeWidth={1.5} />
@@ -76,7 +82,7 @@ export default async function VehiclePage({ params }: Props) {
 
           <div className="lg:row-span-2">
             {sold && <SoldBadge className="mb-4" />}
-            <h1 className="text-3xl leading-tight font-semibold tracking-tight text-balance">{title}</h1>
+            <h1 className="text-3xl leading-tight font-semibold tracking-tight text-balance wrap-anywhere">{title}</h1>
             {price ? (
               <p className={`mt-3 text-3xl font-semibold tracking-tight tabular-nums ${sold ? "text-ink-2" : ""}`}>
                 {sold && <span className="block text-base font-normal tracking-normal">Last listed at</span>}
@@ -86,6 +92,15 @@ export default async function VehiclePage({ params }: Props) {
               !sold && <CallForPrice dealer={dealer} className="mt-4 text-2xl font-semibold tracking-tight" />
             )}
             {miles && <p className="mt-1 text-ink-2 tabular-nums">{miles}</p>}
+            {!sold && (
+              <Link
+                href={`/finance?car=${vehicle.slug}`}
+                prefetch={false}
+                className="mt-2 inline-flex min-h-11 items-center font-medium underline underline-offset-4 hover:no-underline"
+              >
+                Apply for financing
+              </Link>
+            )}
             <div className="mt-8">
               {sold && (
                 <div className="mb-4 rounded-xl bg-well p-5 sm:p-6">

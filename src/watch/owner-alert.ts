@@ -9,7 +9,7 @@ import { NOT_HELD } from "@/leads/process";
 import { formatMoment } from "@/portal/format";
 import { attentionOf, type Attention } from "./attention";
 import { jobStates, type JobName, type JobState } from "./jobs";
-import { ownerAddresses } from "./owner-address";
+import { ownerAddresses, ownerAddressMark } from "./owner-address";
 import { siteTroubles } from "./site";
 import { dealerOf, dealerTroubles, endingOf, isForImportJob, jobTroubles, type Ending, type Trouble } from "./troubles";
 
@@ -51,7 +51,10 @@ function isUnclear(key: string, { importJob, dealers }: Situation): boolean {
   const dealer = dealerOf(key);
   if (!dealer) return false;
   const attention = dealers.get(dealer.slug);
-  return !attention || (key === `${dealer.slug}:import` && isForImportJob(attention.importState, importJob));
+  if (!attention) return true;
+  // What the last file lacked is known only while imports work.
+  if (key === `${dealer.slug}:cars`) return attention.importState !== "ok";
+  return key === `${dealer.slug}:import` && isForImportJob(attention.importState, importJob);
 }
 
 /**
@@ -92,8 +95,11 @@ export async function checkForTrouble({ ranNow }: { ranNow?: JobName } = {}): Pr
           news.push({ key: row.key, since: row.since, kind: how, ...words });
         }
       }
-      if (news.length === 0) return;
-      const notice = await tx.notice.create({ data: { kind: "OWNER", ...newNotice(now, buildNotice(news)) } });
+      // The first email to an address proves that it works, so it doesn't wait for something to break.
+      const before = await tx.notice.findFirst({ where: { kind: "OWNER" }, orderBy: { createdAt: "desc" }, select: { sentTo: true } });
+      const isNewAddress = before?.sentTo !== ownerAddressMark();
+      if (news.length === 0 && !isNewAddress) return;
+      const notice = await tx.notice.create({ data: { kind: "OWNER", ...newNotice(now, buildNotice(news, isNewAddress)) } });
       for (const { key } of news) {
         await tx.trouble.update({ where: { key }, data: { noticeId: notice.id, count: troubles.find((trouble) => trouble.key === key)?.count ?? null } });
       }
@@ -103,6 +109,12 @@ export async function checkForTrouble({ ranNow }: { ranNow?: JobName } = {}): Pr
     console.error("Check for trouble failed", { code: errorCode(error) });
     return false;
   }
+}
+
+/** Whether an email to the owner's present address went out and nothing bad was heard of it for an hour. */
+export async function isOwnerAddressProven(now: Date): Promise<boolean> {
+  const arrived = { kind: "OWNER", sentTo: ownerAddressMark(), problem: null, sentAt: { lte: new Date(now.getTime() - HOUR_MS) } } as const;
+  return (await prisma.notice.count({ where: arrived })) > 0;
 }
 
 /** How many of a dealer's emails were given up since they were stuck. */
@@ -146,7 +158,9 @@ const TITLES: [News["kind"], string][] = [
 const GOES_ON = new Set<News["kind"]>(["new", "worse", "still"]);
 const PREFIXES: Partial<Record<News["kind"], string>> = { worse: "Worse: ", still: "Still: " };
 
-function buildNotice(news: News[]): { subject: string; text: string } {
+const NEW_ADDRESS = "Alerts now go to this address. We write here when something about the dealer websites breaks.";
+
+function buildNotice(news: News[], isNewAddress: boolean): { subject: string; text: string } {
   const nameOf = (key: string) => (/^(?:jobs|all):/.test(key) ? "All dealers" : (dealerOf(key)?.name ?? key.split(":")[0]));
   const itemOf = ({ key, kind, since, what, todo }: News) =>
     [
@@ -161,9 +175,10 @@ function buildNotice(news: News[]): { subject: string; text: string } {
   const goesOn = news.some(({ kind }) => GOES_ON.has(kind));
   const host = platformHost();
   return {
-    subject: subjectOf(news, nameOf),
+    subject: news.length > 0 ? subjectOf(news, nameOf) : "Alerts now go to this address",
     text: [
       ...sections,
+      ...(isNewAddress ? [news.length > 0 ? NEW_ADDRESS : `${NEW_ADDRESS} There is nothing to do.`] : []),
       `See all dealers: ${host ? `https://${host}/admin` : "open the owner's page."}`,
       ...(goesOn ? ["We write again when something changes, and once a day until then."] : []),
     ].join("\n\n"),

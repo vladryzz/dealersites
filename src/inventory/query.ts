@@ -34,7 +34,8 @@ export function vehicleSlug(v: Pick<Vehicle, "year" | "make" | "model" | "vin">)
 }
 
 /**
- * Every car this dealer's site may show (listed, or sold within 14 days), newest first.
+ * Every car this dealer's site may show (listed, or sold within 14 days), newest first. Cars that came with
+ * the same import, as all do at first, are told apart by model year and then by mileage.
  * When cars share the same short slug, the one seen first keeps it and the others use their
  * full VIN. `cache` makes the lists, counts and page of one request share a single query.
  */
@@ -44,7 +45,7 @@ const publicVehicles = cache(async (dealerSlug: string): Promise<PublicVehicle[]
       dealerSlug,
       OR: [{ status: "LISTED" }, { status: "SOLD", soldAt: { gte: new Date(Date.now() - SOLD_VISIBLE_MS) } }],
     },
-    // Cars from one import share firstSeenAt, so the VIN keeps their order stable.
+    // For the slugs: this order never changes, so neither does who keeps the short one.
     orderBy: [{ firstSeenAt: "asc" }, { vin: "asc" }],
   });
   const taken = new Set<string>();
@@ -54,7 +55,13 @@ const publicVehicles = cache(async (dealerSlug: string): Promise<PublicVehicle[]
     taken.add(slug);
     return { ...v, slug };
   });
-  return withSlugs.reverse();
+  return withSlugs.sort(
+    (a, b) =>
+      b.firstSeenAt.getTime() - a.firstSeenAt.getTime() ||
+      b.year - a.year ||
+      unknownLast(a.mileage) - unknownLast(b.mileage) ||
+      (a.vin < b.vin ? -1 : 1),
+  );
 });
 
 /** Sort key that puts 0 ("unknown") last. Array sort is stable, so ties stay newest first. */

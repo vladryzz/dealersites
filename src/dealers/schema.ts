@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { circleIn } from "./redirect";
+import { circleIn, listedTwice } from "./redirect";
 
 /** Marker for values only the dealership owner can supply. */
 export const PLACEHOLDER = "TODO_FROM_OWNER";
@@ -10,15 +10,19 @@ export const PLACEHOLDER = "TODO_FROM_OWNER";
  */
 export const REPLY_PLACEHOLDERS = ["vehicle", "dealerName", "phone", "address", "hours"] as const;
 
+/** Those allowed in `about` and the answers in `faq`, so that a change of hours, phone or address is made in one place. */
+export const PAGE_PLACEHOLDERS = ["dealerName", "phone", "address", "hours"] as const;
+
 const nonEmpty = z.string().trim().min(1);
 
-const templateText = nonEmpty.superRefine((text, ctx) => {
-  for (const [, name] of text.matchAll(/\{(\w+)\}/g)) {
-    if (!(REPLY_PLACEHOLDERS as readonly string[]).includes(name)) {
-      ctx.addIssue({ code: "custom", message: `Unknown reply placeholder {${name}}` });
+const textWith = (placeholders: readonly string[]) =>
+  nonEmpty.superRefine((text, ctx) => {
+    for (const [, name] of text.matchAll(/\{(\w+)\}/g)) {
+      if (!placeholders.includes(name)) ctx.addIssue({ code: "custom", message: `Unknown placeholder {${name}}` });
     }
-  }
-});
+  });
+const templateText = textWith(REPLY_PLACEHOLDERS);
+const pageText = textWith(PAGE_PLACEHOLDERS);
 
 function isTimeZone(name: string): boolean {
   try {
@@ -29,8 +33,12 @@ function isTimeZone(name: string): boolean {
   }
 }
 
-/** Today at the dealership, as YYYY-MM-DD. */
-const today = (timeZone: string) => new Intl.DateTimeFormat("en-CA", { timeZone, dateStyle: "short" }).format(new Date());
+/** Today at the dealership, as YYYY-MM-DD. From its parts: how a language writes a whole date can change with an update. */
+function today(timeZone: string): string {
+  const parts = new Intl.DateTimeFormat("en-US", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date());
+  const part = (type: string) => parts.find((p) => p.type === type)!.value;
+  return `${part("year")}-${part("month")}-${part("day")}`;
+}
 
 /** A path of this site: no full address, and not "//other.site". */
 const sitePath = z.string().regex(/^\/(?!\/)/, 'must be a path that starts with one "/", like "/about"');
@@ -54,6 +62,8 @@ export const DealerConfigSchema = z
       leadEmail: nonEmpty,
       feedPath: nonEmpty,
       fieldMap: z.record(z.string(), z.string()),
+      /** What stands between the photo links in their column, like "|" or ",". */
+      photoSeparator: z.string().min(1),
     }),
     notifyEmails: z.array(nonEmpty).min(1),
     phone: nonEmpty,
@@ -69,11 +79,13 @@ export const DealerConfigSchema = z
       accent: z.string().regex(/^#[0-9a-fA-F]{6}$/, "accent must be a #rrggbb hex color"),
     }),
     tagline: nonEmpty,
-    about: nonEmpty,
-    faq: z.array(z.object({ q: nonEmpty, a: nonEmpty })),
+    about: pageText,
+    faq: z.array(z.object({ q: nonEmpty, a: pageText })),
     sendingDomain: z.string().optional(),
     /** Old address to ours, both as paths: { "/inventory.aspx": "/" }. See `redirectTarget`. */
     redirects: z.record(oldPath, sitePath).superRefine((redirects, ctx) => {
+      const twice = listedTwice(redirects);
+      if (twice !== null) ctx.addIssue({ code: "custom", message: `redirects has "${twice}" twice (upper and lower case and a slash at the end make no difference)` });
       const path = circleIn(redirects);
       if (path !== null) ctx.addIssue({ code: "custom", message: `redirects go round in a circle from "${path}"` });
     }),

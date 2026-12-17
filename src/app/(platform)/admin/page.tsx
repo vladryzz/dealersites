@@ -15,6 +15,7 @@ import { listPeople } from "@/portal/people";
 import { jobStates, type JobState } from "@/watch/jobs";
 import { lastTimes } from "@/watch/last-time";
 import { ownerAddresses } from "@/watch/owner-address";
+import { isOwnerAddressProven } from "@/watch/owner-alert";
 import { siteTroubles } from "@/watch/site";
 import { dealerOf, JOB_WORDS } from "@/watch/troubles";
 import { undelivered, undeliveredWords } from "@/watch/undelivered";
@@ -52,6 +53,14 @@ async function warningsFor(now: Date, jobs: JobState[], timeZone: string): Promi
   }
   const problem = owners.length > 0 ? await undelivered("owner", now) : null;
   if (problem) urgent.push({ note: `Since ${time(problem.since)}`, ...undeliveredWords(problem.problem, "owner", owners.length) });
+  if (owners.length > 0 && !problem && !(await isOwnerAddressProven(now))) {
+    quiet.push({
+      label: "Checking your address",
+      tone: "waiting",
+      what: "We are sending an email to the address in OWNER_ALERT_EMAIL, to see whether alerts arrive there.",
+      todo: "Look for it, also in your spam folder. This goes away about an hour after it was sent if it didn't come back.",
+    });
+  }
   if (isLive && !webhookKey()) {
     urgent.push({
       label: "Reports are off",
@@ -179,6 +188,7 @@ export default async function AdminPage() {
               <td className={number}>
                 <span className={`${CELL_LABEL} block`}>Typical reply</span>
                 {row.medianReplyMs === null ? NO_DATA : formatDuration(row.medianReplyMs)}
+                {row.claudePercent !== null && <span className="block text-ink-2">{row.claudePercent}% by Claude</span>}
               </td>
               <td className={number}>
                 <span className={`${CELL_LABEL} block`}>Answered in 30 s</span>

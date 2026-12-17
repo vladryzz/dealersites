@@ -2,13 +2,21 @@
 
 import { Menu } from "lucide-react";
 import Link from "next/link";
-import { type KeyboardEvent, useRef } from "react";
+import { type KeyboardEvent, useEffect, useRef } from "react";
 import { NAV_LINKS } from "./nav";
 
-/** A <details> menu, so it opens without JavaScript. Script only closes it, on a tap or Escape. */
+/** A <details> menu, so it opens without JavaScript. Script only closes it: on a link, on a tap elsewhere or on Escape. */
 export function MobileMenu() {
   const menu = useRef<HTMLDetailsElement>(null);
   const button = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    const closeOutside = ({ target }: PointerEvent) => {
+      if (menu.current?.open && !menu.current.contains(target as Node)) menu.current.open = false;
+    };
+    document.addEventListener("pointerdown", closeOutside);
+    return () => document.removeEventListener("pointerdown", closeOutside);
+  }, []);
 
   const closeOnEscape = (event: KeyboardEvent) => {
     if (event.key !== "Escape" || !menu.current?.open) return;
