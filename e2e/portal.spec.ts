@@ -575,6 +575,8 @@ test("from the credit application to the cars: their photos come from another ho
     photo.src = "https://photos.example/civic.png";
   }))).toBe("blocked");
   expect(errors.splice(0).join()).toContain("Content Security Policy");
+  // What the form itself asks for isn't taken for a visit to another page.
+  expect(await page.evaluate(() => fetch("/api/form-token").then((response) => response.text()))).toMatch(/^[0-9a-z]+\.[\w-]{43}$/);
   await page.evaluate(() => Object.assign(window, { isOldPage: true }));
   await page.getByRole("link", { name: "Cars", exact: true }).first().click();
   const photo = page.locator('img[src="https://photos.example/civic.png"]').first();

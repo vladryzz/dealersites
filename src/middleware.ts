@@ -26,7 +26,15 @@ function pass(request: NextRequest, trusted: Record<string, string> = {}) {
   return NextResponse.next({ request: { headers }, headers: { [CSP]: policy } });
 }
 
-const isForm = (pathname: string | undefined) => /^\/finance\/?$/.test(pathname ?? "");
+const isForm = (pathname: string) => /^\/finance\/?$/.test(pathname);
+
+function comesFromForm(request: NextRequest): boolean {
+  try {
+    return isForm(new URL(request.headers.get("referer") ?? "").pathname);
+  } catch {
+    return false; // none, or not an address
+  }
+}
 
 /**
  * Whether the browser goes to the form, or from it to another page, without loading a new page. It would then keep the
@@ -37,7 +45,9 @@ const isForm = (pathname: string | undefined) => /^\/finance\/?$/.test(pathname 
 const isSoftVisitAroundForm = (request: NextRequest) =>
   request.method === "GET" &&
   request.headers.get("sec-fetch-dest") === "empty" &&
-  (isForm(request.nextUrl.pathname) || isForm(URL.parse(request.headers.get("referer") ?? "")?.pathname));
+  // The form itself asks for a new token there.
+  !request.nextUrl.pathname.startsWith("/api/") &&
+  (isForm(request.nextUrl.pathname) || comesFromForm(request));
 
 export function middleware(request: NextRequest) {
   const { pathname, search } = request.nextUrl;

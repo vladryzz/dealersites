@@ -49,6 +49,8 @@ test("a link from the form to another page loads that page anew, so it gets its 
   }
   expect(await from(`${SITE}/about`)).toBe("");
   expect(await from("nonsense")).toBe("");
+  // The form asks for a new token when it was open for long.
+  expect(await from(`${SITE}/finance`, "/api/form-token")).toBe("");
   // Sending the form isn't a visit.
   const post = middleware(new NextRequest(`${SITE}/finance`, { method: "POST", headers: { host: "aamotorpdx.localhost:3000", "sec-fetch-dest": "empty", referer: `${SITE}/finance` } }));
   expect(await post.text()).toBe("");
