@@ -7,7 +7,7 @@ import { prisma } from "@/db/client";
 import { leaks, scans, SPECIMEN_SSN } from "../tests/helpers/credit";
 import { resetDb } from "../tests/helpers/db";
 import { makeApplication, makeLead } from "../tests/helpers/leads";
-import { currentCode, giveApp } from "../tests/helpers/login";
+import { currentCode, giveApp } from "../tests/helpers/authenticator";
 import { event, signed } from "../tests/helpers/webhook";
 import { collectErrors, emptyMailbox, readNotice } from "./helpers";
 

@@ -102,8 +102,8 @@ export default async function PrivacyPage() {
               </p>
               <p>
                 All of that, including the photo or PDF, is encrypted before it is stored. People at the dealership and at
-                the company that runs this website can open it only after they sign in with a password and a code from
-                their phone. We record who opened an application and when.
+                the company that runs this website can open it only after they sign in with a password and a second
+                code that works once. We record who opened an application and when.
               </p>
               <p>
                 Our emails and DealerCenter get only your name, email address and phone number, the car you chose, if any,

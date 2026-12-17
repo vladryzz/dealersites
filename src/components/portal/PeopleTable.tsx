@@ -38,7 +38,7 @@ export function PeopleTable({ people, timeZone, now, canReset }: { people: Perso
       <tbody className={BODY}>
         {people.map((person) => (
           <tr key={person.id} className="align-top max-lg:grid max-lg:grid-cols-2 max-lg:gap-x-4 max-lg:gap-y-3 max-lg:py-4 max-lg:not-first:border-t max-lg:not-first:border-line">
-            <th scope="row" className={`${CELL} font-semibold wrap-anywhere max-lg:col-span-2`}>{person.email}</th>
+            <th scope="row" className={`${CELL} font-semibold wrap-anywhere max-lg:col-span-2 lg:min-w-60`}>{person.email}</th>
             <td className={`${CELL} tabular-nums`}>
               <span className={`${CELL_LABEL} block`}>Last login</span>
               {person.lastLogin ? formatTime(person.lastLogin, timeZone, now) : <span className="text-ink-2">Never</span>}
@@ -56,7 +56,7 @@ export function PeopleTable({ people, timeZone, now, canReset }: { people: Perso
               {person.opened >= MANY_OPENINGS ? <Status tone="failed" label={String(person.opened)} /> : person.opened}
             </td>
             {canReset && (
-              <td className={`${CELL} max-lg:col-span-2`}>
+              <td className={`${CELL} max-lg:col-span-2 lg:max-w-md`}>
                 {person.hasSecondStep && (
                   <Confirm
                     action={resetDealersSecondStep.bind(null, person.id)}
@@ -68,7 +68,7 @@ export function PeopleTable({ people, timeZone, now, canReset }: { people: Perso
                   >
                     <p>
                       Until they do, their password alone is enough to set one up. So call them first on a number you know, and have them sign in
-                      right away. They are signed out everywhere now.
+                      right away. This signs them out everywhere.
                     </p>
                   </Confirm>
                 )}
