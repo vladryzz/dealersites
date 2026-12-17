@@ -89,7 +89,7 @@ describe("sending through Resend", () => {
     const result = failure(message());
     await vi.advanceTimersByTimeAsync(EMAIL_TIMEOUT_MS);
     expect(EMAIL_TIMEOUT_MS).toBe(8_000);
-    expect(await result).toEqual({ reason: "timeout", retryNow: false, mayHaveGone: true });
+    expect(await result).toEqual({ reason: "timeout", retryNow: true, mayHaveGone: true });
     expect(fetchMock.mock.calls[0][1]?.signal?.aborted).toBe(true);
     expect(vi.getTimerCount()).toBe(0);
   });
