@@ -4,6 +4,9 @@
 /** Only for these. Every other page has the short policy of next.config.ts. */
 export const hasStrictPolicy = (pathname: string) => /^\/(?:finance|portal|admin|login)(?:\/|$)/.test(pathname);
 
+/** An ID scan is a stranger's file. It has a stricter policy of its own (credit/scan-headers.ts), which must not be replaced. */
+export const hasOwnPolicy = (pathname: string) => /^\/portal\/leads\/[^/]+\/id-scan\/?$/.test(pathname);
+
 /** For next.config.ts: every path that the function above is false for, so that no page gets two policies. */
 export const OTHER_PATHS = "/:path((?!(?:finance|portal|admin|login)(?:/|$)).*)";
 

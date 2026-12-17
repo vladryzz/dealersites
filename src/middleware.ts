@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { isPlatformHost, isPlatformPath, PLATFORM_PATH_HEADER } from "@/auth/platform";
-import { hasStrictPolicy, strictPolicy } from "@/csp";
+import { hasOwnPolicy, hasStrictPolicy, strictPolicy } from "@/csp";
 import { resolveDealer } from "@/dealers";
 import { redirectTarget } from "@/dealers/redirect";
 
@@ -16,7 +16,7 @@ function pass(request: NextRequest, trusted: Record<string, string> = {}) {
   headers.delete(CSP);
   for (const [name, value] of Object.entries(trusted)) headers.set(name, value);
   const { pathname } = request.nextUrl;
-  if (!hasStrictPolicy(pathname)) return NextResponse.next({ request: { headers } });
+  if (!hasStrictPolicy(pathname) || hasOwnPolicy(pathname)) return NextResponse.next({ request: { headers } });
   // Next reads the nonce from the request and puts it on its own scripts.
   const policy = strictPolicy(btoa(crypto.randomUUID()), pathname);
   headers.set(CSP, policy);

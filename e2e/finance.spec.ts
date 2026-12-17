@@ -209,7 +209,7 @@ test("a large ID photo is shrunk, loses its name, can be checked and arrives enc
   await prisma.creditApp.update({ where: { id: app.id }, data: { purgeAfter: new Date(0) } });
   const purge = (secret: string) => page.request.get("/api/cron/purge-pii", { headers: { authorization: `Bearer ${secret}` } });
   expect((await purge("wrong")).status()).toBe(401);
-  expect(await (await purge("e2e-cron-secret")).json()).toEqual({ cleared: 1, scansDeleted: 1, strayScans: 0, loginAttempts: 0, visitorKeys: 0, refusalCounts: 0, failed: 0, left: 0, codes: [] });
+  expect(await (await purge("e2e-cron-secret")).json()).toEqual({ cleared: 1, scansDeleted: 1, strayScans: 0, loginAttempts: 0, logins: 0, visitorKeys: 0, refusalCounts: 0, failureCounts: 0, failed: 0, left: 0, codes: [] });
   expect(await readdir(SCANS)).toEqual([]);
   expect((await prisma.creditApp.findFirstOrThrow()).encrypted).toBe("");
 });
@@ -563,7 +563,8 @@ test("the page is never stored, and every page has the security headers", async 
     const headers = (await request.get(url)).headers();
     expect(headers, url).toMatchObject({
       "x-content-type-options": "nosniff",
-      "content-security-policy": "frame-ancestors 'none'",
+      // The whole policy of /finance is checked in portal.spec.ts.
+      "content-security-policy": url === "/finance" ? expect.stringMatching(/^default-src 'self'; .*frame-ancestors 'none'$/) : "frame-ancestors 'none'",
       "referrer-policy": "strict-origin-when-cross-origin",
       "strict-transport-security": "max-age=31536000",
     });

@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { hasStrictPolicy, OTHER_PATHS } from "@/csp";
 import { middleware } from "@/middleware";
 
@@ -29,6 +29,15 @@ test("the nonce is new each time, and the visitor can't choose it", () => {
   const elsewhere = ask(`${SITE}/about`, { [CSP]: "script-src 'nonce-chosen'" });
   expect(elsewhere.headers.get(CSP)).toBeNull();
   expect(elsewhere.headers.get(`x-middleware-request-${CSP}`)).toBeNull();
+});
+
+test("the ID scan keeps its own policy", () => {
+  vi.stubEnv("PLATFORM_SENDING_DOMAIN", "");
+  const policyOf = (path: string) => ask(`http://app.localhost:3000${path}`).headers.get(CSP);
+  expect(policyOf("/portal/leads/abc")).toContain("strict-dynamic");
+  expect(policyOf("/portal/leads/abc/id-scan")).toBeNull();
+  expect(policyOf("/portal/leads/id-scan")).toContain("strict-dynamic");
+  vi.unstubAllEnvs();
 });
 
 test("a link to the form gets no page data, so the browser loads the form anew", async () => {
