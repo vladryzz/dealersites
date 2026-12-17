@@ -8,6 +8,9 @@ import { BODY, CELL, CELL_LABEL, HEAD, HEAD_CELL, TABLE } from "./table";
 
 const COUNTS = [["rows", "Cars in feed"], ["added", "Added"], ["updated", "Updated"], ["sold", "Sold"]] as const;
 
+const hasGaps = ({ skippedRows, skipped, waiting, noPrice, noMileage, noPhoto }: ImportRun) =>
+  [(skippedRows as StoredRow[] | null)?.length, skipped, waiting, noPrice, noMileage, noPhoto].some(Boolean);
+
 /** What was missing in the file of a run. The rows are there to be corrected in DealerCenter. */
 function Gaps({ run }: { run: ImportRun }) {
   const skippedRows = (run.skippedRows ?? []) as StoredRow[];
@@ -53,7 +56,7 @@ export function ImportTable({ runs, timeZone, now }: { runs: ImportRun[]; timeZo
             className="max-lg:flex max-lg:flex-wrap max-lg:items-baseline max-lg:gap-x-4 max-lg:gap-y-1 max-lg:py-4 max-lg:not-first:border-t max-lg:not-first:border-line"
           >
             <th scope="row" className={`${CELL} font-normal whitespace-nowrap tabular-nums max-lg:basis-[45%]`}>{formatTime(run.startedAt, timeZone, now)}</th>
-            <td className={`${CELL} text-pretty lg:w-1/2 ${run.ok ? "max-lg:grow max-lg:basis-[40%] max-lg:text-right" : "max-lg:basis-full"}`}>
+            <td className={`${CELL} text-pretty lg:w-1/2 ${run.ok && !hasGaps(run) ? "max-lg:grow max-lg:basis-[40%] max-lg:text-right" : "max-lg:basis-full"}`}>
               {run.ok ? <Status tone="done" label="Worked" /> : <Status tone="failed" label="Failed" />}
               <Gaps run={run} />
               {run.error && <span className="mt-1 block text-ink-2 wrap-anywhere">{oneLine(run.error)}</span>}

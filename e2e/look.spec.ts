@@ -355,6 +355,66 @@ test("the menu marks the page that is open", async ({ page }) => {
   await expect(current).toHaveText("FAQ");
 });
 
+// The form has a strict policy of its own, and loads nothing from other hosts.
+test("from the credit application to the home page, its video from another host plays", async ({ page }) => {
+  const errors = collectErrors(page);
+  const asked = await serveVideo(page);
+  await page.goto(`${WITH_VIDEO}finance`);
+  await expect(page.getByLabel("First name")).toBeVisible();
+  await page.getByRole("banner").getByRole("link").first().click();
+  await expect(page).toHaveURL(WITH_VIDEO);
+  await expect.poll(() => isMoving(page)).toBe(true);
+  expect(asked.length).toBeGreaterThan(0);
+  expect(errors).toEqual([]);
+});
+
+test("from the credit application back to the car, its photos from another host are there", async ({ page }) => {
+  const errors = collectErrors(page);
+  await servePhotos(page);
+  const photo = page.locator('main img[src^="https://photos.example.com/"]').first();
+  await page.goto("/cars/2020-honda-civic-000001");
+  await expect(photo).toBeVisible();
+  await page.getByRole("main").getByRole("link", { name: /financ/i }).first().click();
+  await expect(page.getByText(/^For the 2020 Honda Civic/)).toBeVisible();
+  await page.goBack();
+  await expect(photo).toBeVisible();
+  expect(await photo.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+  expect(errors).toEqual([]);
+});
+
+test("the phone's menu and the dealer's name leave a part-filled application after one question", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  const asked: string[] = [];
+  let answer = false;
+  page.on("dialog", async (dialog) => {
+    asked.push(dialog.type());
+    await (answer ? dialog.accept() : dialog.dismiss());
+  });
+  const menu = page.locator("header details");
+  const ways = {
+    "/visit": async () => {
+      await menu.locator("summary").click();
+      await menu.getByRole("link", { name: "Visit" }).click();
+    },
+    "/": () => page.getByRole("banner").getByRole("link").first().click(),
+  };
+  for (const [target, leave] of Object.entries(ways)) {
+    asked.length = 0;
+    answer = false;
+    await page.goto("/finance");
+    await page.getByLabel("First name").pressSequentially("Testy");
+    await leave();
+    await expect.poll(() => asked).toEqual(["confirm"]);
+    await expect(page).toHaveURL("/finance");
+    await expect(page.getByLabel("First name")).toHaveValue("Testy");
+    await expect(menu, "nothing covers the form after a no").not.toHaveAttribute("open");
+    answer = true;
+    await leave();
+    await expect(page).toHaveURL(target);
+    expect(asked).toEqual(["confirm", "confirm"]);
+  }
+});
+
 test("a shared link has a picture: the car's photo, or the dealer's name", async ({ page, request }) => {
   const shared = async (url: string) => {
     await page.goto(url);

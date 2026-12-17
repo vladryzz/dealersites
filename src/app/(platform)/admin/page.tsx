@@ -170,30 +170,31 @@ export default async function AdminPage() {
           {dealers.map((row) => (
             <tr
               key={row.dealer.slug}
-              className="relative transition-colors hover:bg-well max-lg:grid max-lg:grid-cols-2 max-lg:gap-x-4 max-lg:gap-y-3 max-lg:py-4 max-lg:not-first:border-t max-lg:not-first:border-line"
+              className="relative transition-colors hover:bg-well lg:align-baseline max-lg:grid max-lg:grid-cols-2 max-lg:gap-x-4 max-lg:gap-y-3 max-lg:py-4 max-lg:not-first:border-t max-lg:not-first:border-line"
             >
               <th scope="row" className={`${CELL} font-semibold max-lg:col-span-2`}>
                 <Link href={`/admin/dealers/${row.dealer.slug}`} prefetch={false} className={ROW_LINK}>{row.dealer.name}</Link>
                 {row.noticeProblem && (
-                  <span className="mt-1 block font-normal">
+                  <span className="mt-2 block font-normal">
                     <Status tone="failed" label={undeliveredWords(row.noticeProblem.problem, "dealer", 1).label} />
                   </span>
                 )}
                 {row.failedApplications && (
-                  <span className="mt-1 block font-normal">
+                  <span className="mt-2 block font-normal">
                     <Status tone="failed" label={`Applications maybe not saved: ${row.failedApplications.count}`} />
                   </span>
                 )}
                 {row.unusualOpenings && (
-                  <span className="mt-1 block font-normal">
+                  <span className="mt-2 block font-normal">
                     <Status tone="failed" label={`One login opened ${row.unusualOpenings} applications`} />
                   </span>
                 )}
                 {row.overdueDeletions > 0 && (
-                  <span className="mt-1 block font-normal">
+                  <span className="mt-2 block font-normal">
                     <Status tone="failed" label={`Deletions overdue: ${row.overdueDeletions}`} />
                   </span>
                 )}
+                {row.templateNote && <span className="mt-2 block font-normal text-pretty text-ink-2">Replies: {row.templateNote}</span>}
               </th>
               <td className={number}>
                 <span className={`${CELL_LABEL} block`}>Leads</span>
@@ -213,7 +214,6 @@ export default async function AdminPage() {
                 <span className={`${CELL_LABEL} block`}>Typical reply</span>
                 {row.medianReplyMs === null ? NO_DATA : formatDuration(row.medianReplyMs)}
                 {row.claudePercent !== null && <span className="block text-ink-2">{row.claudePercent}% by Claude</span>}
-                {row.templateNote && <span className="block text-ink-2 text-pretty">{row.templateNote}</span>}
               </td>
               <td className={number}>
                 <span className={`${CELL_LABEL} block`}>Answered in 30 s</span>
