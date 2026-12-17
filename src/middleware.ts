@@ -18,18 +18,23 @@ function pass(request: NextRequest, trusted: Record<string, string> = {}) {
   const { pathname } = request.nextUrl;
   if (!hasStrictPolicy(pathname) || hasOwnPolicy(pathname)) return NextResponse.next({ request: { headers } });
   // Next reads the nonce from the request and puts it on its own scripts.
-  const policy = strictPolicy(btoa(crypto.randomUUID()), pathname);
+  const policy = strictPolicy(btoa(crypto.randomUUID()));
   headers.set(CSP, policy);
   return NextResponse.next({ request: { headers }, headers: { [CSP]: policy } });
 }
 
+const isForm = (pathname: string | undefined) => /^\/finance\/?$/.test(pathname ?? "");
+
 /**
- * Whether the browser asks for the form from another page without loading a new one. It would then keep that page's
- * policy, so it gets an answer that makes it load the form as a page of its own. Next hides its own headers from a
- * middleware, so this goes by what browsers say.
+ * Whether the browser goes to the form, or from it to another page, without loading a new page. It would then keep the
+ * policy of the page before: too loose for the form, and too strict for photos from other hosts. So it gets an answer
+ * that makes it load a page of its own. Next hides its own headers from a middleware, so this goes by what browsers
+ * say. The portal needs none of this: it is on a host of its own, so every way out of it loads a new page.
  */
-const isSoftVisitToForm = (request: NextRequest) =>
-  request.method === "GET" && request.headers.get("sec-fetch-dest") === "empty" && /^\/finance\/?$/.test(request.nextUrl.pathname);
+const isSoftVisitAroundForm = (request: NextRequest) =>
+  request.method === "GET" &&
+  request.headers.get("sec-fetch-dest") === "empty" &&
+  (isForm(request.nextUrl.pathname) || isForm(URL.parse(request.headers.get("referer") ?? "")?.pathname));
 
 export function middleware(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
@@ -49,7 +54,7 @@ export function middleware(request: NextRequest) {
 
   const target = redirectTarget(dealer, request.url);
   if (target) return NextResponse.redirect(target, 301);
-  if (isSoftVisitToForm(request)) return new NextResponse("Load this page", { headers: { "Cache-Control": "no-store" } });
+  if (isSoftVisitAroundForm(request)) return new NextResponse("Load this page", { headers: { "Cache-Control": "no-store" } });
   return pass(request, { "x-dealer-slug": dealer.slug });
 }
 

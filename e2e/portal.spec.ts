@@ -555,6 +555,34 @@ test("a link to the credit application loads it as a page of its own, so its pol
   expect(errors).toEqual([]);
 });
 
+test("from the credit application to the cars: their photos come from another host and still load", async ({ page }) => {
+  const errors = collectErrors(page);
+  await prisma.vehicle.create({
+    data: {
+      dealerSlug: "aamotorpdx", vin: "TESTVIN0000000001", stockNumber: "S1", year: 2020, make: "Honda", model: "Civic",
+      price: 10000, mileage: 50000, bodyType: "CAR", photos: ["https://photos.example/civic.png"],
+    },
+  });
+  await page.route("https://photos.example/**", (route) => route.fulfill({ contentType: "image/png", body: PNG }));
+  await page.goto(`${SITE}/finance`);
+  await expect(page.getByLabel("First name")).toBeVisible();
+  // The form's own page may not load from there.
+  expect(await page.evaluate(() => new Promise((done) => {
+    const photo = new Image();
+    photo.onload = () => done("loaded");
+    photo.onerror = () => done("blocked");
+    photo.src = "https://photos.example/civic.png";
+  }))).toBe("blocked");
+  expect(errors.splice(0).join()).toContain("Content Security Policy");
+  await page.evaluate(() => Object.assign(window, { isOldPage: true }));
+  await page.getByRole("link", { name: "Cars", exact: true }).first().click();
+  const photo = page.locator('img[src="https://photos.example/civic.png"]').first();
+  await expect(photo).toBeVisible();
+  expect(await photo.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(1);
+  expect(await page.evaluate(() => "isOldPage" in window)).toBe(false);
+  expect(errors).toEqual([]);
+});
+
 test("a new login sets up an app first, and gets recovery codes that work once", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   await prisma.user.updateMany({ data: { totpSecret: null, totpSetUpAt: null } });

@@ -40,6 +40,25 @@ test("the ID scan keeps its own policy", () => {
   vi.unstubAllEnvs();
 });
 
+test("a link from the form to another page loads that page anew, so it gets its own policy", async () => {
+  const from = (referer: string, path = "/inventory/a-car", dest = "empty") => ask(`${SITE}${path}`, { "sec-fetch-dest": dest, referer }).text();
+  for (const form of [`${SITE}/finance`, `${SITE}/finance/`, `${SITE}/finance?car=a-car`]) {
+    expect(await from(form)).toBe("Load this page");
+    expect(await from(form, "/")).toBe("Load this page");
+    expect(await from(form, "/inventory/a-car", "document")).toBe("");
+  }
+  expect(await from(`${SITE}/about`)).toBe("");
+  expect(await from("nonsense")).toBe("");
+  // Sending the form isn't a visit.
+  const post = middleware(new NextRequest(`${SITE}/finance`, { method: "POST", headers: { host: "aamotorpdx.localhost:3000", "sec-fetch-dest": "empty", referer: `${SITE}/finance` } }));
+  expect(await post.text()).toBe("");
+});
+
+test("the form's own policy lets nothing load from elsewhere", () => {
+  expect(ask(`${SITE}/finance`).headers.get(CSP)).toContain("img-src 'self' data: blob:;");
+  expect(ask(`${SITE}/finance`).headers.get(CSP)).not.toContain("https:");
+});
+
 test("a link to the form gets no page data, so the browser loads the form anew", async () => {
   const soft = ask(`${SITE}/finance`, { "sec-fetch-dest": "empty", rsc: "1" });
   expect(soft.headers.get("content-type")).not.toContain("x-component");

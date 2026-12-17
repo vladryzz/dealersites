@@ -10,17 +10,16 @@ export const hasOwnPolicy = (pathname: string) => /^\/portal\/leads\/[^/]+\/id-s
 /** For next.config.ts: every path that the function above is false for, so that no page gets two policies. */
 export const OTHER_PATHS = "/:path((?!(?:finance|portal|admin|login)(?:/|$)).*)";
 
-export function strictPolicy(nonce: string, pathname: string): string {
+export function strictPolicy(nonce: string): string {
   const isDevelopment = process.env.NODE_ENV === "development";
-  // From the form people go on to pages with photos, which come from wherever DealerCenter keeps them.
-  const photos = pathname.startsWith("/finance") ? " https:" : "";
   return [
     "default-src 'self'",
     // Scripts with the nonce may load the app's other files. Nothing else runs, whatever got into the page.
     `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${isDevelopment ? " 'unsafe-eval'" : ""}`,
     // React and Next write styles into the page. A style can't read or send what is typed.
     "style-src 'self' 'unsafe-inline'",
-    `img-src 'self' data: blob:${photos}`,
+    // No photos of cars here, which come from other hosts. Pages with them are loaded anew (middleware.ts).
+    "img-src 'self' data: blob:",
     "font-src 'self'",
     "connect-src 'self'",
     "form-action 'self'",
