@@ -8,6 +8,7 @@ import { answerEarly, BAD_KEY, saveOnce, unconfirmed, type SaveResult, type Sent
 import { visitorKey } from "@/visitor/key";
 import { encryptPII, isPiiKeyReady, keyedHash } from "./crypto";
 import { errorCode } from "./error-code";
+import { noteFailedApplication, SCAN_FAILURE } from "./failures";
 import { MAX_SCAN_BYTES, SCAN_ERRORS, scanType, type ScanType } from "./scan";
 import { authorizationText, dealerToday, parseCreditApp, type CreditAppDetails, type CreditAppInput } from "./schema";
 import { discardUpload, storeIdScan } from "./storage";
@@ -26,6 +27,7 @@ export async function submitCreditApp(input: CreditAppInput): Promise<SubmitResu
   const dealer = await currentDealer();
   if (!isPiiKeyReady()) {
     console.error("Credit application refused", { dealer: dealer.slug, code: "encryption_key" });
+    after(() => noteFailedApplication(dealer.slug, "encryption_key"));
     const form = `We can't take applications online right now. Nothing was saved. Please call us at ${dealer.phone}.`;
     return { ok: false, errors: { form } };
   }
@@ -33,6 +35,7 @@ export async function submitCreditApp(input: CreditAppInput): Promise<SubmitResu
     return await submit(input, dealer);
   } catch (error) {
     console.error("Credit application failed", { dealer: dealer.slug, code: errorCode(error) });
+    after(() => noteFailedApplication(dealer.slug, "error"));
     return { ok: false, errors: unconfirmed(dealer) };
   }
 }
@@ -71,6 +74,7 @@ async function submit(input: CreditAppInput, dealer: DealerConfig): Promise<Subm
     } catch (error) {
       // It may have arrived all the same. Its note stays, so the purge deletes it.
       console.error("ID scan could not be stored", { dealer: dealer.slug, code: errorCode(error) });
+      after(() => noteFailedApplication(dealer.slug, SCAN_FAILURE));
       return { ok: false, errors: { scanUpload: "We could not store your ID photo, so nothing was sent." } };
     }
   }
@@ -81,7 +85,7 @@ async function submit(input: CreditAppInput, dealer: DealerConfig): Promise<Subm
     authorization: { text: details.authorization, agreedAt: new Date(now).toISOString() },
   };
   const encrypted = encryptPII(stored, { kind: "credit-app", ...owner });
-  const { result, isNew, settled } = await saveOnce(form, async (tx) => {
+  const { result, isNew, settled, isUnsure } = await saveOnce(form, async (tx) => {
     // Fails if the purge took the upload for a stray one.
     if (idScanKey) await tx.idScanUpload.delete({ where: { key: idScanKey } });
     return {
@@ -101,6 +105,7 @@ async function submit(input: CreditAppInput, dealer: DealerConfig): Promise<Subm
     if (settled) after(() => settled.then(discard));
     else await discard();
   }
+  if (isUnsure) after(() => noteFailedApplication(dealer.slug, "error"));
   return submitResult(result);
 }
 

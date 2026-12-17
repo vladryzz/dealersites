@@ -1,10 +1,12 @@
 import { STRAY_AFTER_MS } from "@/credit/purge";
+import { failedApplications } from "@/credit/failures";
 import { prisma } from "@/db/client";
 import type { DealerConfig } from "@/dealers";
 import type { ImportRun } from "@/generated/prisma/client";
 import { STEP_FIELDS, type StepName } from "@/leads/delivery";
 import { NOT_HELD } from "@/leads/process";
 import { JOB_LIMITS_MS } from "./jobs";
+import { unusualOpenings } from "./openings";
 import { FAILURE_TIMES, worksAgain } from "./proof";
 
 // What makes a dealer need attention. /admin and the emails to the owner both ask here, so they always agree.
@@ -40,7 +42,14 @@ export function importState(last: Pick<ImportRun, "startedAt" | "ok" | "fileChan
 async function countOverdueDeletions(dealerSlug: string, now: Date): Promise<number> {
   const missed = now.getTime() - DELETION_OVERDUE_MS;
   const applications = await prisma.creditApp.count({
-    where: { lead: { dealerSlug }, purgeAfter: { lt: new Date(missed) }, OR: [{ NOT: { encrypted: "" } }, { idScanKey: { not: null } }] },
+    where: {
+      purgeAfter: { lt: new Date(missed) },
+      OR: [
+        { lead: { dealerSlug }, NOT: { encrypted: "" } },
+        // By its name: the owner may have deleted the lead.
+        { idScanKey: { startsWith: `id-scans/${dealerSlug}/` } },
+      ],
+    },
   });
   // Scans that no application holds.
   const strays = await prisma.idScanUpload.count({
@@ -104,6 +113,8 @@ export async function attentionOf({ slug: dealerSlug }: DealerConfig, now: Date)
       ? { count: sum(recentRefusals), since: new Date(Math.min(...recentRefusals.map(({ startsAt }) => startsAt.getTime()))) }
       : null,
     overdueDeletions: await countOverdueDeletions(dealerSlug, now),
+    failedApplications: await failedApplications(dealerSlug, now),
+    unusualOpenings: await unusualOpenings({ dealerSlug }, now),
     importState: importState(lastImport, now),
     lastImport: lastImport?.startedAt ?? null,
     lastGoodImport: lastGood?.startedAt ?? null,

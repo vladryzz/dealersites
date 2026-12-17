@@ -29,8 +29,12 @@ function localFile(key: string): string | null {
   return path.join(process.cwd(), isE2e ? ".id-scans-e2e" : ".id-scans", `${key.replace(/[^\w-]+/g, "-")}.txt`);
 }
 
+/** Whether the settings are there. Whether they are right only a test can tell (src/watch/storage-test.ts). */
+export const isScanStorageSet = () =>
+  Boolean(process.env.ID_SCAN_STORAGE) || ["S3_ENDPOINT", "S3_BUCKET", "S3_ACCESS_KEY", "S3_SECRET_KEY"].every((name) => process.env[name]);
+
 /** The application a scan belongs to. Its scan can't be read as any other's. */
-type ScanOwner = Omit<PiiContext, "kind">;
+type ScanOwner = { dealerSlug: string; creditAppId: string };
 const scanContext = ({ dealerSlug, creditAppId }: ScanOwner): PiiContext => ({ kind: "id-scan", dealerSlug, creditAppId });
 
 /** Encrypts a scan and stores it. From then on it must end up in a credit application or be discarded. */

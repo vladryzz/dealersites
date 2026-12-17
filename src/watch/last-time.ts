@@ -2,14 +2,16 @@ import { errorCode } from "@/credit/error-code";
 import { prisma } from "@/db/client";
 
 /** A report that Resend didn't sign with our secret, and one that it did. */
-export type Event = "report-refused" | "report-accepted";
+export type ReportEvent = "report-refused" | "report-accepted";
+/** The daily test of the storage for ID scans (storage-test.ts). */
+export type Event = ReportEvent | "scan-storage-ok" | "scan-storage-failed";
 
 /** Anybody can cause these as often as they like, so each server writes them down at most once in this time. */
 const NOTE_EVERY_MS = 60_000;
-const noted = new Map<Event, number>();
+const noted = new Map<ReportEvent, number>();
 
 /** Whether it is time to write this down again. Then the caller does. */
-export function isDue(what: Event): boolean {
+export function isDue(what: ReportEvent): boolean {
   const now = Date.now();
   if (now - (noted.get(what) ?? -Infinity) < NOTE_EVERY_MS) return false;
   noted.set(what, now);
