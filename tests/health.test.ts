@@ -72,6 +72,13 @@ describe("when the owner can't be told", () => {
     await prisma.jobRun.updateMany({ data: { lastSuccessAt: new Date() } });
     await expectAnswer(200);
   });
+  test("200 once the owner's address was changed, as that one says nothing about the new one", async () => {
+    vi.stubEnv("OWNER_ALERT_EMAIL", "sam@new.example.com");
+    await notice({ sentTo: "none" });
+    await cameBack();
+    await expectAnswer(200);
+    vi.unstubAllEnvs();
+  });
   test("503 while one has been waiting for more than 15 minutes, not before", async () => {
     const { id } = await notice({ createdAt: ago(14 * MINUTE), sentAt: null, nextAttemptAt: new Date() });
     await expectAnswer(200);

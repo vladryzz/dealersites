@@ -84,8 +84,8 @@ The last two rows refuse only a form that would be held anyway. So at most 40 au
 go out per dealer, and however many held leads come in, a form that looks real isn't held or refused because of them.
 
 One dealer's forms are saved one at a time. A form that waits longer than a few seconds isn't saved: the shopper is
-asked to send it again in a minute or call. Each refusal is counted in `RefusedForms` per dealer, hour and rule, with
-nothing about the form, and the owner's page shows the last 24 hours. The log gets `Forms refused` with the dealer,
+asked to send it again in a minute or call. Each refusal is counted in `RefusedForms` per dealer, ten minutes and rule,
+with nothing about the form, and the owner's page shows the last 24 hours. The log gets `Forms refused` with the dealer,
 the rule and the number, at most once a minute for each dealer and rule.
 
 A form is also held if its hidden field is filled in, or if its signed token is missing, forged, from another
@@ -102,7 +102,8 @@ in DealerCenter.
 the address refuses everything, and an email that came back looks as if it had arrived. The lead then says
 "Didn't arrive" or "Marked as spam" with what to do, and the dealer gets an email if it was the reply or the lead for
 DealerCenter. In production `/admin` warns when the secret is missing or unusable, and when reports were refused in the
-last 24 hours because their signature was wrong. Strangers can cause that too, so it sends no email.
+last 24 hours because their signature was wrong. Strangers can cause that too, so it sends no email. If a real report
+came after the last refused one, the secret is right. No reports is normal when no email came back.
 
 After a permanent bounce or a spam complaint Resend sends nothing more to that address, for any dealer, until somebody
 removes it from **Suppressions** in the Resend account. Correct the cause first, or it comes back.
@@ -116,12 +117,16 @@ dealer that fail. So is a scheduled job that has stopped.
 - Failed emails of the last 24 hours count from the first for DealerCenter and the dealer's alerts, and from 3 replies.
 - If a trouble has at least 3 leads or forms, and three times as many as the last email said, one more email goes out.
 - Failed emails are over once a later one of the same kind was sent and no problem with it was reported for an hour.
-  Without one, the last email after 24 hours says that we can't tell whether it is fixed.
+  Replies go to a different shopper each time, so they also need fewer than 3 failures in the last 24 hours.
+  Without a later one, the last email after 24 hours says that we can't tell whether it is fixed, and how to test it.
 - Refused forms count from 20 within an hour. They are counted by ten minutes.
 
 **When these emails fail themselves.** No email tells about that, or there would be a loop. `/admin` warns while the
 latest one to the owner, or to a dealer, came back, was marked as spam, was given up or has been waiting for more than
-15 minutes. Without `OWNER_ALERT_EMAIL` nobody is told of anything, and in production `/admin` says so.
+15 minutes. The warning ends with the next one that arrives, after 30 days, or after 24 hours if it came back maybe only
+for now. It ends sooner once `OWNER_ALERT_EMAIL` has changed, or once an alert about a lead has reached the dealer
+without a problem for an hour. To see a change, `Notice.sentTo` holds four characters of a hash of the owner's addresses.
+Without `OWNER_ALERT_EMAIL` nobody is told of anything, and in production `/admin` says so.
 
 **Jobs.** Each scheduled job notes its successes in `JobRun`. It counts as stopped after 5 minutes (retries),
 3.5 hours (import) or 26 hours (purge) without one; a long run of the retry job that still gets ahead has up to 10
@@ -130,12 +135,16 @@ minute; the other two do it before their own work, because a dead retry job can'
 
 **Health.** `GET /api/health` on the platform host is for an outside monitor: 200 if the database answers, the retry
 job works and the owner's alerts arrive, otherwise 503, and nothing else. A failed alert counts for 24 hours at most, or
-until a later one went out. The answer may be 5 seconds old. Set up such a monitor: when email itself is down, nothing
-else can tell you.
+until a later one went out or `OWNER_ALERT_EMAIL` has changed. A 503 can mean any of the three, and while it lasts it
+can hide a second problem, so look at `/admin` each time. The answer may be 5 seconds old. Set up such a monitor: when
+email itself is down, nothing else can tell you.
 
 **Deploying while emails are pending.** An email that failed is sent again under the same key, and Resend refuses a key
 whose email has changed. So before a deployment that changes senders, recipients, subjects or the tags of emails, wait
 until `/admin` shows 0 under "Not finished", or those emails can be given up.
+
+**Migrations on a live site.** The old version still runs while a migration is applied. So dropping or renaming a column
+takes two deployments: first a version that no longer uses the old column, then the migration that removes it.
 
 ### Reading emails locally
 

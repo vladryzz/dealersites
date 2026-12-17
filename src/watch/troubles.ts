@@ -24,10 +24,21 @@ type TroubleWords = {
 };
 
 /**
- * From how many failed emails within 24 hours the owner is told. One or two replies are mostly mistyped
- * addresses, and the dealer is told about each one anyway.
+ * From how many failed replies within 24 hours the owner is told. One or two are mostly mistyped addresses,
+ * and the dealer is told about each one anyway.
  */
-const TOLD_FROM: Record<StepName, number> = { reply: 3, adf: 1, alert: 1 };
+const MANY_REPLIES = 3;
+
+/**
+ * Whether failed emails are trouble now. DealerCenter's and the dealer's always go to the same address, so a
+ * later one that arrived ends it. A reply that reached another shopper says little about those that failed: it
+ * ends nothing while there are many, or a steady trickle would be news several times a day.
+ */
+function isFailing(step: StepName, { newFailures, isReplyTroubleKnown }: Attention): boolean {
+  const { count, worksAgain } = newFailures[step];
+  if (step === "reply" && count >= MANY_REPLIES) return true;
+  return count > 0 && !worksAgain && (step !== "reply" || isReplyTroubleKnown);
+}
 
 /** "1 lead", "3 leads". */
 const many = (count: number, one: string, more = `${one}s`) => (count === 1 ? `1 ${one}` : `${count.toLocaleString("en-US")} ${more}`);
@@ -61,7 +72,6 @@ export function dealerTroubles(dealer: DealerConfig, attention: Attention, impor
   const troubles: Trouble[] = [];
   const add = (kind: DealerTrouble, since: Date | null, count: number | null, words: TroubleWords) =>
     troubles.push({ key: `${dealer.slug}:${kind}`, since: since ?? now, count, words });
-  const isTold = (step: StepName) => newFailures[step].count >= TOLD_FROM[step] && !newFailures[step].worksAgain;
 
   const DAY = "in the last 24 hours";
   if (lateLeads > 0) {
@@ -72,21 +82,21 @@ export function dealerTroubles(dealer: DealerConfig, attention: Attention, impor
     });
   }
   const { reply, adf, alert } = newFailures;
-  if (isTold("reply")) {
+  if (isFailing("reply", attention)) {
     add("reply", reply.since, reply.count, {
       short: reply.count === 1 ? "a reply didn't reach a shopper" : "replies didn't reach shoppers",
       what: `${many(reply.count, "reply", "replies")} to ${reply.count === 1 ? "a shopper" : "shoppers"} didn't arrive or ${reply.count === 1 ? "was" : "were"} marked as spam ${DAY}.`,
       todo: "The dealer is asked to contact these shoppers. Open the emails in your Resend account: they say why each one failed. If an address is right but blocked, remove it under Suppressions there.",
     });
   }
-  if (isTold("adf")) {
+  if (isFailing("adf", attention)) {
     add("adf", adf.since, adf.count, {
       short: adf.count === 1 ? "a lead didn't reach DealerCenter" : "leads didn't reach DealerCenter",
       what: `${many(adf.count, "lead")} didn't reach DealerCenter or ${adf.count === 1 ? "was" : "were"} marked as spam there ${DAY}.`,
       todo: `Ask DealerCenter whether the address for this dealer's leads is right. Then ${UNBLOCK} The dealer is asked to enter these leads by hand.`,
     });
   }
-  if (isTold("alert")) {
+  if (isFailing("alert", attention)) {
     add("alert", alert.since, alert.count, {
       short: alert.count === 1 ? "an alert didn't reach the dealer" : "alerts didn't reach the dealer",
       what: `${many(alert.count, "alert email")} to the dealer didn't arrive${dealer.notifyEmails.length > 1 ? " at at least one address" : ""} or ${alert.count === 1 ? "was" : "were"} marked as spam ${DAY}.`,
@@ -145,11 +155,11 @@ export const jobTroubles = (jobs: JobState[], now: Date): Trouble[] =>
     .map(({ name, since }) => ({ key: `jobs:${name}`, since: since ?? now, count: null, words: JOB_WORDS[name] }));
 
 /** How a trouble ended. "unknown" and "given-up": it doesn't go on, but nobody should think that all is well. */
-export type Ending = { how: "over" | "unknown" | "given-up"; short: string; what: string };
+export type Ending = { how: "over" | "unknown" | "given-up"; short: string; what: string; todo?: string };
 
 const OVER: Record<DealerTrouble | JobName, Omit<Ending, "how">> = {
   late: { short: "emails go out again", what: "No email is stuck any more." },
-  reply: { short: "replies go out again", what: "A later reply to a shopper went out, and no problem with it was reported for an hour." },
+  reply: { short: "replies go out again", what: `Fewer than ${MANY_REPLIES} replies failed in the last 24 hours. A later reply went out, and no problem with it was reported for an hour.` },
   adf: { short: "leads reach DealerCenter again", what: "A later lead went to DealerCenter, and no problem with it was reported for an hour." },
   alert: { short: "alerts reach the dealer again", what: "A later alert went to the dealer, and no problem with it was reported for an hour." },
   import: { short: "cars come in from DealerCenter again", what: "The last inventory import worked, and the file from DealerCenter isn't an old one." },
@@ -160,6 +170,13 @@ const OVER: Record<DealerTrouble | JobName, Omit<Ending, "how">> = {
   "purge-pii": { short: "the daily clean-up works again", what: "The job that deletes old credit applications and ID scans works again." },
 };
 const STEP_NOUNS: Record<StepName, string> = { reply: "reply to a shopper", adf: "lead for DealerCenter", alert: "alert to the dealer" };
+const TEST_FORM = "Send a test form from the dealer's website";
+/** How the owner can find out whether it is fixed. */
+const STEP_TESTS: Record<StepName, string> = {
+  reply: `${TEST_FORM} with your own email address, and check that the reply arrives.`,
+  adf: `${TEST_FORM}, and ask the dealer whether the lead shows up in DealerCenter.`,
+  alert: `${TEST_FORM}, and ask the dealer whether the alert arrives.`,
+};
 
 /** In words only what we know. `attention` is the dealer's, null for a job or a dealer who left. `givenUp`: emails given up since the trouble began. */
 export function endingOf(key: string, attention: Attention | null, givenUp: number): Ending {
@@ -172,13 +189,14 @@ export function endingOf(key: string, attention: Attention | null, givenUp: numb
     };
   }
   if ((kind === "reply" || kind === "adf" || kind === "alert") && !attention?.newFailures[kind].worksAgain) {
-    const count = attention?.newFailures[kind].count ?? 0;
     return {
       how: "unknown",
       short: "no new failures, but maybe not fixed",
       what:
-        `${count === 0 ? "There were no new failures" : `There were only ${many(count, "failure")}`} in the last 24 hours, but we can't tell whether it is fixed: ` +
+        "There were no new failures in the last 24 hours, but we can't tell whether it is fixed: " +
         `no later ${STEP_NOUNS[kind]} has gone out without a problem yet.`,
+      // A dealer who left has no website.
+      ...(attention && { todo: STEP_TESTS[kind] }),
     };
   }
   // This version may not know an old one any more.

@@ -2,7 +2,7 @@ import { errorCode } from "@/credit/error-code";
 import { prisma } from "@/db/client";
 import { getDealer } from "@/dealers";
 import type { Notice, NoticeKind, Prisma } from "@/generated/prisma/client";
-import { ownerAddresses } from "@/watch/owner-address";
+import { ownerAddresses, ownerAddressMark } from "@/watch/owner-address";
 import { alertAddresses, EmailFailure, fromAddress, ownerFromAddress, sendEmail } from "./email";
 import { LEASE_MS, MAX_ATTEMPTS, RETRY_DELAYS_MINUTES } from "./process";
 
@@ -17,20 +17,17 @@ const KEY_PREFIX: Record<NoticeKind, string> = { HELD: "held", REPLY_PROBLEM: "r
 export const newNotice = (now: Date, text: { subject: string; text: string }) => ({ ...text, lastTriedAt: now, nextAttemptAt: now });
 
 /**
- * Sends the notices that are due, the owner's first and then the oldest, and says how many went out. Starts
+ * Sends the notices that are due, the owner's first and the others by age, and says how many went out. Starts
  * none after `until`. Never throws, and one that fails doesn't stop the others.
  */
 export async function sendDueNotices(until = Infinity, onProgress: () => Promise<void> = async () => {}): Promise<number> {
   let sent = 0;
   try {
-    const due = await prisma.notice.findMany({
-      where: { nextAttemptAt: { lte: new Date() } },
-      // OWNER is the last of the enum.
-      orderBy: [{ kind: "desc" }, { nextAttemptAt: "asc" }],
-      take: 50,
-      select: { id: true },
-    });
-    for (const { id } of due) {
+    const oldest = { orderBy: { createdAt: "asc" }, take: 50, select: { id: true } } as const;
+    const isDue = { nextAttemptAt: { lte: new Date() } };
+    const forOwner = await prisma.notice.findMany({ where: { ...isDue, kind: "OWNER" }, ...oldest });
+    const forDealers = await prisma.notice.findMany({ where: { ...isDue, kind: { not: "OWNER" } }, ...oldest });
+    for (const { id } of [...forOwner, ...forDealers]) {
       if (Date.now() >= until) break;
       const notice = await claim(id);
       if (notice && (await send(notice))) sent++;
@@ -62,6 +59,7 @@ async function send(notice: Notice): Promise<boolean> {
   const { id, kind, subject, text, attempts } = notice;
   let emailId: string | null = null;
   let problem: string | null = null;
+  const sentTo = kind === "OWNER" ? ownerAddressMark() : null;
   try {
     ({ id: emailId } = await sendEmail({ ...envelope(notice), subject, text, idempotencyKey: `${KEY_PREFIX[kind]}/${id}/notice` }));
   } catch (error) {
@@ -78,6 +76,7 @@ async function send(notice: Notice): Promise<boolean> {
         data: {
           lastTriedAt: now,
           emailId,
+          sentTo,
           sentAt: problem === null ? now : null,
           ...(givenUp && { failedAt: now }),
           nextAttemptAt: problem === null || givenUp ? null : new Date(now.getTime() + RETRY_DELAYS_MINUTES[attempts - 1] * 60_000),

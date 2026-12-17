@@ -1,5 +1,7 @@
 import { prisma } from "@/db/client";
 import type { DeliveryProblem } from "@/generated/prisma/client";
+import { ownerAddressMark } from "./owner-address";
+import { worksAgain } from "./proof";
 
 // Our emails about how things are going can fail like any other. No email tells about that, or there would be
 // a loop: /admin shows it, and for the owner's emails /api/health as well.
@@ -10,30 +12,38 @@ const DAY_MS = 24 * 60 * 60_000;
 /** /admin shows a problem until a later email went out, but not for longer than this. */
 const SHOWN_DAYS = 30;
 
-export type Undelivered = DeliveryProblem | "GIVEN_UP" | "WAITING";
+type Problem = DeliveryProblem | "GIVEN_UP" | "WAITING";
+export type Undelivered = { problem: Problem; since: Date };
 
 /**
  * What is wrong with our emails to the owner or to one dealer, going by the latest that isn't on its way any
- * more. A problem counts for `days` after it became known. One small query.
+ * more. A problem counts for `days` after it became known, and one that may be only for now for a day. It is
+ * over sooner once the owner's address has changed, or an alert about a lead has reached the dealer.
  */
 export async function undelivered(to: "owner" | { dealerSlug: string }, now: Date, days = SHOWN_DAYS): Promise<Undelivered | null> {
   const rows = await prisma.notice.findMany({
     where: to === "owner" ? { kind: "OWNER" } : to,
     orderBy: { createdAt: "desc" },
     take: 20,
-    select: { createdAt: true, failedAt: true, problem: true, nextAttemptAt: true },
+    select: { createdAt: true, failedAt: true, problem: true, nextAttemptAt: true, sentTo: true },
   });
   const latest = rows.find(({ nextAttemptAt }) => nextAttemptAt === null);
-  if (latest?.failedAt && now.getTime() - latest.failedAt.getTime() < days * DAY_MS) return latest.problem ?? "GIVEN_UP";
-  const isWaiting = rows.some(({ createdAt, nextAttemptAt }) => nextAttemptAt && now.getTime() - createdAt.getTime() > WAITS_LONG_MS);
-  return isWaiting ? "WAITING" : null;
+  if (latest?.failedAt) {
+    const { failedAt, sentTo, problem } = latest;
+    const isRecent = now.getTime() - failedAt.getTime() < (problem === "BOUNCED_OTHER" ? Math.min(days, 1) : days) * DAY_MS;
+    const isRepaired = async () =>
+      to === "owner" ? sentTo !== null && sentTo !== ownerAddressMark() : worksAgain("alert", to.dealerSlug, failedAt, now);
+    if (isRecent && !(await isRepaired())) return { problem: problem ?? "GIVEN_UP", since: failedAt };
+  }
+  const waiting = rows.findLast(({ createdAt, nextAttemptAt }) => nextAttemptAt && now.getTime() - createdAt.getTime() > WAITS_LONG_MS);
+  return waiting ? { problem: "WAITING", since: waiting.createdAt } : null;
 }
 
 /** After "Then". What lifts the block that follows a permanent bounce or a complaint: Resend calls the page "Suppressions". */
 export const UNBLOCK = "look for the address under Suppressions in your Resend account and remove it there. Until then Resend sends nothing to it.";
 
 /** For the owner's page. `addresses`: how many the email went to. */
-export function undeliveredWords(problem: Undelivered, to: "owner" | "dealer", addresses: number): { label: string; what: string; todo: string } {
+export function undeliveredWords(problem: Problem, to: "owner" | "dealer", addresses: number): { label: string; what: string; todo: string } {
   const isOwner = to === "owner";
   const one = (preposition: string) => (addresses > 1 ? ` ${preposition} at least one address` : "");
   const email = isOwner ? "Our last email to you" : "Our last email to the dealer";
@@ -49,8 +59,10 @@ export function undeliveredWords(problem: Undelivered, to: "owner" | "dealer", a
     unsent: { what: `${email} couldn't be sent${problem === "FAILED" ? one("to") : ""}. ${risk}`, todo: `Check that Resend is working, that your account there is in order and that ${address} is right.` },
     waiting: { what: `An email to ${isOwner ? "you" : "the dealer"} has been waiting for more than 15 minutes. We are still trying.`, todo: "Check that Resend is working and that your account there is in order." },
   };
-  const KINDS: Record<Undelivered, keyof typeof words> = {
+  const KINDS: Record<Problem, keyof typeof words> = {
     BOUNCED: "back", SUPPRESSED: "back", BOUNCED_OTHER: "backForNow", COMPLAINED: "spam", FAILED: "unsent", GIVEN_UP: "unsent", WAITING: "waiting",
   };
-  return { label: isOwner ? "Your alerts don't arrive" : "Emails to them fail", ...words[KINDS[problem]] };
+  const { what, todo } = words[KINDS[problem]];
+  const label = isOwner ? "Your alerts don't arrive" : "Emails to them fail";
+  return { label, what, todo: problem === "WAITING" ? todo : `${todo} This warning goes away with the next email that arrives.` };
 }

@@ -391,7 +391,7 @@ test("the health address and the owner's page say when the retry job is dead, an
   await expect.poll(health, { timeout: 15_000 }).toBe(503);
   for (const host of [SITE, "http://unknown.localhost:3100"]) expect(await health(host)).toBe(404);
   await signIn(page, OWNER);
-  await expect(page.getByRole("heading", { level: 1, name: "1 thing for all dealers needs attention" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "1 thing needs attention" })).toBeVisible();
   await expect(page.getByText("The job that sends unfinished emails has stopped.")).toBeVisible();
   for (const width of [1440, 1024, 375]) {
     await page.setViewportSize({ width, height: 900 });

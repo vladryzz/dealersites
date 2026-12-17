@@ -194,6 +194,7 @@ describe("what counts", () => {
     expect(provider.delivered).toHaveLength(2);
     expect(last().text).not.toMatch(/OVER|again/);
     expect(last().text).toMatch(/can't tell whether it is fixed/);
+    expect(last().text).toMatch(/What to do: Send a test form/);
     expect(await page()).toContain("running fine");
     later(3 * DAY);
     await watch();
@@ -210,6 +211,56 @@ describe("what counts", () => {
     await starts(/3 replies/);
     expect(await page()).toContain("needs attention");
   });
+
+  test("failed replies are over only with fewer than 3 in 24 hours and a good one after them", async () => {
+    const goodReply = () => makeLead({ createdAt: new Date(), replySentAt: new Date() });
+    for (let i = 0; i < 3; i++) {
+      await failReplies(1);
+      later(HOUR);
+    }
+    await starts(/3 replies/);
+    // A good one to another shopper says little about these three.
+    await goodReply();
+    later(2 * HOUR);
+    await watch();
+    expect(provider.delivered).toHaveLength(1);
+    expect(await page()).toContain("needs attention");
+    later(19.5 * HOUR);
+    await watch();
+    expect(subjects()[1]).toBe("Over: replies go out again (A&A MOTOR PDX)");
+    expect(await page()).toContain("running fine");
+  });
+
+  test("fewer than 3 without a good one after them are still the same trouble, on the page too", async () => {
+    await failReplies(2);
+    later(20 * HOUR);
+    await failReplies(1);
+    await starts(/3 replies/);
+    later(5 * HOUR);
+    await watch();
+    expect(provider.delivered).toHaveLength(1);
+    expect(await page()).toContain("needs attention");
+    later(19.1 * HOUR);
+    await watch();
+    expect(provider.delivered).toHaveLength(2);
+    expect(last().text).toMatch(/no new failures in the last 24 hours, but we can't tell/);
+    expect(await page()).toContain("running fine");
+  });
+
+  // Right at the limit the count can fall below 3 and come back, which is really over and new again.
+  test.each([[3, 10], [4, 7], [5, 7], [6, 7]])("with %i failed replies a day among good ones the owner gets at most %i emails in six days", async (perDay, most) => {
+    const HOURS = 6 * 24;
+    // Not at even times, as in life. Good ones go out every two hours.
+    const failsAt = new Set(Array.from({ length: perDay * 6 }, (_, i) => Math.round((i * 24 + ((i * 7) % 5)) / perDay)));
+    for (let hour = 0; hour < HOURS; hour++) {
+      if (failsAt.has(hour)) await failReplies(1);
+      if (hour % 2 === 0) await makeLead({ createdAt: new Date(), replySentAt: new Date() });
+      later(HOUR);
+      await watch();
+    }
+    expect(provider.delivered.length).toBeGreaterThanOrEqual(5);
+    expect(provider.delivered.length).toBeLessThanOrEqual(most);
+  }, 60_000);
 
   test("a clear rise is told too, at most once an hour", async () => {
     await failLead();
@@ -363,10 +414,10 @@ describe("what counts", () => {
   test("the owner's page counts what concerns every dealer apart from the dealers", async () => {
     await allWell();
     await jobRan("purge-pii", ago(30 * HOUR));
-    expect(await page()).toContain("1 thing for all dealers needs attention");
+    expect(await page()).toContain("'1 thing needs attention'");
     expect(await page()).toMatch(/label: 'Stopped', note: 'Last worked: yesterday/);
     await failLead();
-    expect(await page()).toContain("1 dealer needs attention, and 1 thing for all dealers");
+    expect(await page()).toContain("'2 things need attention'");
   });
 
   test("jobs that never ran: no alarm before one of them has worked, but the page says it", async () => {
@@ -515,6 +566,18 @@ test("the owner's email goes out before those to dealers, however long these hav
   expect(provider.requests.map(({ to }) => to[0])).toEqual(["sam@owner.example.com", "dealer@example.com", "dealer@example.com"]);
 });
 
+test("notices of every kind go out by age", async () => {
+  vi.stubEnv("EMAIL_TRANSPORT", "file");
+  vi.stubEnv("PLACEHOLDER_EMAIL", "dealer@example.com");
+  const kinds = ["HELD", "ADF_PROBLEM", "REPLY_PROBLEM", "HELD"] as const;
+  // The oldest was tried before, so it became due last.
+  for (const [i, kind] of kinds.entries()) {
+    await prisma.notice.create({ data: { dealerSlug: SLUG, kind, subject: String(i), text: "t", createdAt: ago((9 - i) * MINUTE), lastTriedAt: ago(HOUR), nextAttemptAt: ago(i * MINUTE) } });
+  }
+  await sendDueNotices();
+  expect(subjects()).toEqual(["0", "1", "2", "3"]);
+});
+
 describe("when the owner's own alerts don't arrive", () => {
   const report = async (type: string, emailId: string) => noteProblem(readReport(Buffer.from(JSON.stringify(event(type, emailId))))!);
   const idOfLast = () => `id-${last().idempotencyKey}`;
@@ -564,6 +627,62 @@ describe("when the owner's own alerts don't arrive", () => {
     const dealerPage = async () => inspect(await DealerPage({ params: Promise.resolve({ slug: SLUG }), searchParams: Promise.resolve({}) }), { depth: null }).replace(/\s+/g, " ");
     expect(await dealerPage()).toContain("Suppressions");
     expect(await watch()).toBe(0); // no loop
+    // An alert about a lead that arrives is proof that the address works again.
+    later(MINUTE);
+    const lead = await makeLead({ createdAt: new Date(), alertSentAt: new Date() });
+    later(59 * MINUTE);
+    expect(await page()).toContain("Emails to them fail");
+    await prisma.lead.update({ where: { id: lead.id }, data: { alertProblem: "BOUNCED", alertFailedAt: new Date() } });
+    later(HOUR);
+    expect(await page()).toContain("Emails to them fail");
+    await makeLead({ createdAt: new Date(), alertSentAt: new Date() });
+    later(61 * MINUTE);
+    await allWell();
+    expect(await page()).not.toContain("Emails to them fail");
+    expect(await page()).toContain("running fine");
+    expect(await dealerPage()).not.toContain("Suppressions");
+  });
+
+  test("the warning says since when and how it ends, and is gone once the address was changed", async () => {
+    await failLead();
+    await watch();
+    await consoleOf(() => report("email.bounced", idOfLast()));
+    later(2 * DAY);
+    expect(await page()).toMatch(/Since Dec 16, 10:00 AM/);
+    expect(await page()).toMatch(/goes away with the next email that arrives/);
+    const { sentTo } = await prisma.notice.findFirstOrThrow();
+    expect(sentTo).toMatch(/^[0-9a-f]{4}$/);
+    // The same addresses, written differently.
+    vi.stubEnv("OWNER_ALERT_EMAIL", "Kim@owner.example.com,sam@owner.example.com");
+    expect(await page()).toContain("Your alerts don't arrive");
+    vi.stubEnv("OWNER_ALERT_EMAIL", "sam@new.example.com");
+    expect(await page()).not.toContain("Your alerts don't arrive");
+  });
+
+  test("one that was given up remembers the address too", async () => {
+    await failLead();
+    provider.before = () => {
+      throw new EmailFailure("resend_422");
+    };
+    await consoleOf(async () => {
+      for (let i = 0; i < 90 && provider.requests.length < 6; i++) {
+        await watch();
+        later(5 * MINUTE);
+      }
+    });
+    expect(await page()).toContain("Your alerts don't arrive");
+    vi.stubEnv("OWNER_ALERT_EMAIL", "sam@new.example.com");
+    expect(await page()).not.toContain("Your alerts don't arrive");
+  });
+
+  test("a bounce that is only for now counts for 24 hours, for the owner and for a dealer", async () => {
+    await allWell();
+    const sent = { subject: "s", text: "t", lastTriedAt: new Date(), sentAt: new Date(), failedAt: new Date(), problem: "BOUNCED_OTHER" as const };
+    await prisma.notice.createMany({ data: [{ ...sent, kind: "OWNER" }, { ...sent, kind: "HELD", dealerSlug: SLUG }] });
+    later(23.9 * HOUR);
+    for (const label of ["Your alerts don't arrive", "Emails to them fail"]) expect(await page()).toContain(label);
+    later(0.2 * HOUR);
+    for (const label of ["Your alerts don't arrive", "Emails to them fail"]) expect(await page()).not.toContain(label);
   });
 });
 
