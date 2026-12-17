@@ -169,8 +169,8 @@ Then check:
 
 The three leads that didn't arrive make your page at `app.` show a problem, for up to a day. That is expected.
 
-Afterwards the dealer deletes the test leads in DealerCenter. At `app.` they stay, and the test applications are deleted
-after 90 days like any other.
+Afterwards the dealer deletes the test leads in DealerCenter. At `app.` you, as the owner, can delete each test lead with
+its application, or only the application, with the buttons on the lead's page; the dealer can't.
 
 ## Part 3: technical setup
 

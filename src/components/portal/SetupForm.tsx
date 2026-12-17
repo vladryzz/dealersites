@@ -30,7 +30,7 @@ export function SetupForm({ next, app }: { next: string; app: App | null }) {
               If your phone is ever gone, one of these signs you in instead. Each works once. Print them or put them in your password
               manager, not on the same phone.
             </p>
-            <ul className="mt-5 grid gap-x-6 gap-y-2 rounded-lg bg-well p-4 font-mono text-sm sm:grid-cols-2">
+            <ul className="mt-5 space-y-2 rounded-lg bg-well p-4 font-mono text-sm whitespace-nowrap">
               {recoveryCodes.map((code) => <li key={code}>{code}</li>)}
             </ul>
             <p className="mt-4 font-medium">You won&apos;t see them again.</p>

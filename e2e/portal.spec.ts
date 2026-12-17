@@ -608,7 +608,13 @@ test("a new login sets up an app first, and gets recovery codes that work once",
   await expect(page.getByRole("heading", { name: "Save your recovery codes" })).toBeVisible();
   const codes = await page.getByRole("listitem").allTextContents();
   expect(codes).toHaveLength(10);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375);
+  for (const width of [1440, 320, 375]) {
+    await page.setViewportSize({ width, height: 812 });
+    const boxes = await page.getByRole("listitem").evaluateAll((items) => items.map((item) => item.getBoundingClientRect()));
+    expect(new Set(boxes.map(({ y }) => y)).size, `one code per line at ${width} px`).toBe(10);
+    for (const { height } of boxes) expect(height, `no code breaks at ${width} px`).toBeLessThan(30);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+  }
   await button(page, "I saved my codes").click();
   await expect(page).toHaveURL(`${APP}/portal`);
 

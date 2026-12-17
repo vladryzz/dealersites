@@ -13,10 +13,18 @@ const AUTHORIZATION = "I authorize A&A MOTOR PDX and its lenders to check my cre
 /** Published by the Social Security Administration as a specimen. */
 const SSN = "219-09-9999";
 /**
- * Whatever of the application must never leave it, in the forms it is typed and stored in. The short numbers only where
- * they stand alone: the names of the app's own files hold long ones, such as 7856-6594051984040848.js.
+ * Whatever of the application must never leave it, in the forms it is typed and stored in. The short numbers not within
+ * longer ones: the names of the app's own files hold some, such as 7856-6594051984040848.js.
  */
-const SECRETS = /219-?09-?9999|07231984|19840723|(?<!\w)(?:1984|43,?217|12,?389)(?!\w)|Zephyrquarry|ZQ4471902|Fakecorp|Outbackish/;
+const SECRETS = /219-?09-?9999|07231984|19840723|(?<!\d)(?:1984|43,?217|12,?389)(?!\d)|Zephyrquarry|ZQ4471902|Fakecorp|Outbackish/;
+/** An address as it is and decoded: in "born%201984" the year follows a digit. */
+const readable = (url: string) => {
+  try {
+    return `${url}\n${decodeURIComponent(url.replaceAll("+", " "))}`;
+  } catch {
+    return url;
+  }
+};
 const SCANS = path.join(import.meta.dirname, "../.id-scans-e2e");
 
 const main = (page: Page) => page.locator("main");
@@ -108,6 +116,12 @@ test.afterAll(async () => {
   await prisma.$disconnect();
 });
 
+test("the search for details that got out finds them in an address, and not in the names of our files", () => {
+  for (const found of ["07%2F23%2F1984", "year%3D1984", "dob_1984", "born%201984", "income=43%2C217", "down+12389", "742%20Zephyrquarry", "219-09-9999"])
+    expect(readable(`https://example.com/?q=${found}`), found).toMatch(SECRETS);
+  for (const name of ["7856-6594051984040848.js", "a%2", "1432170.js"]) expect(readable(`https://example.com/${name}`), name).not.toMatch(SECRETS);
+});
+
 test("a whole application without an ID photo is saved encrypted, confirmed and announced by email", async ({ page }) => {
   const errors = collectErrors(page);
   const hosts = new Set<string>();
@@ -158,7 +172,7 @@ test("a whole application without an ID photo is saved encrypted, confirmed and 
   expect(await page.evaluate(async () => (await indexedDB.databases()).length)).toBe(0);
   expect(await page.content()).not.toMatch(SECRETS);
   expect(await page.evaluate(() => JSON.stringify(history.state))).not.toMatch(SECRETS);
-  expect(urls.join("\n")).not.toMatch(SECRETS);
+  expect(urls.map(readable).join("\n")).not.toMatch(SECRETS);
   expect([...hosts]).toEqual(["aamotorpdx.localhost:3100"]);
   expect(await page.context().cookies()).toEqual([]);
   expect(errors).toEqual([]);
