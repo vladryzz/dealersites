@@ -4,7 +4,7 @@ import { prisma } from "@/db/client";
 import { allDealers } from "@/dealers";
 import type { Prisma, Trouble as TroubleRow } from "@/generated/prisma/client";
 import { STEP_FIELDS } from "@/leads/delivery";
-import { newNotice, sendDueNotices } from "@/leads/notice";
+import { newNotice, OWNER_KINDS, sendDueNotices } from "@/leads/notice";
 import { NOT_HELD } from "@/leads/process";
 import { formatMoment } from "@/portal/format";
 import { attentionOf, type Attention } from "./attention";
@@ -91,23 +91,24 @@ export async function checkForTrouble({ ranNow }: { ranNow?: JobName } = {}): Pr
         const trouble = troubles.find(({ key }) => key === row.key);
         const kind = kindOfNews(row, trouble, now);
         if (!kind) continue;
-        if (trouble && kind !== "ended") news.push({ key: row.key, since: row.since, kind, isOnPurpose: trouble.isOnPurpose, ...trouble.words });
+        if (trouble && kind !== "ended") news.push({ key: row.key, since: row.since, kind, ...trouble.words });
         else {
           const { how, ...words } = endingOf(row.key, situation.dealers.get(dealerOf(row.key)?.slug ?? "") ?? null, await givenUpSince(tx, row));
           news.push({ key: row.key, since: row.since, kind: how, ...words });
         }
       }
       // The first email to an address proves that it works, so it doesn't wait for something to break.
-      const before = await tx.notice.findFirst({ where: { kind: "OWNER" }, orderBy: { createdAt: "desc" }, select: { sentTo: true, failedAt: true } });
+      const before = await tx.notice.findFirst({ where: { kind: "OWNER" }, orderBy: { createdAt: "desc" }, select: { sentTo: true } });
       const isNewAddress = before?.sentTo !== ownerAddressMark();
       // After one that failed, so that the warning on /admin can end although nothing else breaks.
-      const isTestDue = before?.failedAt != null && now.getTime() - before.failedAt.getTime() >= TEST_EVERY_MS;
+      const last = await tx.notice.findFirst({ where: { kind: { in: OWNER_KINDS }, nextAttemptAt: null }, orderBy: { createdAt: "desc" }, select: { failedAt: true } });
+      const isTestDue = last?.failedAt != null && now.getTime() - last.failedAt.getTime() >= TEST_EVERY_MS;
       if (news.length === 0 && !isNewAddress && !isTestDue) return;
       const text = news.length > 0 || isNewAddress ? buildNotice(news, isNewAddress) : testNotice();
       const notice = await tx.notice.create({ data: { kind: "OWNER", ...newNotice(now, text) } });
       for (const { key } of news) {
         const trouble = troubles.find((other) => other.key === key);
-        await tx.trouble.update({ where: { key }, data: { noticeId: notice.id, count: trouble?.count ?? null, toldOnPurpose: trouble?.isOnPurpose ?? false } });
+        await tx.trouble.update({ where: { key }, data: { noticeId: notice.id, count: trouble?.count ?? null } });
       }
     });
     return situation.dealers.size === allDealers().length;
@@ -122,7 +123,7 @@ export async function checkForTrouble({ ranNow }: { ranNow?: JobName } = {}): Pr
  * nothing bad was heard of it for an hour. `at`: when the last one was sent, or when it failed.
  */
 export async function ownerAddressCheck(now: Date): Promise<{ state: "unwritten" | "on-its-way" } | { state: "sent" | "failed"; at: Date } | null> {
-  const toOwner = { kind: "OWNER", sentTo: ownerAddressMark() } as const;
+  const toOwner = { kind: { in: OWNER_KINDS }, sentTo: ownerAddressMark() };
   const newest = { orderBy: { createdAt: "desc" } } as const;
   const failed = await prisma.notice.findFirst({ where: { ...toOwner, failedAt: { not: null } }, ...newest });
   const good = { ...toOwner, failedAt: null, problem: null, ...(failed && { createdAt: { gt: failed.createdAt } }) };
@@ -145,19 +146,17 @@ async function givenUpSince(tx: Prisma.TransactionClient, { key, since }: Troubl
   return count;
 }
 
-type News = { key: string; since: Date; kind: "new" | "worse" | "still" | Ending["how"]; short: string; what: string; todo?: string; isOnPurpose?: boolean };
+type News = { key: string; since: Date; kind: "new" | "worse" | "still" | Ending["how"]; short: string; what: string; todo?: string };
 
-/** It started, ended, is no longer wanted or got much worse since the owner's last email about it, or has gone on for a day since. */
-function kindOfNews({ isOn, toldOn, toldAt, toldCount, toldOnPurpose }: TroubleRow, trouble: Trouble | undefined, now: Date): "new" | "worse" | "still" | "ended" | null {
+/** It started, ended or got much worse since the owner's last email about it, or has gone on for a day since. */
+function kindOfNews({ isOn, toldOn, toldAt, toldCount }: TroubleRow, trouble: Trouble | undefined, now: Date): "new" | "worse" | "still" | "ended" | null {
   const sinceTold = toldAt ? now.getTime() - toldAt.getTime() : Infinity;
   if (sinceTold < PAUSE_MS) return null;
   if (isOn !== toldOn) return isOn ? "new" : "ended";
   if (!isOn) return null;
-  // Claude was turned on again, say, but with a wrong key.
-  if (toldOnPurpose && !trouble?.isOnPurpose) return "new";
   const count = trouble?.count ?? null;
   if (count !== null && toldCount !== null && count >= Math.max(MUCH_WORSE_FROM, MUCH_WORSE_TIMES * toldCount)) return "worse";
-  return sinceTold >= REMIND_EVERY_MS && !trouble?.isOnPurpose ? "still" : null;
+  return sinceTold >= REMIND_EVERY_MS ? "still" : null;
 }
 
 /** For the two jobs that don't run every minute, before their own work: without them nobody would notice that the retry job is dead. */
@@ -205,15 +204,14 @@ function buildNotice(news: News[], isNewAddress: boolean): { subject: string; te
     const items = news.filter((item) => item.kind === kind).map(itemOf);
     return items.length > 0 ? [title, ...items] : [];
   });
-  const goesOn = news.filter(({ kind }) => GOES_ON.has(kind));
-  const hasReminder = goesOn.some(({ isOnPurpose }) => !isOnPurpose);
+  const goesOn = news.some(({ kind }) => GOES_ON.has(kind));
   return {
     subject: news.length > 0 ? subjectOf(news, nameOf) : "Alerts now go to this address",
     text: [
       ...sections,
       ...(isNewAddress ? [news.length > 0 ? NEW_ADDRESS : `${NEW_ADDRESS} There is nothing to do.`] : []),
       allDealersLine(),
-      ...(goesOn.length > 0 ? [`We write again when something changes${hasReminder ? ", and once a day until then" : ""}.`] : []),
+      ...(goesOn ? ["We write again when something changes, and once a day until then."] : []),
     ].join("\n\n"),
   };
 }

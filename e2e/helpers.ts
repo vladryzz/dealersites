@@ -28,23 +28,25 @@ const MAILBOX = path.join(import.meta.dirname, "../.emails-e2e");
 
 export const emptyMailbox = () => rm(MAILBOX, { recursive: true, force: true });
 
-/** An email the app wrote for a lead, once it is there: "reply", "adf" or "alert". */
-export async function readEmail(leadId: string, step: string): Promise<string> {
+/** The email to DealerCenter that the app wrote for a lead, once it is there. */
+export async function readEmail(leadId: string, step = "adf"): Promise<string> {
   const file = path.join(MAILBOX, `lead-${leadId}-${step}.txt`);
   await expect.poll(() => readFile(file, "utf8").catch(() => ""), { message: `${step} email` }).not.toBe("");
   return readFile(file, "utf8");
 }
 
+/** The files of all emails the app wrote for a lead. */
+export const emailsOf = async (leadId: string) =>
+  (await readdir(MAILBOX).catch(() => [])).filter((name) => name.startsWith(`lead-${leadId}-`));
 /** Whether the app wrote any email for a lead. */
-export const hasEmails = async (leadId: string) =>
-  (await readdir(MAILBOX).catch(() => [])).some((name) => name.startsWith(`lead-${leadId}-`));
+export const hasEmails = async (leadId: string) => (await emailsOf(leadId)).length > 0;
 
 /** The email about held leads. */
 export async function readHeldNotice(): Promise<string> {
   return readNotice("HELD");
 }
 
-const NOTICE_FILES = { HELD: "held", REPLY_PROBLEM: "reply", ADF_PROBLEM: "dealercenter", OWNER: "owner" };
+const NOTICE_FILES = { HELD: "held", OWNER: "owner" };
 
 /**
  * The only notice of its kind since emptyMailbox(), once the app is done with it. The local server mixes up the

@@ -4,6 +4,7 @@ import { inventoryHref, type InventoryFilter } from "@/inventory/filters";
 import type { countsByType, InventorySort, PublicVehicle } from "@/inventory/query";
 import { buttonClass } from "./button";
 import { CallButton } from "./CallButton";
+import { Rise } from "./Rise";
 import { TabRow } from "./TabRow";
 import { VehicleCard } from "./VehicleCard";
 
@@ -105,11 +106,11 @@ export function InventoryGrid({
           )}
         </div>
         {vehicles.length > 0 ? (
-          <ul className="mt-6 grid gap-x-6 gap-y-9 sm:grid-cols-2 lg:mt-7 lg:grid-cols-3">
+          <ul className="car-grid mt-6 grid gap-x-6 gap-y-9 sm:grid-cols-2 lg:mt-7 lg:grid-cols-3">
             {vehicles.map((vehicle) => (
-              <li key={vehicle.id} className="min-w-0">
+              <Rise as="li" key={vehicle.id} className="min-w-0">
                 <VehicleCard vehicle={vehicle} dealer={dealer} filter={filter} />
-              </li>
+              </Rise>
             ))}
           </ul>
         ) : (

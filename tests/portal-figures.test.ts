@@ -7,7 +7,7 @@ import { prisma } from "@/db/client";
 import { getDealer } from "@/dealers";
 import { dealerOverview, leadFigures } from "@/portal/figures";
 import { importState } from "@/watch/attention";
-import { formatDuration, formatTime } from "@/portal/format";
+import { formatTime } from "@/portal/format";
 import { stepStates, type StepLead } from "@/portal/status";
 import { resetDb } from "./helpers/db";
 import { makeApplication, makeLead } from "./helpers/leads";
@@ -23,80 +23,23 @@ const { default: AdminPage } = await import("@/app/(platform)/admin/page");
 
 const NOW = new Date("2026-12-15T20:00:00Z");
 const ago = (seconds: number) => new Date(NOW.getTime() - seconds * 1000);
-const lead = (age: number, replyAfter: number | null, extra: Partial<StepLead> = {}): StepLead => ({
-  createdAt: ago(age),
-  replySentAt: replyAfter === null ? null : new Date(ago(age).getTime() + replyAfter * 1000),
-  replyStatus: replyAfter === null ? "PENDING" : "SENT",
-  replyUnclear: false,
-  adfStatus: "SENT",
-  dealerAlertStatus: "SENT",
-  adfUnclear: false,
-  alertUnclear: false,
-  replyProblem: null,
-  adfProblem: null,
-  alertProblem: null,
-  heldReason: null,
-  ...extra,
+const lead = (age: number, extra: Partial<StepLead> = {}): StepLead => ({
+  createdAt: ago(age), adfStatus: "SENT", adfUnclear: false, adfProblem: null, heldReason: null, ...extra,
 });
 
 describe("lead figures", () => {
-  test("nothing to count is no data, not 0", () => {
-    expect(leadFigures([], NOW)).toEqual({ leads: 0, heldLeads: 0, medianReplyMs: null, withinPercent: null, claudePercent: null, failedSteps: 0 });
+  test("none is 0", () => {
+    expect(leadFigures([])).toEqual({ leads: 0, heldLeads: 0, failedSteps: 0 });
   });
 
-  test("a lead without a reply in time is late, also if it never got one; a fresh one doesn't count yet", () => {
-    const leads = [
-      lead(3600, 9),
-      lead(3600, 30), // exactly in time
-      lead(3600, 30.5),
-      lead(3600, null, { replyStatus: "FAILED" }),
-      lead(3600, null, { replyStatus: "FAILED", replyUnclear: true }),
-      lead(31, null),
-      lead(29, null), // may still make it
-      lead(20, 8),
-    ];
-    // 3 of 7
-    expect(leadFigures(leads, NOW)).toEqual({ leads: 8, heldLeads: 0, medianReplyMs: 19_500, withinPercent: 42, claudePercent: null, failedSteps: 2 });
+  test("held leads are counted, and say nothing about failures", () => {
+    const held = { heldReason: "TOO_FAST", adfStatus: "FAILED" } as const;
+    expect(leadFigures([lead(3600), lead(3600, held), lead(3600, held)])).toEqual({ leads: 3, heldLeads: 2, failedSteps: 0 });
   });
 
-  test("only leads that were never answered: 0 % and no median; only fresh ones: no data", () => {
-    expect(leadFigures([lead(60, null)], NOW)).toMatchObject({ medianReplyMs: null, withinPercent: 0 });
-    expect(leadFigures([lead(5, null)], NOW)).toMatchObject({ leads: 1, medianReplyMs: null, withinPercent: null });
-  });
-
-  test("100 % only if it is all of them", () => {
-    const many = Array.from({ length: 299 }, () => lead(3600, 9));
-    expect(leadFigures(many, NOW).withinPercent).toBe(100);
-    expect(leadFigures([...many, lead(3600, 31)], NOW).withinPercent).toBe(99);
-  });
-
-  test("held leads are counted, and say nothing about replies or failures", () => {
-    const held = { heldReason: "TOO_FAST", replyStatus: "FAILED", adfStatus: "FAILED", dealerAlertStatus: "PENDING" } as const;
-    const leads = [lead(3600, 9), lead(3600, null, held), lead(3600, null, held)];
-    expect(leadFigures(leads, NOW)).toEqual({ leads: 3, heldLeads: 2, medianReplyMs: 9_000, withinPercent: 100, claudePercent: null, failedSteps: 0 });
-    expect(leadFigures(leads.slice(1), NOW)).toMatchObject({ leads: 2, heldLeads: 2, medianReplyMs: null, withinPercent: null });
-  });
-
-  test("every failed step counts", () => {
-    const failed = { replyStatus: "FAILED", adfStatus: "FAILED", dealerAlertStatus: "FAILED" } as const;
-    expect(leadFigures([lead(9000, null, failed), lead(9000, 9, { adfStatus: "FAILED" })], NOW).failedSteps).toBe(4);
-  });
-
-  test("an email that came back is a failed step, once, and answered nobody in 30 seconds", () => {
-    const back = lead(3600, 9, { replyProblem: "BOUNCED", alertProblem: "COMPLAINED" });
-    expect(leadFigures([back, lead(3600, null, { replyStatus: "FAILED", replyProblem: "BOUNCED" })], NOW)).toMatchObject({ failedSteps: 3, withinPercent: 0, medianReplyMs: null });
-    expect(leadFigures([back, lead(3600, 5)], NOW)).toMatchObject({ withinPercent: 50, medianReplyMs: 5_000 });
-    // Even a fresh one is decided: nobody will read it any more.
-    expect(leadFigures([lead(10, 2, { replyProblem: "SUPPRESSED" })], NOW).withinPercent).toBe(0);
-    // This one did arrive.
-    expect(leadFigures([lead(3600, 9, { replyProblem: "COMPLAINED" })], NOW).withinPercent).toBe(100);
-  });
-
-  test("the share that Claude wrote, rounded down, of the replies that went out", () => {
-    const by = (replySource: "AI" | "TEMPLATE", extra = {}) => lead(3600, 9, { replySource, ...extra });
-    const unsent = lead(3600, null, { replySource: "TEMPLATE" });
-    expect(leadFigures([by("AI"), by("AI"), by("TEMPLATE"), unsent, by("TEMPLATE", { heldReason: "TOO_FAST" })], NOW).claudePercent).toBe(66);
-    expect(leadFigures([lead(3600, 9), unsent], NOW).claudePercent).toBeNull();
+  test("a lead that never went out or came back is a failure, once", () => {
+    const leads = [lead(9000), lead(9000, { adfStatus: "FAILED" }), lead(9000, { adfProblem: "BOUNCED" }), lead(9000, { adfStatus: "FAILED", adfProblem: "COMPLAINED" })];
+    expect(leadFigures(leads)).toEqual({ leads: 4, heldLeads: 0, failedSteps: 3 });
   });
 });
 
@@ -167,7 +110,7 @@ describe("dealer overview", () => {
     await prisma.importRun.create({ data: { ...runs, ok: true, startedAt: good } });
     await prisma.importRun.create({ data: { ...runs, ok: false, startedAt: new Date(now.getTime() - 60 * 60 * 1000) } });
     const [ours] = await dealerOverview(now);
-    expect(ours).toMatchObject({ leads: 1, medianReplyMs: 9000, withinPercent: 100, failedSteps: 0, importState: "failed", lastGoodImport: good });
+    expect(ours).toMatchObject({ leads: 1, failedSteps: 0, importState: "failed", lastGoodImport: good });
     expect(ours.dealer.slug).toBe("aamotorpdx");
   });
 });
@@ -190,7 +133,7 @@ describe("what needs attention", () => {
 
   test("nothing, when imports work and leads are handled", async () => {
     await makeLead();
-    await makeLead({ createdAt: before(2.5 * MINUTE), replyStatus: "PENDING", replySentAt: null }); // may be the retry
+    await makeLead({ createdAt: before(2.5 * MINUTE), adfStatus: "PENDING" }); // may be the retry
     // The purge runs once a day, and one run may start later or take longer than the last.
     await makeApplication({ app: { purgeAfter: before(25.9 * HOUR) } });
     await prisma.idScanUpload.create({ data: { key: "id-scans/aamotorpdx/fresh", createdAt: before(26.9 * HOUR) } });
@@ -198,11 +141,8 @@ describe("what needs attention", () => {
     expect(await headline()).toContain("running fine");
   });
 
-  test.each([
-    ["reply", { replyStatus: "PENDING", replySentAt: null }],
-    ["DealerCenter", { adfStatus: "PENDING" }],
-    ["alert", { dealerAlertStatus: "PENDING" }],
-  ] as const)("a lead whose %s step hasn't gone out after 3 minutes, also if the retry job is dead", async (_step, pending) => {
+  test("a lead that hasn't gone out after 3 minutes, also if the retry job is dead", async () => {
+    const pending = { adfStatus: "PENDING" } as const;
     await makeLead({ createdAt: before(3.1 * MINUTE), ...pending });
     await makeLead({ createdAt: before(45 * DAY), ...pending, nextAttemptAt: before(45 * DAY) });
     await makeLead({ dealerSlug: "other", createdAt: before(DAY), ...pending });
@@ -211,11 +151,11 @@ describe("what needs attention", () => {
   });
 
   test("leads held within 24 hours; older ones only count for 30 days, and never as not finished", async () => {
-    const held = { heldReason: "TOO_FAST", replyStatus: "PENDING", replySentAt: null, adfStatus: "PENDING", dealerAlertStatus: "PENDING" } as const;
+    const held = { heldReason: "TOO_FAST", adfStatus: "PENDING" } as const;
     await makeLead({ createdAt: before(31 * DAY), ...held });
     await makeLead({ createdAt: before(24.1 * HOUR), ...held });
     await makeLead({ dealerSlug: "other", createdAt: before(HOUR), ...held });
-    expect(await ours()).toMatchObject({ leads: 1, heldLeads: 1, newHeldLeads: 0, lateLeads: 0, failedSteps: 0, withinPercent: null });
+    expect(await ours()).toMatchObject({ leads: 1, heldLeads: 1, newHeldLeads: 0, lateLeads: 0, failedSteps: 0 });
     expect(await headline()).toContain("running fine");
     await makeLead({ createdAt: before(23.9 * HOUR), ...held });
     expect(await ours()).toMatchObject({ leads: 2, heldLeads: 2, newHeldLeads: 1, lateLeads: 0, failedSteps: 0 });
@@ -223,7 +163,7 @@ describe("what needs attention", () => {
   });
 
   test("steps that failed within 24 hours; older ones only count for 30 days", async () => {
-    await makeLead({ createdAt: before(3 * DAY), replyProblem: "BOUNCED", replyFailedAt: before(24.1 * HOUR) });
+    await makeLead({ createdAt: before(3 * DAY), adfProblem: "BOUNCED", adfFailedAt: before(24.1 * HOUR) });
     expect(await ours()).toMatchObject({ failedSteps: 1, newFailedSteps: 0 });
     expect(await headline()).toContain("running fine");
     // A late report about an old email.
@@ -270,77 +210,41 @@ describe("what the owner's page says it counts", () => {
   });
 });
 
-describe("step states", () => {
-  const states = (of: StepLead) => stepStates(of, NOW).map(({ tone, label }) => [tone, label]);
-  test("what went well is quiet, with the reply time as its label", () => {
-    expect(states(lead(3600, 8.2))).toEqual([["done", "9 s"], ["done", "Sent"], ["done", "Sent"]]);
+describe("what the portal says about a lead", () => {
+  const state = (age: number, extra?: Partial<StepLead>) => {
+    const states = stepStates(lead(age, extra), NOW);
+    expect(states.map(({ name }) => name)).toEqual(["Lead to DealerCenter"]);
+    return states[0];
+  };
+  test("what went well is quiet", () => {
+    expect(state(3600)).toMatchObject({ tone: "done", label: "Sent" });
   });
-  test("a failed step is never called anything milder", () => {
-    const failed = { replyStatus: "FAILED", adfStatus: "FAILED", dealerAlertStatus: "FAILED" } as const;
-    expect(states(lead(9000, null, failed))).toEqual([["failed", "Not sent"], ["failed", "Not sent"], ["failed", "Not sent"]]);
+  test("a new one is in progress, an older one late", () => {
+    expect(state(5, { adfStatus: "PENDING" })).toMatchObject({ tone: "waiting", label: "Sending" });
+    expect(state(300, { adfStatus: "PENDING" })).toMatchObject({ tone: "late", label: "Trying again" });
   });
-  test("an unconfirmed reply says that the shopper may have it", () => {
-    const [tried] = stepStates(lead(9000, null, { replyStatus: "FAILED", replyUnclear: true }), NOW);
-    expect(tried).toMatchObject({ tone: "failed", label: "May not have arrived", detail: expect.stringMatching(/may not have received.*email them yourself/) });
-    const [trying] = stepStates(lead(90, null, { replyUnclear: true }), NOW);
-    expect(trying).toMatchObject({ tone: "late", label: "May not have arrived", detail: expect.stringContaining("may not have received") });
+  test("one that failed says to enter it by hand, and is never called anything milder", () => {
+    expect(state(9000, { adfStatus: "FAILED" })).toMatchObject({ tone: "failed", label: "Not sent", detail: expect.stringMatching(/enter it there yourself/) });
   });
-  test("in the list it asks to be looked at", () => {
-    const [reply] = stepStates(lead(9000, null, { replyStatus: "FAILED", replyUnclear: true }), NOW);
-    expect(reply.short).toBe("Check this");
+  test("one that may have arrived isn't called unsent", () => {
+    expect(state(9000, { adfStatus: "FAILED", adfUnclear: true })).toMatchObject({
+      tone: "failed", label: "May not have arrived", short: "Check this", detail: expect.stringMatching(/Check there, and enter it yourself/),
+    });
   });
-  test("an email that may have arrived isn't called unsent, and every failure says what to do", () => {
-    const failed = { replyStatus: "FAILED", adfStatus: "FAILED", dealerAlertStatus: "FAILED" } as const;
-    const [, crm, alert] = stepStates(lead(9000, null, { ...failed, adfUnclear: true, alertUnclear: true }), NOW);
-    expect([crm.label, alert.label]).toEqual(["May not have arrived", "May not have arrived"]);
-    expect(crm.detail).toMatch(/Check there, and enter it yourself/);
-    const [reply, unsent] = stepStates(lead(9000, null, failed), NOW);
-    expect(reply.detail).toMatch(/email or call/);
-    expect(unsent.detail).toMatch(/enter it there yourself/);
+  test.each(["BOUNCED", "BOUNCED_OTHER", "FAILED", "SUPPRESSED"] as const)("one that was sent and %s didn't arrive, whatever else the row says", (adfProblem) => {
+    for (const adfStatus of ["SENT", "PENDING"] as const) {
+      expect(state(9000, { adfProblem, adfStatus, adfUnclear: true })).toMatchObject({ tone: "failed", label: "Didn't arrive", detail: expect.stringMatching(/enter it there yourself/) });
+    }
   });
-  test.each(["BOUNCED", "FAILED", "SUPPRESSED"] as const)("an email that was sent and %s didn't arrive, whatever else the row says", (problem) => {
-    const back = lead(9000, 8.2, { replyProblem: problem, adfProblem: problem, alertProblem: problem });
-    expect(states(back)).toEqual([["failed", "Didn't arrive"], ["failed", "Didn't arrive"], ["failed", "Didn't arrive"]]);
-    expect(states({ ...back, replyStatus: "PENDING", replySentAt: null, replyUnclear: true })[0]).toEqual(["failed", "Didn't arrive"]);
-    expect(stepStates(back, NOW)[1].detail).toMatch(/enter it there yourself/);
-    expect(stepStates(back, NOW)[2].detail).toMatch(/alert address/);
+  test("one marked as spam isn't called lost", () => {
+    expect(state(9000, { adfProblem: "COMPLAINED" })).toMatchObject({ tone: "failed", label: "Marked as spam" });
   });
-  test("a reply that didn't arrive says to call, only if there is a number", () => {
-    const back = lead(9000, 9, { replyProblem: "BOUNCED" });
-    expect(stepStates({ ...back, phone: "503-555-0147" }, NOW)[0].detail).toMatch(/Please call them instead/);
-    expect(stepStates({ ...back, phone: null }, NOW)[0].detail).not.toMatch(/call/i);
-  });
-  test("an alert that came back: whoever runs the website should hear of it, and with several addresses it may be only one", () => {
-    const back = lead(9000, 9, { alertProblem: "BOUNCED" });
-    const detail = (addresses?: number) => stepStates(back, NOW, addresses)[2].detail;
-    expect(detail()).toMatch(/company that runs this website/);
-    expect(detail()).not.toMatch(/at least one/);
-    expect(detail(2)).toMatch(/at least one address/);
-    // Nothing is blocked after these.
-    for (const alertProblem of ["BOUNCED_OTHER", "FAILED"] as const) expect(stepStates({ ...back, alertProblem }, NOW)[2].detail).not.toMatch(/unblock/);
-  });
-  test("a reply marked as spam isn't called lost", () => {
-    const spam = stepStates(lead(9000, 9, { replyProblem: "COMPLAINED" }), NOW)[0];
-    expect(spam).toMatchObject({ tone: "failed", label: "Marked as spam", detail: expect.stringMatching(/don't email them again/i) });
-  });
-  test("a held lead is called held, never late or failed", () => {
-    expect(states(lead(9000, null, { heldReason: "TOO_FAST", adfStatus: "PENDING", dealerAlertStatus: "PENDING" }))).toEqual([
-      ["held", "Held"], ["none", "Not sent"], ["none", "Not sent"],
-    ]);
-  });
-  test("a new lead is in progress, an older one late", () => {
-    expect(states(lead(5, null, { replyUnclear: true, adfStatus: "PENDING", dealerAlertStatus: "PENDING" }))).toEqual([
-      ["waiting", "Sending"], ["waiting", "Sending"], ["waiting", "Sending"],
-    ]);
-    expect(states(lead(300, null, { adfStatus: "PENDING" })).slice(0, 2)).toEqual([["late", "Not sent yet"], ["late", "Trying again"]]);
+  test("a held one is called held, never late or failed", () => {
+    expect(state(9000, { heldReason: "TOO_FAST", adfStatus: "PENDING" })).toMatchObject({ tone: "held", label: "Held" });
   });
 });
 
 describe("formats", () => {
-  test("durations round up, so 30.2 seconds never looks like in time", () => {
-    const shown = [0, 8_200, 30_000, 30_200, 119_000, 121_000, 3 * 3600_000, 50 * 3600_000].map(formatDuration);
-    expect(shown).toEqual(["0 s", "9 s", "30 s", "31 s", "119 s", "2 min", "3 h", "2 days"]);
-  });
   test("times are the dealership's, whatever the server's zone", () => {
     const zone = "America/Los_Angeles";
     const now = new Date("2026-12-15T20:00:00Z");

@@ -33,6 +33,13 @@ export function useLeaveWarning(active: boolean): void {
       location.assign(url);
     };
 
+    // The search in the header is a form, not a link.
+    const onSubmit = (event: SubmitEvent) => {
+      if (!(event.target as Element).matches('[role="search"]')) return;
+      if (active && !window.confirm(QUESTION)) event.preventDefault();
+      else hasAgreed.current = active;
+    };
+
     // The Back button first returns to this same page, from an entry made for that. Once there is
     // nothing left to lose, it goes one further by itself.
     const pushGuard = () => {
@@ -48,6 +55,7 @@ export function useLeaveWarning(active: boolean): void {
     };
     window.addEventListener("popstate", onPopState);
     document.addEventListener("click", onClick, true);
+    document.addEventListener("submit", onSubmit, true);
 
     if (active) {
       if (history.state?.[MARK]) guardedHash.current ??= location.hash;
@@ -58,6 +66,7 @@ export function useLeaveWarning(active: boolean): void {
       window.removeEventListener("popstate", onPopState);
       window.removeEventListener("beforeunload", onBeforeUnload);
       document.removeEventListener("click", onClick, true);
+      document.removeEventListener("submit", onSubmit, true);
     };
   }, [active]);
 }

@@ -2,7 +2,7 @@ import { defineConfig } from "@playwright/test";
 import { resolveTestDatabaseUrl } from "./tests/helpers/guard.ts";
 
 const PORT = 3100;
-/** The same build once more, with a sample video at the top of the home page. The specs answer for its address. */
+/** The same build once more, with a sample video at the top of the home page, and sample numbers and reviews. The specs answer for its address. */
 const VIDEO_PORT = 3101;
 
 // Only for the e2e run. The specs need them too, to read what was saved and to make old forms.
@@ -25,12 +25,10 @@ const APP_ENV = {
   DATABASE_URL,
   E2E_BUILD: "1",
   ALLOW_PLACEHOLDER_CONFIG: "1",
-  // Emails go to files in .emails-e2e, and neither Claude nor the email provider is ever called,
-  // whatever keys .env holds.
+  // Emails go to files in .emails-e2e, and the email provider is never called, whatever key .env holds.
   EMAIL_TRANSPORT: "file",
   PLACEHOLDER_EMAIL: "dealer@example.com",
   PLATFORM_SENDING_DOMAIN: "platform.example.com",
-  AI_REPLIES: "off",
   // ID scans go to .id-scans-e2e, encrypted with a key that protects nothing.
   PII_ENCRYPTION_KEY,
   ID_SCAN_STORAGE: "file",
@@ -39,7 +37,6 @@ const APP_ENV = {
   // Nobody calls the webhook but the specs, and the owner's emails go to files as well.
   RESEND_WEBHOOK_SECRET,
   OWNER_ALERT_EMAIL,
-  ANTHROPIC_API_KEY: "",
   RESEND_API_KEY: "",
 };
 
@@ -67,7 +64,7 @@ export default defineConfig({
     {
       // Playwright starts it once the first one answers, so the build is there.
       command: `pnpm exec next start -p ${VIDEO_PORT}`,
-      env: { ...APP_ENV, SAMPLE_HERO_VIDEO: "https://video.example.com/sample.webm https://video.example.com/sample.mp4", SAMPLE_HERO_STILL: "https://video.example.com/still.svg" },
+      env: { ...APP_ENV, SAMPLE_HERO_VIDEO: "https://video.example.com/sample.webm https://video.example.com/sample.mp4", SAMPLE_HERO_STILL: "https://video.example.com/still.svg", SAMPLE_PROOF: "1" },
       port: VIDEO_PORT,
       reuseExistingServer: false,
     },

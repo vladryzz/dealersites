@@ -1,12 +1,12 @@
 import { expect, test, type Page } from "@playwright/test";
 import { prisma } from "@/db/client";
 import {
-  byVin, collectErrors, comeBack, emptyMailbox, hasEmails, makeOld, ownerHadAnEmail, readEmail, readHeldNotice, seedInventory, typeLikePeople,
+  byVin, collectErrors, comeBack, emailsOf, emptyMailbox, hasEmails, makeOld, ownerHadAnEmail, readEmail, readHeldNotice, seedInventory, typeLikePeople,
 } from "./helpers";
 
 const CAR = "/cars/2020-honda-civic-000001";
 const PHONE = "(503) 386-2867";
-const CONFIRMATION = "Thanks, Testy. We're sending a reply to testy@example.com.";
+const CONFIRMATION = "Thanks, Testy. We have your message.";
 
 const main = (page: Page) => page.locator("main");
 const field = (page: Page, label: string) => main(page).getByRole("textbox", { name: label });
@@ -59,7 +59,7 @@ test("a question about a car is saved and confirmed", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
-test("a question about a car sends the reply, the ADF and the dealer's alert", async ({ page }) => {
+test("a question about a car sends one email, to DealerCenter", async ({ page }) => {
   await page.goto(CAR);
   await fillContact(page);
   await field(page, "Phone").fill("503-555-0100");
@@ -68,27 +68,12 @@ test("a question about a car sends the reply, the ADF and the dealer's alert", a
   await expect(confirmation(page)).toBeVisible();
   const { id } = await prisma.lead.findFirstOrThrow();
 
-  const reply = await readEmail(id, "reply");
-  expect(reply).toContain(
-    "From: A&A MOTOR PDX <sales@platform.example.com>\nTo: testy@example.com\nReply-To: dealer@example.com\n" +
-      "Subject: About the 2020 Honda Civic",
-  );
-  expect(reply).toContain("This is A&A MOTOR PDX, writing back about the 2020 Honda Civic");
+  const adf = await readEmail(id);
+  expect(adf).toContain("From: A&A MOTOR PDX <sales@platform.example.com>\nTo: dealer@example.com\n");
+  for (const part of ["<vin>TSTSAMPLE00000001</vin>", "<email>testy@example.com</email>", "Can I see it on Saturday?"]) expect(adf).toContain(part);
 
-  const adf = await readEmail(id, "adf");
-  expect(adf).toContain("<vin>TSTSAMPLE00000001</vin>");
-  expect(adf).toContain("<email>testy@example.com</email>");
-
-  const alert = await readEmail(id, "alert");
-  expect(alert).toContain("To: dealer@example.com\nReply-To: testy@example.com\nSubject: New lead (Car question): Testy McSample — 2020 Honda Civic");
-  expect(alert).toContain("> Can I see it on Saturday?");
-  expect(alert).not.toContain("NOT ANSWERED");
-
-  await expect
-    .poll(() => prisma.lead.findUnique({ where: { id } }))
-    .toMatchObject({ replyStatus: "SENT", replySource: "TEMPLATE", adfStatus: "SENT", dealerAlertStatus: "SENT", lastError: null, nextAttemptAt: null });
-  const { createdAt, replySentAt } = await prisma.lead.findUniqueOrThrow({ where: { id } });
-  expect(replySentAt!.getTime() - createdAt.getTime()).toBeLessThan(30_000);
+  await expect.poll(() => prisma.lead.findUnique({ where: { id } })).toMatchObject({ adfStatus: "SENT", lastError: null, nextAttemptAt: null });
+  expect(await emailsOf(id)).toEqual([`lead-${id}-adf.txt`]);
 });
 
 test("errors appear at their fields, keep what was typed and move focus to the first", async ({ page }) => {
@@ -209,7 +194,7 @@ test.describe("when a lead is saved but the answer is lost", () => {
 
   test("sending the same again confirms that lead", async ({ page }) => {
     await submit(page, "Check availability").click();
-    await expect(main(page).getByText("We're sending a reply to tesyt@example.com.")).toBeVisible();
+    await expect(main(page).getByText(CONFIRMATION)).toBeVisible();
     expect(await prisma.lead.count()).toBe(1);
   });
 
@@ -294,11 +279,11 @@ test("people cannot reach the honeypot", async ({ page }) => {
   expect(visited).not.toContain("website");
 });
 
-/** What every held form answers. It must not speak of an email. */
+/** What every held form answers. It must not promise that somebody will write. */
 async function expectHeld(page: Page, text = "Thanks, Testy. We have your message.") {
   await expect(main(page).getByText(text)).toBeVisible();
   await expect(main(page).getByText("For a quick answer, call us at").getByRole("link", { name: PHONE })).toHaveAttribute("href", "tel:+15033862867");
-  await expect(main(page)).not.toContainText(/sending a reply|testy@example\.com/);
+  await expect(main(page)).not.toContainText(/Someone from the dealership will get back to you|testy@example\.com/);
 }
 const tokensSent = (page: Page) => {
   const tokens: string[] = [];
@@ -327,8 +312,8 @@ for (const [url, button] of [[CAR, "Check availability"], ["/contact", "Send mes
     expect(await job.json()).toEqual({ leads: 0, notices: 1, visitorKeys: 0 });
     expect(await hasEmails(id)).toBe(false);
     const notice = await readHeldNotice();
-    expect(notice).toContain("To: dealer@example.com\nSubject: 1 lead held on your website");
-    expect(notice).toContain("https://app.platform.example.com/portal");
+    expect(notice).toContain("To: owner@example.com\nSubject: A&A MOTOR PDX: 1 lead held");
+    expect(notice).toContain("https://app.platform.example.com/admin/dealers/aamotorpdx");
     expect(notice).not.toMatch(/testy|McSample|spam\.example/i);
   });
 }
@@ -425,7 +410,7 @@ test("a refused form says so with the whole phone number on one line", async ({ 
 
 test("only the dealer's public details reach the browser", async ({ request }) => {
   for (const url of [CAR, "/contact", "/sell"]) {
-    expect(await (await request.get(url)).text(), url).not.toMatch(/TODO_FROM_OWNER|notifyEmails|leadEmail/);
+    expect(await (await request.get(url)).text(), url).not.toMatch(/TODO_FROM_OWNER|leadEmail/);
   }
 });
 
@@ -472,7 +457,7 @@ test.describe("without JavaScript", () => {
     await page.goto(CAR);
     await fillContact(page, "tesyt@example.com");
     await submit(page, "Check availability").click();
-    await expect(main(page).getByText("We're sending a reply to tesyt@example.com.")).toBeVisible();
+    await expect(main(page).getByText(CONFIRMATION)).toBeVisible();
     await page.goBack();
     await fillContact(page);
     await submit(page, "Check availability").click();

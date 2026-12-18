@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test } from "vitest";
 import { prisma } from "@/db/client";
-import { countsByType, getVehicle, listVehicles, similarVehicles, vehicleSlug } from "@/inventory/query";
+import { countsByType, getVehicle, listVehicles, vehicleSlug } from "@/inventory/query";
 import type { Prisma } from "@/generated/prisma/client";
 import { resetDb } from "./helpers/db";
 
@@ -188,41 +188,5 @@ describe("getVehicle", () => {
     expect(second.slug).toBe("2020-honda-civic-vinbbbbbbbb000001");
     expect((await getVehicle(SLUG, first.slug))?.vin).toBe(first.vin);
     expect((await getVehicle(SLUG, second.slug))?.vin).toBe(second.vin);
-  });
-});
-
-describe("similarVehicles", () => {
-  test("returns the 3 listed cars of the same type nearest in price, nearest first", async () => {
-    const asked = await add("ASKED", { price: 10000 });
-    await add("FAR", { price: 30000 });
-    await add("NEAR", { price: 10500 });
-    await add("CHEAPER", { price: 8000 });
-    await add("THIRD", { price: 13000 });
-    expect(vinsOf(await similarVehicles(asked))).toEqual(["NEAR", "CHEAPER", "THIRD"]);
-  });
-
-  test("leaves out other types, sold cars, other dealers and the car itself", async () => {
-    const asked = await add("ASKED", sold(1));
-    await add("TRUCK", { bodyType: "TRUCK" });
-    await add("SOLD", sold(1));
-    await add("THEIRS", { dealerSlug: "other" });
-    expect(await similarVehicles(asked)).toEqual([]);
-    const listed = await add("LISTED");
-    expect(await similarVehicles(listed)).toEqual([]);
-    expect(vinsOf(await similarVehicles(asked))).toEqual(["LISTED"]);
-  });
-
-  test("a car without a price comes last", async () => {
-    const asked = await add("ASKED", { price: 1000 });
-    await add("CALL", { price: 0 });
-    await add("FAR", { price: 90000 });
-    expect(vinsOf(await similarVehicles(asked))).toEqual(["FAR", "CALL"]);
-  });
-
-  test("when the car itself has no price, the newest come first", async () => {
-    const asked = await add("ASKED", { price: 0 });
-    await add("OLD", { price: 100, firstSeenAt: daysAgo(9) });
-    await add("NEW", { price: 90000, firstSeenAt: daysAgo(1) });
-    expect(vinsOf(await similarVehicles(asked))).toEqual(["NEW", "OLD"]);
   });
 });

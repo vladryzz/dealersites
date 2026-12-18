@@ -2,6 +2,7 @@ import { siteUrl } from "@/dealers/format";
 import type { DealerConfig } from "@/dealers/schema";
 import type { Lead, Vehicle } from "@/generated/prisma/client";
 import { messageForDealer, tradeDetails } from "./details";
+import { platformUrl } from "./platform-url";
 
 // ADF 1.0, the format dealership systems read leads in. The order of the elements is fixed by its
 // document type definition: https://adfxml.info/adf_spec.pdf
@@ -58,6 +59,12 @@ const REQUEST: Record<Lead["type"], string> = {
   FINANCE: "Credit application received.",
 };
 
+/** The rest of an application never goes into an email. This is how the dealer's people get to it. */
+function whereTheApplicationIs(lead: Lead): string {
+  const address = platformUrl(`/portal/leads/${lead.id}`);
+  return address ? `Open the whole application here, with your login: ${address}` : "Open the whole application in the website's dealer portal.";
+}
+
 /**
  * The lead as ADF. Without a vehicle there is no vehicle element, although the standard asks for one:
  * an invented car would be worse.
@@ -67,6 +74,7 @@ export function buildAdf(lead: Lead, vehicle: Vehicle | null, dealer: DealerConf
   // The message comes last, so that nothing in it can pass for one of our own lines.
   const comments = [
     REQUEST[lead.type],
+    lead.type === "FINANCE" && whereTheApplicationIs(lead),
     !tradeDetails(lead) && vehicle?.status === "SOLD" && "This car is marked as sold.",
     `Agreed to texts: ${lead.smsConsent ? "yes" : "no"}`,
     message && `The shopper wrote:\n${message}`,

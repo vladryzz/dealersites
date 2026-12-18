@@ -1,6 +1,6 @@
-// Every number that decides whether a form is sent on, held or refused. Every form triggers an email to
-// the address typed into it, so without limits a script could write to strangers in the dealer's name.
-// A held lead is saved and shown to the dealer, but nothing is sent for it.
+// Every number that decides whether a form is sent on, held or refused. Every form becomes a lead
+// in DealerCenter, which may write to the address typed into it, so without limits a script could have strangers written
+// to in the dealer's name. A held lead is saved and shown to the dealer, but nothing is sent for it.
 
 const HOUR_MS = 60 * 60 * 1000;
 
@@ -11,8 +11,8 @@ export const LEAD_LIMITS = {
   /** One visitor's address, or a /64 of IPv6. All its leads count. */
   visitor: { withinMs: HOUR_MS, heldFrom: 11, refusedFrom: 31 },
   /**
-   * The whole dealer. `heldFrom` counts only leads that weren't held, so it limits the replies that go
-   * out, and spam can't get real leads held. `refusedFrom` counts all leads, and refuses only a form that
+   * The whole dealer. `heldFrom` counts only leads that weren't held, so it limits what goes to
+   * DealerCenter, and spam can't get real leads held. `refusedFrom` counts all leads, and refuses only a form that
    * would be held anyway.
    */
   dealerHour: { withinMs: HOUR_MS, heldFrom: 41, refusedFrom: 501 },

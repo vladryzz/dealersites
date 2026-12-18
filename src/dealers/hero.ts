@@ -1,5 +1,6 @@
 import { vehicleTitle } from "@/inventory/format";
 import type { PublicVehicle } from "@/inventory/query";
+import { mayShowSamples } from "./samples";
 import type { DealerConfig } from "./schema";
 
 export type VideoSource = { src: string; type?: string };
@@ -18,11 +19,11 @@ const source = (src: string): VideoSource => {
 
 /**
  * For the owner's test copy only: an address in SAMPLE_HERO_VIDEO stands in for a video the dealer hasn't
- * sent yet (or several with spaces between them: the same video in other formats). Never in production, apart from the e2e run, which is a production build on our own computer.
+ * sent yet (or several with spaces between them: the same video in other formats).
  */
 function sampleVideo(): HeroMedia | null {
-  const { NODE_ENV, E2E_BUILD, VERCEL, SAMPLE_HERO_VIDEO, SAMPLE_HERO_STILL, SAMPLE_HERO_CREDIT } = process.env;
-  if (VERCEL || (NODE_ENV === "production" && E2E_BUILD !== "1") || !SAMPLE_HERO_VIDEO) return null;
+  const { SAMPLE_HERO_VIDEO, SAMPLE_HERO_STILL, SAMPLE_HERO_CREDIT } = process.env;
+  if (!SAMPLE_HERO_VIDEO || !mayShowSamples()) return null;
   return {
     video: SAMPLE_HERO_VIDEO.trim().split(/\s+/).map(source),
     credit: SAMPLE_HERO_CREDIT || "Sample video, not the dealer's own",

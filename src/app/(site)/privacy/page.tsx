@@ -60,26 +60,21 @@ export default async function PrivacyPage() {
                 <li>the company that hosts this website</li>
                 <li>the company that runs its database</li>
                 <li>the company that stores the photos or PDFs of IDs, which are encrypted before they get there</li>
-                <li>the company that delivers our emails: the reply to you, and your request to the dealership and DealerCenter</li>
-                <li>Anthropic, whose AI service Claude helps with our first reply</li>
+                <li>the company that delivers your request to DealerCenter by email</li>
               </ul>
             </>
           ),
         },
         {
-          heading: "Our first reply is automated",
+          heading: "Who answers you",
           body: (
             <>
               <p>
-                It comes by email and is written with the help of an AI service, Anthropic&apos;s Claude. We send that
-                service only your first name, your message, which form you sent, and either the car you asked about, with
-                details such as its price, mileage, drivetrain, transmission, fuel and color, or the year, make, model and
-                mileage of the car you are selling. The company that delivers our emails tells us if the reply
-                didn&apos;t arrive or was marked as spam, and we store that with your form.
+                This website sends your request to the dealership&apos;s DealerCenter system. The dealership answers you from
+                there, and DealerCenter may send its first answer automatically.
               </p>
               <p>
-                If a form looks like spam, or very many arrive at once, we store it for the dealership to look at and send
-                no automated reply.
+                If a form looks like spam, or very many arrive at once, we only store it for the dealership to look at.
               </p>
             </>
           ),
@@ -108,9 +103,8 @@ export default async function PrivacyPage() {
               </p>
               <p>
                 If you choose one of our cars for your application, we store that choice with your request, like your name
-                and not encrypted. Our emails and DealerCenter get only your name, email address and phone number, the
-                car you chose, if any, and the fact that you applied. The AI service gets only your first name and that
-                fact, not the car.{" "}
+                and not encrypted. DealerCenter gets only your name, email address and phone number, the car you chose, if
+                any, and the fact that you applied, with a link that opens only after the sign-in described above.{" "}
                 {/* LAWYER: what the dealership does with an application, and on what ground. */}
                 The dealership uses your application to check your credit and verify your employment with its lenders, as
                 you authorize on the form.
@@ -138,7 +132,7 @@ export default async function PrivacyPage() {
                 be deleted.
               </p>
               <p>
-                What the dealership has in its own emails, in DealerCenter or on paper is not covered by these limits.
+                What the dealership has in DealerCenter, in its own emails or on paper is not covered by these limits.
               </p>
             </>
           ),

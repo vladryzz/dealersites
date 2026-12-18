@@ -23,7 +23,7 @@ export function LeadList({ leads, older, isFirstPage, dealer, path }: {
         <p className="mt-4 text-lg font-semibold tracking-tight">{isFirstPage ? "No leads yet" : "No older leads"}</p>
         {isFirstPage && (
           <>
-            <p className="mt-1 max-w-md text-ink-2">When someone sends a form on the website, it shows up here and you get an email.</p>
+            <p className="mt-1 max-w-md text-ink-2">When someone sends a form on the website, it goes to DealerCenter and shows up here too.</p>
             <a href={siteUrl(dealer)} className={`${buttonClass("quiet")} mt-5`}>
               Open the website
             </a>

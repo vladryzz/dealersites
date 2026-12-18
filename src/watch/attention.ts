@@ -87,30 +87,6 @@ async function failuresOf(step: StepName, dealerSlug: string, now: Date) {
   return { count: failed.length, since: failed[0]?.[failedAt] ?? null, worksAgain: await worksAgain(step, dealerSlug, null, now) };
 }
 
-/** How many of a dealer's latest replies say whether Claude writes them. */
-const LATEST_REPLIES = 5;
-
-/**
- * The replies that were sent from the dealer's template, which means that Claude failed or is turned off. The
- * shoppers got an answer all the same, so nothing else would show it.
- */
-async function templatesOf(dealerSlug: string, now: Date) {
-  const replies = await prisma.lead.findMany({
-    where: { dealerSlug, ...NOT_HELD, replySentAt: { not: null }, replySource: { not: null } },
-    orderBy: { replySentAt: "desc" },
-    take: 500,
-    select: { replySentAt: true, replySource: true, replyReason: true },
-  });
-  const count = (group: typeof replies) => {
-    const templates = group.filter(({ replySource }) => replySource === "TEMPLATE");
-    return { replies: group.length, templates: templates.length, since: templates.at(-1)?.replySentAt ?? null, reasons: templates.map(({ replyReason }) => replyReason) };
-  };
-  return {
-    latest: count(replies.slice(0, LATEST_REPLIES)),
-    ofDay: count(replies.filter(({ replySentAt }) => replySentAt!.getTime() >= now.getTime() - DAY_MS)),
-  };
-}
-
 /** How one dealer is doing right now. */
 export async function attentionOf({ slug: dealerSlug }: DealerConfig, now: Date) {
   const dayAgo = new Date(now.getTime() - DAY_MS);
@@ -122,23 +98,12 @@ export async function attentionOf({ slug: dealerSlug }: DealerConfig, now: Date)
       dealerSlug,
       ...NOT_HELD,
       createdAt: { lt: new Date(now.getTime() - LATE_MS) },
-      OR: [{ replyStatus: "PENDING" }, { adfStatus: "PENDING" }, { dealerAlertStatus: "PENDING" }],
+      adfStatus: "PENDING",
     },
     _count: true,
     _min: { createdAt: true },
   });
-  const newFailures = {
-    reply: await failuresOf("reply", dealerSlug, now),
-    adf: await failuresOf("adf", dealerSlug, now),
-    alert: await failuresOf("alert", dealerSlug, now),
-  };
-  // What the owner was told about, or is about to be.
-  const known = await prisma.trouble.findMany({
-    where: { key: { in: [`${dealerSlug}:reply`, `${dealerSlug}:template`] }, OR: [{ isOn: true }, { toldOn: true }] },
-    select: { key: true },
-  });
-  const isKnown = (kind: string) => known.some(({ key }) => key === `${dealerSlug}:${kind}`);
-
+  const newFailures = { adf: await failuresOf("adf", dealerSlug, now) };
   const refusals = await prisma.refusedForms.findMany({ where: { dealerSlug, startsAt: { gt: dayAgo } }, select: { startsAt: true, forms: true } });
   // Counted by ten minutes, so this is the last 50 to 60.
   const recentRefusals = refusals.filter(({ startsAt }) => startsAt.getTime() > now.getTime() - HOUR_MS);
@@ -152,9 +117,7 @@ export async function attentionOf({ slug: dealerSlug }: DealerConfig, now: Date)
     lateLeads: late._count,
     lateSince: late._min.createdAt,
     newFailures,
-    isReplyTroubleKnown: isKnown("reply"),
-    templates: { ...(await templatesOf(dealerSlug, now)), isTroubleKnown: isKnown("template") },
-    newFailedSteps: newFailures.reply.count + newFailures.adf.count + newFailures.alert.count,
+    newFailedSteps: newFailures.adf.count,
     refusedForms: sum(refusals),
     manyRefusals: sum(recentRefusals) >= MANY_REFUSALS
       ? { count: sum(recentRefusals), since: new Date(Math.min(...recentRefusals.map(({ startsAt }) => startsAt.getTime()))) }

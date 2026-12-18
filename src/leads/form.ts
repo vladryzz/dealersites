@@ -14,7 +14,7 @@ export type LeadFormState =
       /** The form's token if it is still good. One from the new page would make a quick correction look like a program's. */
       formToken?: string;
     }
-  | { status: "sent"; firstName: string; email: string }
+  | { status: "sent"; firstName: string }
   /** Saved, but no reply will follow by itself. */
   | { status: "held"; firstName: string };
 

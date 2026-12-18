@@ -12,7 +12,7 @@ export async function generateMetadata(): Promise<Metadata> {
   const dealer = await currentDealer();
   return {
     title: "Texting terms",
-    description: `${dealer.name} doesn't offer texts. How we reply instead.`,
+    description: `${dealer.name} doesn't offer texts. What we do with your phone number.`,
     alternates: { canonical: "/texting-terms" },
   };
 }
@@ -28,8 +28,8 @@ export default async function TextingTermsPage() {
           heading: "What that means",
           body: (
             <p>
-              This website doesn&apos;t send texts, and no form here asks you to agree to any. Our first reply comes by
-              email. If you give us your phone number, the dealership can use it to call you about your request.
+              This website doesn&apos;t send texts, and no form here asks you to agree to any. If you
+              give us your phone number, the dealership can use it to call you about your request.
             </p>
           ),
         },

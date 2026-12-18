@@ -61,12 +61,12 @@ test.beforeEach(async () => {
 test.afterEach(() => rm(SCANS, { recursive: true, force: true }));
 test.afterAll(() => prisma.$disconnect());
 
-test("dealer logs in and sees their lead with reply time", async ({ page }) => {
+test("dealer logs in and sees their lead", async ({ page }) => {
   const errors = collectErrors(page);
-  const lead = await makeLead({ firstName: "Marisol", lastName: "Trentham", phone: "503-555-0147", message: "Is it still there?", replySubject: "About your message", replyText: "Hi Marisol," });
+  const lead = await makeLead({ firstName: "Marisol", lastName: "Trentham", phone: "503-555-0147", message: "Is it still there?" });
   await makeLead({ dealerSlug: "other", firstName: "Somebody", lastName: "Else" });
 
-  // The link in the alert email: first the login, then the lead.
+  // The link in the email to DealerCenter: first the login, then the lead.
   await page.goto(`${APP}/portal/leads/${lead.id}`);
   await expect(page).toHaveURL(`${APP}/login?next=%2Fportal%2Fleads%2F${lead.id}`);
   await fillLogin(page, DEALER, "not-the-password");
@@ -80,11 +80,11 @@ test("dealer logs in and sees their lead with reply time", async ({ page }) => {
   await expect(page.getByRole("link", { name: "Email Marisol" })).toHaveAttribute("href", "mailto:testy@example.com");
   await expect(page.getByText("testy@example.com")).toBeVisible();
   await expect(page.getByText("Is it still there?")).toBeVisible();
-  await expect(page.getByText("Hi Marisol,")).toBeVisible();
+  await expect(page.getByRole("listitem").filter({ hasText: "Lead to DealerCenter" })).toContainText("Sent");
 
   await page.getByRole("main").getByRole("link", { name: "Leads" }).click();
   const row = page.getByRole("row", { name: /Marisol Trentham/ });
-  await expect(row).toContainText("9 s");
+  await expect(row).toContainText("Sent");
   await expect(page.getByText("Somebody Else")).toHaveCount(0);
   await row.click();
   await expect(page).toHaveURL(`${APP}/portal/leads/${lead.id}`);
@@ -363,16 +363,16 @@ test("public pages don't exist on the platform host, nor private ones on a deale
 
 test("the owner sees what needs attention, and every lead", async ({ page }) => {
   await makeLead({ adfStatus: "FAILED" });
-  await makeLead({ replyStatus: "FAILED", replySentAt: null, firstName: "Waiting", lastName: "Shopper", adfStatus: "FAILED", replyFailedAt: new Date(), adfFailedAt: new Date() });
+  await makeLead({ firstName: "Waiting", lastName: "Shopper", adfStatus: "FAILED", adfFailedAt: new Date() });
   await signIn(page, OWNER);
   await expect(page.getByRole("heading", { level: 1, name: "1 dealer needs attention" })).toBeVisible();
   const row = page.getByRole("row", { name: /A&A MOTOR PDX/ });
-  await expect(row).toContainText("50%");
+  await expect(row).toContainText("2, 1 in last 24 h");
   await expect(row).toContainText("Never ran");
   await row.click();
   await expect(page.getByText("No import has run yet.")).toBeVisible();
   await page.getByRole("link", { name: "Waiting Shopper" }).click();
-  await expect(page.getByText("The shopper got no reply from us. Please email or call them yourself.")).toBeVisible();
+  await expect(page.getByText("DealerCenter didn't get this lead. Please enter it there yourself.")).toBeVisible();
 });
 
 /** What Resend sends when an email came back. */
@@ -382,20 +382,13 @@ async function reportBounce(request: APIRequestContext, emailId: string, host = 
   return (await request.post(`${host}/api/webhooks/resend`, { data: await sent.text(), headers })).status();
 }
 
-test("a bounced reply shows on the lead and in the list, and the dealer gets an email", async ({ page, request }) => {
-  await emptyMailbox();
-  const lead = await makeLead({ firstName: "Marisol", lastName: "Trentham", phone: "503-555-0147", replyEmailId: "r-1", replySubject: "About your message", replyText: "Hi Marisol," });
-  const { lead: financing } = await makeApplication({ lead: { adfEmailId: "d-1" } });
-  expect(await reportBounce(request, "r-1", APP, "whsec_bm90IHRoZSByaWdodCBzZWNyZXQ=")).toBe(401);
-  expect(await reportBounce(request, "r-1", SITE)).toBe(404);
-  expect(await prisma.lead.count({ where: { replyProblem: null } })).toBe(2);
-  expect(await reportBounce(request, "r-1")).toBe(200);
-  const notice = await readNotice("REPLY_PROBLEM");
-  expect(notice).toContain("To: dealer@example.com\nSubject: Our reply didn't reach a shopper");
-  expect(notice).toContain(`https://app.platform.example.com/portal/leads/${lead.id}`);
-  expect(notice).not.toMatch(/Marisol|Trentham|testy|0147/i);
+test("a lead that came back from DealerCenter shows on its page and in the list", async ({ page, request }) => {
+  await makeLead({ firstName: "Marisol", lastName: "Trentham", phone: "503-555-0147", adfEmailId: "d-1" });
+  await makeLead();
+  expect(await reportBounce(request, "d-1", APP, "whsec_bm90IHRoZSByaWdodCBzZWNyZXQ=")).toBe(401);
+  expect(await reportBounce(request, "d-1", SITE)).toBe(404);
+  expect(await prisma.lead.count({ where: { adfProblem: null } })).toBe(2);
   expect(await reportBounce(request, "d-1")).toBe(200);
-  expect(await readNotice("ADF_PROBLEM")).toContain(`/portal/leads/${financing.id}`);
 
   await signIn(page);
   for (const width of [1440, 375]) {
@@ -403,8 +396,7 @@ test("a bounced reply shows on the lead and in the list, and the dealer gets an 
     await expect(page.getByRole("row", { name: /Marisol Trentham/ }).getByText("Didn't arrive")).toBeVisible();
   }
   await page.getByRole("row", { name: /Marisol Trentham/ }).click();
-  await expect(page.getByText("Please call them instead.")).toBeInViewport();
-  await expect(page.getByRole("heading", { name: "The reply that didn't arrive" })).toBeVisible();
+  await expect(page.getByText("Please enter it there yourself.")).toBeInViewport();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375);
 });
 
@@ -440,7 +432,7 @@ test("the health address and the owner's page say when the retry job is dead, an
   expect(alert).toContain("https://app.platform.example.com/admin");
 });
 
-const HELD = { heldReason: "HIDDEN_FIELD", replyStatus: "PENDING", replySentAt: null, adfStatus: "PENDING", dealerAlertStatus: "PENDING" } as const;
+const HELD = { heldReason: "HIDDEN_FIELD", adfStatus: "PENDING" } as const;
 
 test("a held lead is marked in the list, says why and what to do, and its application opens", async ({ page }) => {
   await makeLead();
@@ -470,7 +462,6 @@ test("the owner sees how many leads are held", async ({ page }) => {
   await expect(page.getByRole("heading", { level: 1, name: "1 dealer needs attention" })).toBeVisible();
   const row = page.getByRole("row", { name: /A&A MOTOR PDX/ });
   await expect(row).toContainText("2, 1 in last 24 h");
-  await expect(row).toContainText("100%");
 });
 
 test("the list fits a phone, with the failed steps in view", async ({ page }) => {
@@ -488,15 +479,15 @@ test("the list fits a phone, with the failed steps in view", async ({ page }) =>
 test("on a desktop every row of the list has one height, whatever happened to the lead", async ({ page }) => {
   const car = { vin: "TESTVIN0000000001", stockNumber: "S1", year: 2020, make: "Chevrolet", model: "Silverado 1500", trim: "LT Crew Cab", price: 1, mileage: 1, bodyType: "TRUCK" } as const;
   const { id: vehicleId } = await prisma.vehicle.create({ data: { dealerSlug: "aamotorpdx", ...car } });
-  const unclear = { replyStatus: "FAILED", replySentAt: null, replyUnclear: true, adfStatus: "FAILED", adfUnclear: true, dealerAlertStatus: "FAILED", alertUnclear: true } as const;
+  const unclear = { adfStatus: "FAILED", adfUnclear: true } as const;
   const yesterday = new Date(Date.now() - 24 * 60 * 60 * 1000);
   await makeLead();
   await makeLead({ type: "VEHICLE", vehicleId, firstName: "Christopher", lastName: "Montgomery", createdAt: yesterday, ...unclear });
   await makeLead({ type: "VEHICLE", vehicleId, firstName: "Marisol", lastName: "Trentham", createdAt: yesterday, adfStatus: "FAILED" });
-  await makeLead({ type: "VEHICLE", vehicleId, createdAt: yesterday, replyProblem: "BOUNCED", adfProblem: "BOUNCED", alertProblem: "COMPLAINED" });
-  await makeLead({ type: "VEHICLE", vehicleId, createdAt: yesterday, replyProblem: "COMPLAINED", adfProblem: "COMPLAINED", alertProblem: "BOUNCED" });
+  await makeLead({ type: "VEHICLE", vehicleId, createdAt: yesterday, adfProblem: "BOUNCED" });
+  await makeLead({ type: "VEHICLE", vehicleId, createdAt: yesterday, adfProblem: "COMPLAINED" });
   await signIn(page);
-  await expect(page.getByText("Check this", { exact: true })).toHaveCount(3);
+  await expect(page.getByText("Check this", { exact: true })).toHaveCount(1);
   for (const width of [1440, 1280]) {
     await page.setViewportSize({ width, height: 900 });
     const heights = await page.locator("tbody tr").evaluateAll((rows) => rows.map((row) => Math.round(row.getBoundingClientRect().height)));

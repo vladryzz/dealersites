@@ -4,7 +4,7 @@ import { getDealer } from "@/dealers";
 import type { Lead, Vehicle } from "@/generated/prisma/client";
 import { buildAdf } from "@/leads/adf";
 import { messageForDealer } from "@/leads/details";
-import { car, focus, lead } from "./helpers/reply";
+import { car, focus, lead } from "./helpers/samples";
 
 const dealer = getDealer("aamotorpdx");
 const createdAt = new Date("2026-12-15T17:42:18.123Z");

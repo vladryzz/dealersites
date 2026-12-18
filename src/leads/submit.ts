@@ -13,7 +13,7 @@ type SubmitResult = { ok: true; leadId: string; held: boolean } | { ok: false; e
 
 /**
  * Saves a lead for the dealer whose site this is, then processes it once the response is sent. A `held`
- * one is only saved: nobody gets an email.
+ * one is only saved: it isn't sent to DealerCenter.
  */
 export async function submitLead(input: LeadInput): Promise<SubmitResult> {
   const result = await saveLead(input);
@@ -67,10 +67,9 @@ async function saveLead(input: LeadInput): Promise<SaveResult> {
 export async function submitLeadForm(_previous: LeadFormState, form: FormData): Promise<LeadFormState> {
   const { input, values } = readLeadForm(form);
   const result = await saveLead(input);
-  // The stored name and address: the ones the reply will really go to.
   if (result.ok) {
-    const { firstName, email, heldReason } = result.lead;
-    return heldReason ? { status: "held", firstName } : { status: "sent", firstName, email };
+    const { firstName, heldReason } = result.lead;
+    return heldReason ? { status: "held", firstName } : { status: "sent", firstName };
   }
   const { idempotencyKey: badKey, ...errors } = result.errors;
   // The visitor can only fix fields they can see; any other problem is shown for the whole form.

@@ -4,7 +4,7 @@ import { NOT_HELD } from "@/leads/process";
 
 /** After an email went out, a problem with it is reported within this time, if ever. Mostly it takes seconds. */
 const PROVEN_AFTER_MS = 60 * 60 * 1000;
-export const FAILURE_TIMES = { replyFailedAt: true, adfFailedAt: true, alertFailedAt: true } as const;
+export const FAILURE_TIMES = { adfFailedAt: true } as const;
 
 /**
  * Whether a dealer's emails of one step work again after a failure: a later one was sent, and nothing bad was

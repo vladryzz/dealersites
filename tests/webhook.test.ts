@@ -19,7 +19,7 @@ vi.mock("next/server", async (original) => ({ ...(await original<object>()), aft
 vi.mock("@/dealers/aamotorpdx", async (original) => {
   const { aamotorpdx } = await original<typeof import("@/dealers/aamotorpdx")>();
   const dealercenter = { ...aamotorpdx.dealercenter, leadEmail: "adf@dealercenter.example.com" };
-  return { aamotorpdx: { ...aamotorpdx, dealercenter, notifyEmails: ["sales@dealer.example.com"] } };
+  return { aamotorpdx: { ...aamotorpdx, dealercenter } };
 });
 vi.mock("next/headers", async () => (await import("./helpers/request")).nextHeaders());
 vi.mock("@/auth/session", async (original) => ({
@@ -29,6 +29,7 @@ vi.mock("@/auth/session", async (original) => ({
 const { default: AdminPage } = await import("@/app/(platform)/admin/page");
 const { POST } = await import("@/app/api/webhooks/resend/route");
 const { processLead } = await import("@/leads/process");
+const { queueHeldNotices } = await import("@/leads/held-notice");
 const { sendDueNotices } = await import("@/leads/notice");
 
 const runAfter = async () => {
@@ -44,7 +45,7 @@ async function arrives(...args: Parameters<typeof signed>): Promise<number> {
 const sentLead = (extra: Parameters<typeof makeLead>[0] = {}) =>
   makeLead({
     firstName: "Leaky", lastName: "Shopper", email: "leaky@example.com", phone: "503-555-0147", message: "Leaky message",
-    createdAt: new Date("2026-12-15T22:41:00Z"), replyEmailId: "r-1", adfEmailId: "d-1", alertEmailId: "a-1", ...extra,
+    createdAt: new Date("2026-12-15T22:41:00Z"), adfEmailId: "d-1", ...extra,
   });
 const again = ({ id }: Lead) => prisma.lead.findUniqueOrThrow({ where: { id } });
 
@@ -56,7 +57,7 @@ beforeEach(async () => {
   setEmailTransport(provider.send);
   vi.stubEnv("PLATFORM_SENDING_DOMAIN", "platform.example.com");
   vi.stubEnv("RESEND_WEBHOOK_SECRET", WEBHOOK_SECRET);
-  vi.stubEnv("AI_REPLIES", "off");
+  vi.stubEnv("OWNER_ALERT_EMAIL", "sam@owner.example.com");
 });
 afterEach(() => {
   setEmailTransport(null);
@@ -78,7 +79,7 @@ describe("the signature", () => {
 
   const MINUTE = 60_000;
   const other = `whsec_${Buffer.alloc(24, "other").toString("base64")}`;
-  const bounced = event("email.bounced", "r-1");
+  const bounced = event("email.bounced", "d-1");
   // Functions, so that the times count from when a case runs and not from when the file was read.
   test.each<[string, () => Parameters<typeof signed>[1]]>([
     ["of another secret", () => ({ secret: other })],
@@ -111,7 +112,7 @@ describe("the signature", () => {
     const good = signed(bounced).headers.get("svix-signature");
     await sentLead();
     expect(await arrives(bounced, { headers: { "svix-signature": `v1,AAAA v2,xyz ${good}` } })).toBe(200);
-    expect(await prisma.lead.count({ where: { replyProblem: "BOUNCED" } })).toBe(1);
+    expect(await prisma.lead.count({ where: { adfProblem: "BOUNCED" } })).toBe(1);
   });
 
   test.each(["", "whsec_", "whsec_c2hvcnQ=", undefined])("with the secret %j everything is refused", async (secret) => {
@@ -124,13 +125,13 @@ describe("the signature", () => {
   test("on any other host there is no such address", async () => {
     await sentLead();
     expect(await arrives(bounced, { headers: { "x-platform-path": null } })).toBe(404);
-    expect(await prisma.lead.count({ where: { replyProblem: null } })).toBe(1);
+    expect(await prisma.lead.count({ where: { adfProblem: null } })).toBe(1);
   });
 });
 
 describe("before the body is read", () => {
   const request = (headers: Record<string, string | null>, body: BodyInit) => {
-    const good = signed(event("email.bounced", "r-1"));
+    const good = signed(event("email.bounced", "d-1"));
     const all = new Headers(good.headers);
     for (const [name, value] of Object.entries(headers)) {
       if (value === null) all.delete(name);
@@ -160,7 +161,6 @@ describe("refused reports on the owner's page", () => {
   const page = async () => inspect(await AdminPage(), { depth: null }).replace(/\s+/g, " ");
   beforeEach(async () => {
     fakeRequest.reset();
-    vi.stubEnv("OWNER_ALERT_EMAIL", "sam@owner.example.com");
     vi.stubEnv("NODE_ENV", "production");
     // Another minute than the test before, as the log and the database hear of them once a minute.
     vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + (minutes += 10) * 60_000 });
@@ -172,7 +172,7 @@ describe("refused reports on the owner's page", () => {
     await sentLead();
     const lastTime = vi.spyOn(prisma.lastTime, "upsert");
     const output = await consoleOf(async () => {
-      for (let i = 0; i < 5; i++) expect(await arrives(event("email.bounced", "r-1"), { secret: other })).toBe(401);
+      for (let i = 0; i < 5; i++) expect(await arrives(event("email.bounced", "d-1"), { secret: other })).toBe(401);
     });
     expect(output.match(/bad_signature/g)).toHaveLength(1);
     expect(output).not.toMatch(/leaky/i);
@@ -183,8 +183,8 @@ describe("refused reports on the owner's page", () => {
     expect(await page()).not.toMatch(/signing secret/);
   });
   test("a real one after the last refused one proves the secret, one before it doesn't", async () => {
-    const refused = () => consoleOf(() => arrives(event("email.bounced", "r-1"), { secret: other }));
-    const real = () => arrives(event("email.delivered", "r-1"));
+    const refused = () => consoleOf(() => arrives(event("email.bounced", "d-1"), { secret: other }));
+    const real = () => arrives(event("email.delivered", "d-1"));
     const later = (ms: number) => vi.setSystemTime(Date.now() + ms);
     await refused();
     expect(await page()).toMatch(/No real report has come in so far\. That is normal when no email came back/);
@@ -206,28 +206,27 @@ describe("refused reports on the owner's page", () => {
     expect(await page()).toMatch(/The last real report came/);
   });
   test("a request that isn't a report at all isn't worth a word", async () => {
-    await arrives(event("email.bounced", "r-1"), { headers: { "svix-signature": null } });
-    await arrives(event("email.bounced", "r-1"), { at: Date.now() - 10 * 60_000 });
+    await arrives(event("email.bounced", "d-1"), { headers: { "svix-signature": null } });
+    await arrives(event("email.bounced", "d-1"), { at: Date.now() - 10 * 60_000 });
     expect(await page()).not.toMatch(/signature/);
   });
 });
 
 describe("events", () => {
-  test.each(["email.bounced", "email.failed", "email.suppressed", "email.complained"])("%s of a reply is noted, and the dealer is told at once", async (type) => {
+  test.each(["email.bounced", "email.failed", "email.suppressed", "email.complained"])("%s is noted, and no email follows from it at once", async (type) => {
     const lead = await sentLead();
-    expect(await arrives(event(type, "r-1"))).toBe(200);
+    expect(await arrives(event(type, "d-1"))).toBe(200);
     const row = await again(lead);
-    expect(row).toMatchObject({ replyProblem: type.slice(6).toUpperCase(), replyStatus: "SENT", replySentAt: lead.replySentAt, adfProblem: null, alertProblem: null });
-    expect(Date.now() - row.replyFailedAt!.getTime()).toBeLessThan(5_000);
-    expect(provider.delivered).toHaveLength(1);
-    expect(provider.delivered[0]).toMatchObject({ to: ["sales@dealer.example.com"], from: "A&A MOTOR PDX <sales@platform.example.com>" });
-    expect(provider.delivered[0].replyTo).toBeUndefined();
-    expect(provider.delivered[0].text).toContain(`https://app.platform.example.com/portal/leads/${lead.id}`);
+    expect(row).toEqual({ ...lead, adfProblem: type.slice(6).toUpperCase(), adfFailedAt: expect.any(Date) });
+    expect(Date.now() - row.adfFailedAt!.getTime()).toBeLessThan(5_000);
+    // The watch tells the owner, however many leads it is about (owner-alert.test.ts).
+    expect(provider.requests).toEqual([]);
+    expect(await prisma.notice.count()).toBe(0);
   });
 
   test.each(["email.delivery_delayed", "email.delivered", "email.sent", "email.opened", "email.received", "email.new_kind"])("%s changes nothing", async (type) => {
     const lead = await sentLead();
-    expect(await arrives(event(type, "r-1", `lead-${lead.id}-reply`))).toBe(200);
+    expect(await arrives(event(type, "d-1", `lead-${lead.id}-adf`))).toBe(200);
     expect(await again(lead)).toEqual(lead);
     expect(provider.requests).toEqual([]);
   });
@@ -235,7 +234,7 @@ describe("events", () => {
   test("an event that matches nothing, or has no shape we know, is answered with success and ignored", async () => {
     const lead = await sentLead();
     const output = await consoleOf(async () => {
-      for (const tag of [undefined, "lead-nobody-reply", "lead--reply", `lead-${lead.id}-other`, `lead-${lead.id}`, "x-nobody-notice", "%00"]) {
+      for (const tag of [undefined, "lead-nobody-adf", "lead--adf", `lead-${lead.id}-reply`, `lead-${lead.id}-other`, `lead-${lead.id}`, "x-nobody-notice", "%00"]) {
         expect(await arrives(event("email.bounced", "unknown", tag))).toBe(200);
       }
       for (const body of [null, [], "x", {}, { type: "email.bounced" }, { type: "email.bounced", data: { email_id: 5, tags: { email: ["x"] } } }]) {
@@ -247,147 +246,99 @@ describe("events", () => {
     expect(await again(lead)).toEqual(lead);
   });
 
-  test("the same event twice, also at the same time, has one effect and sends one email", async () => {
+  test("the same event twice, also at the same time, has one effect", async () => {
     const lead = await sentLead();
-    const bounced = event("email.bounced", "r-1");
+    const bounced = event("email.bounced", "d-1");
     await Promise.all([POST(signed(bounced)), POST(signed(bounced))]);
     await runAfter();
     const first = await again(lead);
     await arrives(bounced, { id: "msg_2" });
-    await arrives(event("email.suppressed", "r-1"));
+    await arrives(event("email.suppressed", "d-1"));
+    expect(first.adfProblem).toBe("BOUNCED");
     expect(await again(lead)).toEqual(first);
-    expect(provider.requests).toHaveLength(1);
-    expect(await prisma.notice.count()).toBe(1);
   });
 
   test.each([["email.bounced", "email.complained"], ["email.complained", "email.bounced"]])("%s before %s: not arriving is worse than spam, in any order", async (...types) => {
     const lead = await sentLead();
-    for (const type of types) await arrives(event(type, "r-1"));
-    expect((await again(lead)).replyProblem).toBe("BOUNCED");
-    expect(provider.requests).toHaveLength(1);
+    for (const type of types) await arrives(event(type, "d-1"));
+    expect((await again(lead)).adfProblem).toBe("BOUNCED");
   });
 
   test("news of a delivery after a bounce doesn't take the bounce back", async () => {
     const lead = await sentLead();
-    await arrives(event("email.bounced", "r-1"));
-    await arrives(event("email.delivered", "r-1"));
-    expect((await again(lead)).replyProblem).toBe("BOUNCED");
+    await arrives(event("email.bounced", "d-1"));
+    await arrives(event("email.delivered", "d-1"));
+    expect((await again(lead)).adfProblem).toBe("BOUNCED");
   });
 
   test("a bounce that comes before we noted the email's id finds its lead by the tag", async () => {
-    const lead = await sentLead({ replyEmailId: null, replyStatus: "PENDING", replySentAt: null });
-    await arrives(event("email.bounced", "r-9", `lead-${lead.id}-reply`));
-    expect((await again(lead)).replyProblem).toBe("BOUNCED");
-    expect(provider.requests).toHaveLength(1);
+    const lead = await sentLead({ adfEmailId: null, adfStatus: "PENDING" });
+    await arrives(event("email.bounced", "d-9", `lead-${lead.id}-adf`));
+    expect((await again(lead)).adfProblem).toBe("BOUNCED");
   });
 
   test("a tag doesn't count for an email that has another id", async () => {
     const lead = await sentLead();
-    await arrives(event("email.bounced", "r-9", `lead-${lead.id}-reply`));
+    await arrives(event("email.bounced", "d-9", `lead-${lead.id}-adf`));
     expect(await again(lead)).toEqual(lead);
   });
 
-  test("the pipeline notes the id of each email, and a bounce meanwhile isn't lost", async () => {
-    const { id } = await makeLead({ replyStatus: "PENDING", replySentAt: null, adfStatus: "PENDING", dealerAlertStatus: "PENDING", attempts: 0, nextAttemptAt: new Date(), createdAt: new Date() });
-    provider.after = async (message) => {
-      // Faster than the answer to our own request.
-      if (message.idempotencyKey.endsWith("/reply")) await POST(signed(event("email.bounced", `id-${message.idempotencyKey}`, `lead-${id}-reply`)));
-    };
+  test("the pipeline notes the email's id, and a bounce meanwhile isn't lost", async () => {
+    const { id } = await makeLead({ adfStatus: "PENDING", attempts: 0, nextAttemptAt: new Date(), createdAt: new Date() });
+    // Faster than the answer to our own request.
+    provider.after = (message) => POST(signed(event("email.bounced", `id-${message.idempotencyKey}`, `lead-${id}-adf`)));
     await processLead(id);
-    expect(await prisma.lead.findUniqueOrThrow({ where: { id } })).toMatchObject({
-      replyStatus: "SENT", replyProblem: "BOUNCED", replyEmailId: `id-lead/${id}/reply`, adfEmailId: `id-lead/${id}/adf`, alertEmailId: `id-lead/${id}/alert`,
-    });
+    expect(await prisma.lead.findUniqueOrThrow({ where: { id } })).toMatchObject({ adfStatus: "SENT", adfProblem: "BOUNCED", adfEmailId: `id-lead/${id}/adf` });
   });
 
   test("a database that is gone is an error, so the provider sends the event again", async () => {
     await sentLead();
     vi.spyOn(prisma.lead, "findFirst").mockRejectedValueOnce(Object.assign(new Error("leaky@example.com"), { code: "P1001" }));
-    const output = await consoleOf(async () => expect(await arrives(event("email.bounced", "r-1"))).toBe(500));
+    const output = await consoleOf(async () => expect(await arrives(event("email.bounced", "d-1"))).toBe(500));
     expect(output).toContain("P1001");
     expect(output).not.toMatch(/leaky/i);
-    expect(await arrives(event("email.bounced", "r-1"))).toBe(200);
-    expect(provider.requests).toHaveLength(1);
+    expect(await arrives(event("email.bounced", "d-1"))).toBe(200);
+    expect(await prisma.lead.count({ where: { adfProblem: "BOUNCED" } })).toBe(1);
   });
 });
 
-describe("what the dealer reads", () => {
-  const noticeOn = async (type: string, emailId: string, extra: Parameters<typeof makeLead>[0] = {}) => {
-    const lead = await sentLead(extra);
-    await arrives(event(type, emailId));
-    return { lead, ...provider.delivered[0] };
-  };
-
-  test("a reply that came back: call them, if there is a number", async () => {
-    const { subject, text } = await noticeOn("email.bounced", "r-1");
-    expect(subject).toBe("Our reply didn't reach a shopper");
-    expect(text).toMatch(/Dec 15, 2:41 PM/);
-    expect(text).toMatch(/email address doesn't work/);
-    expect(text).toMatch(/call them instead/i);
+describe("what the portal says", () => {
+  test("a lead that isn't in DealerCenter is to be entered by hand", async () => {
+    const lead = await sentLead();
+    await arrives(event("email.bounced", "d-1"));
+    expect(stepStates(await again(lead))).toEqual([{ name: "Lead to DealerCenter", tone: "failed", label: "Didn't arrive", detail: expect.stringContaining("enter it there yourself") }]);
   });
 
-  test.each(["Transient", "Undetermined", undefined])("a bounce of type %s isn't blamed on the address", async (type) => {
-    const bounced = event("email.bounced", "r-1");
+  test.each(["Transient", "Undetermined", undefined])("a bounce of type %s may be only for now, and one for good replaces it", async (type) => {
+    const bounced = event("email.bounced", "d-1");
     bounced.data.bounce = type ? { type, subType: "MailboxFull", message: "Leaky message" } : undefined;
     const lead = await sentLead();
     await arrives(bounced);
-    expect(provider.delivered[0].text).not.toMatch(/doesn't work|typing mistake/);
-    expect(provider.delivered[0].text).toMatch(/Please call them/);
-    const [reply] = stepStates(await again(lead));
-    expect(reply).toMatchObject({ label: "Didn't arrive", detail: expect.not.stringMatching(/doesn't work/) });
-    // Later it is known to be for good.
-    await arrives(event("email.bounced", "r-1"));
-    expect((await again(lead)).replyProblem).toBe("BOUNCED");
-    expect(provider.requests).toHaveLength(1);
+    expect((await again(lead)).adfProblem).toBe("BOUNCED_OTHER");
+    await arrives(event("email.bounced", "d-1"));
+    expect((await again(lead)).adfProblem).toBe("BOUNCED");
   });
 
-  test("without a number nobody is told to call", async () => {
-    const { text } = await noticeOn("email.suppressed", "r-1", { phone: null });
-    expect(text).not.toMatch(/call/i);
-    expect(text).toMatch(/no phone number/);
-  });
-
-  test("a reply that the provider couldn't send isn't blamed on the address", async () => {
-    const { text } = await noticeOn("email.failed", "r-1");
-    expect(text).not.toMatch(/doesn't work/);
-    expect(text).toMatch(/email or call/i);
-  });
-
-  test("a reply marked as spam: no more emails to them", async () => {
-    const { subject, text } = await noticeOn("email.complained", "r-1");
-    expect(subject).toBe("A shopper marked our reply as spam");
-    expect(text).toMatch(/don't email them again/i);
-  });
-
-  test("a lead that isn't in DealerCenter is to be entered by hand", async () => {
-    const { lead, subject, text, to } = await noticeOn("email.bounced", "d-1");
-    expect(to).toEqual(["sales@dealer.example.com"]);
-    expect(subject).toBe("A lead didn't reach DealerCenter");
-    expect(text).toMatch(/enter it in DealerCenter yourself/);
-    expect(await again(lead)).toMatchObject({ adfProblem: "BOUNCED", replyProblem: null });
-  });
-
-  test("a bounced alert doesn't go to the address that just bounced", async () => {
-    const lead = await sentLead();
-    await arrives(event("email.bounced", "a-1"));
-    expect(await again(lead)).toMatchObject({ alertProblem: "BOUNCED", alertFailedAt: expect.any(Date) });
-    expect(provider.requests).toEqual([]);
-  });
-
-  test("nothing that the shopper typed or the event held is in an email, a notice or the log", async () => {
+  test("nothing that the shopper typed or the event held is in the log", async () => {
     const output = await consoleOf(async () => {
       await sentLead();
-      for (const id of ["r-1", "d-1", "a-1"]) await arrives(event("email.bounced", id));
+      await arrives(event("email.bounced", "d-1"));
     });
-    expect(provider.delivered).toHaveLength(2);
-    expect(JSON.stringify(provider.delivered) + JSON.stringify(await prisma.notice.findMany()) + output).not.toMatch(/leaky|shopper@|555-0147/i);
+    expect(output).not.toMatch(/leaky|shopper@|555-0147/i);
   });
 });
 
+/** The email to the owner about held leads. */
+async function heldNotice() {
+  await sentLead({ heldReason: "TOO_FAST" });
+  await queueHeldNotices();
+  await sendDueNotices();
+  return prisma.notice.findFirstOrThrow();
+}
+
 describe("no loops", () => {
   test("a notice that bounces, is marked as spam or fails causes no other notice", async () => {
-    await sentLead();
-    await arrives(event("email.bounced", "r-1"));
-    const notice = await prisma.notice.findFirstOrThrow();
+    const notice = await heldNotice();
     expect(notice.emailId).toBe(`id-${provider.delivered[0].idempotencyKey}`);
     const output = await consoleOf(async () => {
       for (const type of ["email.bounced", "email.complained", "email.failed", "email.suppressed"]) expect(await arrives(event(type, notice.emailId!))).toBe(200);
@@ -396,17 +347,16 @@ describe("no loops", () => {
     });
     expect(output).toContain(notice.id);
     expect(output).not.toMatch(/leaky/i);
-    expect(await prisma.notice.count()).toBe(1);
+    expect(await prisma.notice.findMany()).toMatchObject([{ problem: "BOUNCED" }]);
     expect(provider.requests).toHaveLength(1);
   });
 });
 
 test("a notice that can't be sent right away is sent by the retry job, with the same key and text", async () => {
-  await sentLead();
   provider.after = () => {
     throw new EmailFailure("timeout", { mayHaveGone: true });
   };
-  await consoleOf(() => arrives(event("email.bounced", "r-1")));
+  await consoleOf(() => heldNotice());
   provider.after = () => {};
   expect(await sendDueNotices()).toBe(0); // not yet
   await prisma.notice.updateMany({ data: { nextAttemptAt: new Date(0) } });

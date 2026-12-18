@@ -1,10 +1,11 @@
 import type { Lead } from "@/generated/prisma/client";
 
-/** The three emails of a lead, and where its row says how each went. */
+/**
+ * What is sent for a lead, and where its row says how it went: one email, to DealerCenter, which answers the shopper
+ * and tells the dealer's people. The row's columns for a reply and an alert are from before that and stay unused.
+ */
 export const STEP_FIELDS = {
-  reply: { status: "replyStatus", problem: "replyProblem", emailId: "replyEmailId", sentAt: "replySentAt", failedAt: "replyFailedAt" },
   adf: { status: "adfStatus", problem: "adfProblem", emailId: "adfEmailId", sentAt: "adfSentAt", failedAt: "adfFailedAt" },
-  alert: { status: "dealerAlertStatus", problem: "alertProblem", emailId: "alertEmailId", sentAt: "alertSentAt", failedAt: "alertFailedAt" },
 } as const;
 export type StepName = keyof typeof STEP_FIELDS;
 export const STEP_NAMES = Object.keys(STEP_FIELDS) as StepName[];

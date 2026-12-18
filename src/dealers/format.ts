@@ -25,8 +25,9 @@ export function fullAddress({ address }: DealerConfig): string {
   return `${address.street}, ${address.city}, ${address.state} ${address.zip}`;
 }
 
-/** Opens the dealer's address in Google Maps. */
-export function directionsHref(dealer: DealerConfig): string {
+/** Opens the dealer's address in Google Maps, or the way there from a city. */
+export function directionsHref(dealer: DealerConfig, from?: string): string {
+  if (from) return `https://www.google.com/maps/dir/?${new URLSearchParams({ api: "1", origin: from, destination: fullAddress(dealer) })}`;
   return `https://maps.google.com/?q=${encodeURIComponent(fullAddress(dealer))}`;
 }
 
@@ -55,7 +56,7 @@ export function hoursText(hours: DealerConfig["hours"]): string {
     .join(", ");
 }
 
-/** The dealer with its own facts in the texts of /about and /faq, in place of {hours} and so on. */
+/** The dealer with its own facts in the texts of /about, /faq and the pages for nearby cities, in place of {hours} and so on. */
 export function withFacts(dealer: DealerConfig): DealerConfig {
   const facts: Record<(typeof PAGE_PLACEHOLDERS)[number], string> = {
     dealerName: dealer.name,
@@ -64,7 +65,12 @@ export function withFacts(dealer: DealerConfig): DealerConfig {
     hours: hoursText(dealer.hours),
   };
   const fill = (text: string) => text.replace(/\{(\w+)\}/g, (_all, name: keyof typeof facts) => facts[name]);
-  return { ...dealer, about: fill(dealer.about), faq: dealer.faq.map(({ q, a }) => ({ q, a: fill(a) })) };
+  return {
+    ...dealer,
+    about: fill(dealer.about),
+    faq: dealer.faq.map(({ q, a }) => ({ q, a: fill(a) })),
+    nearby: dealer.nearby?.map((city) => ({ ...city, way: fill(city.way) })),
+  };
 }
 
 const channels = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));

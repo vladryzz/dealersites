@@ -12,7 +12,7 @@ export function PolicyPage({
 }) {
   return (
     <div className="mx-auto grid max-w-7xl gap-x-16 gap-y-10 px-5 pt-8 pb-16 sm:px-8 lg:grid-cols-[5fr_7fr] lg:pt-12 lg:pb-24">
-      <div className="self-start lg:sticky lg:top-12">
+      <div className="self-start lg:sticky lg:top-[calc(var(--header)+1rem)]">
         <h1 className="text-[2.5rem] leading-[1.05] font-semibold tracking-[-0.03em] text-balance sm:text-[3.25rem] lg:text-6xl">
           {title}
         </h1>

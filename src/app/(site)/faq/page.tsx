@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { CallButton } from "@/components/CallButton";
+import { FaqList } from "@/components/FaqList";
 import { JsonLd } from "@/components/JsonLd";
 import { currentDealer } from "@/dealers";
 import { faqJsonLd } from "@/inventory/json-ld";
@@ -7,7 +8,8 @@ import { faqJsonLd } from "@/inventory/json-ld";
 export async function generateMetadata(): Promise<Metadata> {
   const dealer = await currentDealer();
   const { city, state } = dealer.address;
-  const questions = dealer.faq.map(({ q }) => q).join(" ");
+  // Search results show about two of them.
+  const questions = dealer.faq.slice(0, 2).map(({ q }) => q).join(" ");
   return {
     title: "Common questions",
     description: `Common questions about ${dealer.name} in ${city}, ${state}. ${questions}`.trim(),
@@ -27,15 +29,7 @@ export default async function FaqPage() {
           <p className="mt-4 text-lg text-ink-2">Not answered here? Give us a call.</p>
           <CallButton dealer={dealer} variant="primary" className="mt-6" />
         </div>
-        {/* Always open: there is nothing to expand, so it reads the same without JavaScript. */}
-        <dl>
-          {dealer.faq.map(({ q, a }) => (
-            <div key={q} className="border-t border-line py-7 last:border-b">
-              <dt className="text-2xl font-semibold tracking-tight">{q}</dt>
-              <dd className="mt-2 max-w-prose text-lg leading-relaxed text-pretty whitespace-pre-line text-ink-2">{a}</dd>
-            </div>
-          ))}
-        </dl>
+        <FaqList faq={dealer.faq} />
       </div>
       {dealer.faq.length > 0 && <JsonLd data={faqJsonLd(dealer.faq)} />}
     </>

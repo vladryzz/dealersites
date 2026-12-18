@@ -28,13 +28,23 @@
   --accent: var(--dealer-accent, var(--ink));
   --accent-hover: var(--dealer-accent-hover, #333333);
   --accent-ink: var(--dealer-accent-ink, var(--bg));
-  /* The site's header. Anchors stop below it. */
-  --header: 4rem;
+  /* What the site's header takes up: the bar, and as much air above it as below. Anchors stop below it. */
+  --bar: 3.5rem;
+  --header: 4.5rem;
+  /* Eases past its end and back. */
+  --spring: cubic-bezier(0.2, 0.9, 0.3, 1.2);
+  --ease: cubic-bezier(0.3, 0.7, 0.1, 1);
 }
 
 @media (width >= 40rem) {
   :root {
-    --header: 4.5rem;
+    --header: 5rem;
+  }
+}
+
+@media (height < 37.5rem) {
+  :root {
+    --header: 4rem;
   }
 }
 
@@ -104,23 +114,192 @@ body {
   }
 }
 
-/* White, at the top of every page. */
+/* A bar of glass that floats at the top of every page. The page passes behind it and beside it. */
 .site-header {
   position: sticky;
   top: 0;
   z-index: 20;
-  border-bottom: 1px solid var(--line);
-  background: var(--bg);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--header);
+  padding-inline: 0.5rem;
+  pointer-events: none;
   color: var(--ink);
+  --glass: rgb(255 255 255 / 0.64);
+  --glass-frosted: rgb(255 255 255 / 0.84);
+  --glass-edge: rgb(0 0 0 / 0.1);
+  --glass-rim: rgb(255 255 255 / 0.95);
+  --glass-shadow: 0 1px 2px rgb(0 0 0 / 0.05), 0 10px 30px rgb(0 0 0 / 0.1);
+  --spot: rgb(0 0 0 / 0.075);
+}
+.glass-bar {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  width: 100%;
+  max-width: 80rem;
+  height: var(--bar);
+  padding-inline: 1.125rem 0.375rem;
+  border-radius: 1.25rem;
+  pointer-events: auto;
   transition:
-    background-color 200ms,
-    border-color 200ms,
-    color 200ms;
+    max-width 450ms var(--ease),
+    height 450ms var(--ease),
+    color 250ms;
+}
+/* Once the page scrolls, the bar draws itself together. */
+[data-scrolled] .glass-bar {
+  max-width: 71rem;
+  height: 3.25rem;
 }
 
-/* On the home page it lies on the picture, clear and with white text, until the page scrolls or the menu opens.
-   Until the script watches the scrolling (data-live) it scrolls away with the picture, so it is never white on white.
-   A browser without :has() shows the white header above the picture. */
+/* The glass is a layer beside the words, never around them: whatever is inside an element with a backdrop-filter
+   can't see the page, so a dropdown in it would not be glass. */
+.glass {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: var(--glass);
+  backdrop-filter: blur(18px) saturate(1.7);
+  box-shadow:
+    0 0 0 1px var(--glass-edge),
+    var(--glass-shadow);
+  transition:
+    background-color 250ms,
+    box-shadow 250ms;
+}
+/* Light caught by the rim, strongest at two opposite corners. */
+.glass::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  padding: 1.25px;
+  border-radius: inherit;
+  background: linear-gradient(115deg, var(--glass-rim), transparent 32%, transparent 68%, var(--glass-rim));
+  mask:
+    linear-gradient(#000 0 0) content-box exclude,
+    linear-gradient(#000 0 0);
+}
+/* Only in browsers that can do it; see <GlassLens>. */
+.glass[data-lens] {
+  backdrop-filter: url("#glass-lens");
+}
+@media (prefers-reduced-transparency: reduce) {
+  .site-header {
+    --glass: #ffffff !important;
+    --glass-frosted: #ffffff !important;
+  }
+  .site-header[data-dark],
+  :root:has([data-hero]) .site-header:not([data-live]) {
+    --glass: #161616 !important;
+    --glass-frosted: #161616 !important;
+  }
+}
+
+/* The same glass for what opens from the bar, with more frost for the smaller text on it. */
+.glass-panel {
+  isolation: isolate;
+  border-radius: 1.25rem;
+  --line: var(--glass-edge);
+  --glass: var(--glass-frosted);
+}
+.flyout > .glass-panel {
+  position: relative;
+}
+.glass-content {
+  padding: 0.375rem;
+}
+.site-header :focus-visible {
+  outline-offset: -2px;
+}
+.glass-panel > .glass {
+  transform-origin: 50% 0;
+}
+
+.flyout {
+  position: absolute;
+  top: 100%;
+  /* Also what the mouse crosses on its way from the bar. */
+  padding-top: 0.875rem;
+  visibility: hidden;
+  transition: visibility 0s 160ms;
+}
+.flyout[data-open] {
+  visibility: visible;
+  transition-delay: 0s;
+}
+/* Fades the glass and the words apart: a half clear element around the glass would take the page away from it. */
+.flyout:not([data-open]) :is(.glass, .glass-content) {
+  opacity: 0;
+}
+
+.bar-button {
+  display: inline-flex;
+  height: 2.75rem;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0.875rem;
+  cursor: pointer;
+  transition:
+    background-color 150ms,
+    scale 150ms;
+}
+.bar-button:hover,
+[open] > .bar-button,
+.bar-button[aria-expanded="true"] {
+  background: var(--spot);
+}
+
+/* The highlight behind a link of the menu. Its place and width come from <HeaderNav>. */
+.nav-spot {
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  border-radius: 0.875rem;
+  background: var(--spot);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.35),
+    inset 0 0 0 1px rgb(255 255 255 / 0.12);
+  opacity: 0;
+  transition: opacity 180ms;
+}
+
+/* Two lines that cross while the phone's menu is open. */
+.menu-lines {
+  position: relative;
+  width: 1.125rem;
+  height: 0.5rem;
+}
+.menu-lines::before,
+.menu-lines::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  height: 1.5px;
+  border-radius: 1px;
+  background: currentColor;
+  transition: transform 280ms var(--spring);
+}
+.menu-lines::before {
+  top: 0;
+}
+.menu-lines::after {
+  bottom: 0;
+}
+[open] > summary .menu-lines::before {
+  transform: translateY(0.203rem) rotate(45deg);
+}
+[open] > summary .menu-lines::after {
+  transform: translateY(-0.203rem) rotate(-45deg);
+}
+
+/* Over the home page's picture and over black sections it is dark glass with white text: <HeaderBar> says so in
+   data-dark. Until the script watches the scrolling (data-live) the bar scrolls away with the picture, so it is never
+   white on white. A browser without :has() shows the light bar above the picture. */
 :root:has([data-hero]) .site-header {
   position: absolute;
   inset-inline: 0;
@@ -128,14 +307,25 @@ body {
 :root:has([data-hero]) .site-header[data-live] {
   position: fixed;
 }
-:root:has([data-hero]) .site-header:not([data-scrolled], :has(details[open])) {
+.site-header[data-dark],
+:root:has([data-hero]) .site-header:not([data-live]) {
   --ink: #ffffff;
-  --ink-2: #ffffff;
-  --surface: transparent;
-  --line: rgb(255 255 255 / 0.6);
-  --well: rgb(255 255 255 / 0.16);
-  border-color: transparent;
-  background: transparent;
+  --ink-2: #c9c9c9;
+  --ring: #ffffff;
+  --accent: var(--dealer-accent, #ffffff);
+  --accent-hover: var(--dealer-accent-hover, #dedede);
+  --accent-ink: var(--dealer-accent-ink, #0a0a0a);
+  /* White words of the page pass behind it. */
+  --glass: rgb(16 16 16 / 0.62);
+  --glass-frosted: rgb(22 22 22 / 0.78);
+  --glass-edge: rgb(255 255 255 / 0.14);
+  --glass-rim: rgb(255 255 255 / 0.7);
+  --glass-shadow: 0 10px 30px rgb(0 0 0 / 0.22);
+  --spot: rgb(255 255 255 / 0.14);
+}
+/* At the very top only the picture is behind it, under its veil, so the glass can be clear. */
+:root:has([data-hero]) .site-header:not([data-scrolled]) {
+  --glass: rgb(0 0 0 / 0.16);
 }
 
 /* The picture behind the home page's headline, and the veils that keep white text on it at 4.5:1 or more, also
@@ -193,6 +383,66 @@ body {
     transition: opacity 500ms;
   }
 
+  /* The highlight slides, with a little too much run. */
+  .nav-spot[data-sliding] {
+    transition:
+      opacity 180ms,
+      transform 380ms var(--spring),
+      width 380ms var(--spring);
+  }
+
+  /* A panel grows out of the bar, then its words follow. Closing only fades. */
+  .flyout :is(.glass, .glass-content) {
+    transition: opacity 160ms;
+  }
+  .flyout[data-open] .glass,
+  .phone-menu[open] .glass {
+    animation: glass-grow 440ms var(--spring);
+  }
+  .flyout[data-open] .glass-content,
+  .phone-menu[open] .glass-content {
+    animation: words-follow 260ms 70ms var(--ease) backwards;
+  }
+
+  /* The top of the home page settles once. */
+  img.hero-picture {
+    animation: hero-settle 1400ms var(--ease);
+  }
+  .hero-in {
+    animation: rise-in 700ms var(--hero-delay, 0ms) var(--ease) backwards;
+  }
+
+  /* What is in <Rise>: out of sight until it is scrolled to. Without the attribute nothing moves. */
+  .rise[data-seen="false"]:not(:focus-within) {
+    opacity: 0;
+  }
+  .rise[data-seen="true"] {
+    animation: rise-in 600ms var(--rise-delay, 0ms) var(--ease) backwards;
+  }
+  /* The cars of one row, one after another. */
+  @media (width >= 64rem) {
+    .car-grid > :nth-child(3n + 2) {
+      --rise-delay: 70ms;
+    }
+    .car-grid > :nth-child(3n) {
+      --rise-delay: 140ms;
+    }
+  }
+
+  /* Entries of <StepIn>: out of sight until the list is seen, then one after another. Without the attribute nothing moves. */
+  .step-list[data-seen="false"] > * {
+    opacity: 0;
+  }
+  .step-list[data-seen="true"] > * {
+    animation: confirm-in 420ms cubic-bezier(0.2, 0.9, 0.3, 1.2) backwards;
+  }
+  .step-list[data-seen="true"] > :nth-child(2) {
+    animation-delay: 90ms;
+  }
+  .step-list[data-seen="true"] > :nth-child(n + 3) {
+    animation-delay: 180ms;
+  }
+
   /* The next step of a form, or a part that a choice opened. */
   .step-in {
     animation: confirm-in 220ms cubic-bezier(0.2, 0.9, 0.3, 1.2);
@@ -222,8 +472,44 @@ body {
   }
 }
 
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(20px);
+  }
+}
+
+@keyframes hero-settle {
+  from {
+    transform: scale(1.05);
+  }
+}
+
+@keyframes glass-grow {
+  from {
+    opacity: 0;
+    transform: translateY(-0.875rem) scale(0.86, 0.3);
+  }
+}
+
+@keyframes words-follow {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}
+
 @keyframes check-draw {
   from {
     stroke-dashoffset: 24;
+  }
+}
+
+/* With reduced motion the bar still changes, at once. */
+@media (prefers-reduced-motion: reduce) {
+  .glass-bar,
+  .menu-lines::before,
+  .menu-lines::after {
+    transition: none;
   }
 }

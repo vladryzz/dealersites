@@ -42,11 +42,11 @@ tell Claude what to change.
 **4. Buy a platform domain** (you), if you have none, from any domain seller.
 *It worked when* you can open its DNS settings. *Waiting for it:* steps 6, 7 and 10.
 
-**5. Open the accounts** (you) in the table in [Part 4](#part-4-providers). Expect about $60 a month for all of them,
-and a few cents for each lead. Step 8 may add $40 to $50 a month: buy nothing for it before DealerCenter has answered.
+**5. Open the accounts** (you) in the table in [Part 4](#part-4-providers). Expect about $40 a month for all of them,
+or $60 once more than 100 leads a day come in. Step 8 may add $40 to $50 a month: buy nothing for it before DealerCenter has answered.
 Use a password manager, and turn on two-step sign-in everywhere.
 
-To save money, start Neon and Resend on their free plans and move to the paid ones shortly before step 10. Open Vercel
+To save money, start Neon on its free plan and move to the paid one shortly before step 10. Open Vercel
 only for step 7, which can wait until DealerCenter and the lawyer have answered.
 
 *It worked when* you can sign in to each one. *Waiting for it:* steps 6 to 10.
@@ -75,9 +75,8 @@ through the table in T3 line by line. It also says where you create the database
 **8. Connect DealerCenter's file** (Claude, with you for any new account). How depends on DealerCenter's answer (T6).
 *It worked when* Claude has read a real file of theirs from the storage. *Waiting for it:* step 10.
 
-**9. Run two checks** (you start them, Claude explains): the database under load (T5), and how well the AI judges
-replies (T7, about $5).
-*It worked when* Claude tells you that both passed. *Waiting for it:* step 10.
+**9. Check the database under load** (you start it, Claude explains; T5).
+*It worked when* Claude tells you that it passed. *Waiting for it:* step 10.
 
 ### Then: online at a test address
 
@@ -92,7 +91,7 @@ At the first login everybody also sets up an authenticator app on their phone (a
 or the one in a password manager) and saves ten recovery codes. Do that together: nothing opens without it.
 *It worked when* you can sign in at `app.` in front of your platform domain, and the dealer sees only their own leads.
 
-**12. Send the test leads** (you and the dealer). Follow [Part 2](#part-2-the-test-sheet).
+**12. Send the test leads** (you and the dealer). First the dealer sets up DealerCenter for them (T7). Then follow [Part 2](#part-2-the-test-sheet).
 *It worked when* every line there is ticked. *Waiting for it:* step 14.
 
 **13. Turn on the alarm** (you, with T10). UptimeRobot looks at the website every 5 minutes and emails you if it is
@@ -124,8 +123,8 @@ links from Google lead to a page that fits. Send one last test form, then tell t
 **To undo step 15**, put the old lines from the screenshot back. Mostly within the hour, at times a day, visitors are on
 the old website again. This works only while the old website is still running. Leave the host's settings as they are.
 
-- No lead is lost. All are still at `app.`, and the dealer and DealerCenter have their emails. Only leads marked "Held"
-  were never emailed: the dealer looks at those at `app.`.
+- No lead is lost. All are still at `app.` and in DealerCenter. Only leads marked "Held" never went there: the dealer
+  looks at those at `app.`.
 - The browser of somebody who used an old link remembers where we sent them. On the old website they may see "page not
   found" for a while. Its home page always works.
 
@@ -135,7 +134,7 @@ the old website again. This works only while the old website is still running. L
 - **Each time, compare one new and one sold car with DealerCenter.** If DealerCenter stops sending its file, you get
   an email after about a day. A file that comes but is wrong, only you or the dealer can notice.
 - **When an email says that something is wrong,** it also says what to do. If it isn't clear, ask Claude.
-- **Never cancel** the host, the database, the storage or the AI account without asking Claude what stops.
+- **Never cancel** the host, the database, the storage or the email account without asking Claude what stops.
 
 ## Part 2: the test sheet
 
@@ -148,26 +147,27 @@ Otherwise the website takes you for a robot: the lead shows as "Held", and nothi
 
 | | Form | Email to type | It worked when |
 | --- | --- | --- | --- |
-| ☐ | On a car's page: ask something about the car | yours | a reply came within 30 seconds, about this car; if it names a price, it is the right one |
-| ☐ | Sell your car | yours | the reply names your car and offers no amount |
-| ☐ | Contact | yours | a reply came |
-| ☐ | Financing, with a photo of a library or store card | yours | the reply says only that the application came in |
+| ☐ | On a car's page: ask something about the car | yours | the lead is in DealerCenter with this car and your question |
+| ☐ | Sell your car | yours | the lead is in DealerCenter with your car as the trade-in |
+| ☐ | Contact | yours | the lead is in DealerCenter, although it has no car |
+| ☐ | Financing, with a photo of a library or store card | yours | the lead is in DealerCenter and says "Credit application received.", with a link to `app.` |
 | ☐ | On an iPhone, in Safari: Financing, with a photo of such a card chosen from the photo library | yours | the photo was accepted |
-| ☐ | Contact, three times | `bounced+1@resend.dev`, then `+2`, then `+3` | each lead says "Didn't arrive", and both you and the dealer got an email about it |
 
 Then check:
 
-- ☐ The first reply uses the first name you typed. If it starts with "Hi there", the AI didn't write it: ask Claude why.
-- ☐ On your page at `app.`, "Answered in 30 s" is 100%, before you send the three to `bounced+`: those count as not
-  answered. "Typical reply" says how many Claude wrote.
-- ☐ The dealer got an email for each lead, and not in the spam folder. None shows the Social Security number.
+- ☐ DealerCenter answered each lead by email, at your address, and not in the spam folder. Nobody got a text. The website
+  itself sends shoppers nothing, so if no email came, DealerCenter's automatic answers are off (T7).
+- ☐ DealerCenter told the dealer's people about each lead, the way the dealer wants it.
+- ☐ None of these emails, and nothing in DealerCenter, shows the Social Security number or date of birth.
 - ☐ The dealer sees each lead in DealerCenter with name, email, phone and message. Look closely at "Contact" and
   "Financing": they have no car, and the rules for such emails (ADF) ask for one, so DealerCenter may drop them
   without a word. **If one is missing there, don't do step 15** before DealerCenter has said what to send instead.
 - ☐ The dealer can open the credit application at `app.`, with its photo.
 - ☐ On the iPhone the menu, the photos of a car and the phone number all work.
 
-The three leads that didn't arrive make your page at `app.` show a problem, for up to a day. That is expected.
+To see that you would hear of a lead that doesn't arrive, let Claude put `bounced@resend.dev` in place of DealerCenter's
+address at the test address, send one form, and put the right one back. The lead then says "Didn't arrive", and you get an
+email within a few minutes. Your page at `app.` shows the problem for up to a day. That is expected.
 
 Afterwards the dealer deletes the test leads in DealerCenter. At `app.` you, as the owner, can delete each test lead with
 its application, or only the application, with the buttons on the lead's page; the dealer can't.
@@ -221,7 +221,6 @@ first. A change counts only from the next deployment.
 | Name | Secret | Where the value comes from |
 | --- | --- | --- |
 | `DATABASE_URL` | yes | Neon (T5), Connect, with connection pooling **on** |
-| `ANTHROPIC_API_KEY` | yes | Claude Console, API keys: make a new one for this website |
 | `RESEND_API_KEY` | yes | Resend, API Keys, sending access only |
 | `RESEND_WEBHOOK_SECRET` | yes | Resend, Webhooks, the page of the webhook from T4 |
 | `OWNER_ALERT_EMAIL` | no | the owner's address; several with commas. Best not at the platform domain |
@@ -236,7 +235,7 @@ first. A change counts only from the next deployment.
 
 The other names in [.env.example](../../.env.example) stay out of the host: `ALLOW_PLACEHOLDER_CONFIG`,
 `EMAIL_TRANSPORT`, `PLACEHOLDER_EMAIL`, `ID_SCAN_STORAGE`, `TEST_DATABASE_URL` and `CHECK_DATABASE_URL` are for a
-developer's computer. `AI_REPLIES=off` is a switch for emergencies: every shopper then gets the dealer's standard reply.
+developer's computer.
 
 **T4. Email.** In Resend:
 
@@ -248,9 +247,9 @@ developer's computer. `AI_REPLIES=off` is a switch for emergencies: every shoppe
    `https://app.<platform domain>/api/webhooks/resend` with the events `email.bounced`, `email.failed`,
    `email.suppressed` and `email.complained`. Its page shows the signing secret.
 
-Dealers start without a `sendingDomain` of their own: replies come from `sales@` the platform domain, and answers go to
-the first address in `notifyEmails`. A dealer's own domain needs the same records in its DNS settings. Switch only while
-`/admin` shows 0 under "Not finished".
+Dealers start without a `sendingDomain` of their own: leads come to DealerCenter from `sales@` the platform domain. If
+DealerCenter has to approve the sender, give them that address. A dealer's own domain needs the same records in its DNS
+settings. Switch only while `/admin` shows 0 under "Not finished".
 
 **T5. Database.** In Neon, create a project in [AWS Oregon](https://neon.com/docs/introduction/regions). It has to be on
 the Launch plan before step 10. Switch "scale to zero" off then.
@@ -308,36 +307,27 @@ import, open the dealer at `/admin`: the list of imports says how many rows were
 have no price, mileage or photo. Photos are shown as they come and aren't made smaller: below about 1,200 pixels wide
 they look soft, and at several megabytes each they are slow on a phone.
 
-**T7. The AI's judgment.** `pnpm check:replies` without `--yes` only prints the number of calls: 253. With the real key
-they cost an estimated $2 to $5 at [$4 per million tokens in and $20
-out](https://platform.claude.com/docs/en/about-claude/pricing):
+**T7. DealerCenter's settings for leads.** The dealer does this in their own DealerCenter account, with DealerCenter's
+answers to the message on the dealer's page. The website sends each lead there and nothing to anybody else, so what
+isn't turned on there doesn't happen.
 
-```bash
-( read -rs "ANTHROPIC_API_KEY?Paste the key: "; export ANTHROPIC_API_KEY; pnpm check:replies --yes )
-```
-
-Every "Bad line approved" has to be looked at before the launch. A few good replies rejected are harmless: those
-shoppers get the standard reply. In the Claude Console, set a [monthly
-limit](https://platform.claude.com/docs/en/api/rate-limits) well above what you expect. When it is reached, or the
-credit runs out, shoppers get the standard reply.
-
-Then see how long whole replies take. The same command with `--whole` in front of `--yes` writes 46 replies the way a
-lead would, for an estimated $1 to $2:
-
-```bash
-( read -rs "ANTHROPIC_API_KEY?Paste the key: "; export ANTHROPIC_API_KEY; pnpm check:replies --whole --yes )
-```
-
-It gives the time of each call, the share of standard replies, and why they were sent. Claude stops writing after 10
-seconds and reviewing after 6. The first call of each kind is listed apart, because Claude may have to prepare the
-shape of the answer then, and again after some time without one. If the first calls are much slower than the others, or
-close to those limits, the first shopper after a quiet night gets the standard reply: tell Claude, which can then have
-the program ask once in a while. More than one standard reply in ten needs a look before the launch.
+1. **The address for leads**, for `dealercenter.leadEmail`.
+   [One company that sends leads there](https://www.fbautoreplyai.com/integrations/dealercenter) describes it under
+   Settings, "Direct Lead Import", as something like `1234567@leadsprod.dealercenter.net`. DealerCenter hasn't confirmed
+   that yet.
+2. **Automatic answers by email**, so that a shopper hears back at once. DealerCenter's [price
+   page](https://www.dealercenter.com/pricing/) lists an AI Sales Agent for $99 a month on its own. Ask whether the
+   dealer's plan has a simpler automatic answer.
+3. **Who gets a new lead**, and how they are told.
+4. **No texts to website leads.** The website's forms don't ask for permission, every lead says "Agreed to texts: no",
+   and `/texting-terms` says that nobody is texted. DealerCenter's AI Sales Agent can answer by text as well as email. Keep
+   texts off until the forms ask for permission and the lawyer has approved new terms.
 
 **T8. First deployment.**
 
 1. Complete `src/dealers/<slug>.ts`: nothing left as `TODO_FROM_OWNER`, and the dealer has confirmed everything marked
-   "OWNER REVIEW". In `about` and `faq`, write `{hours}`, `{phone}`, `{address}` and `{dealerName}`, and the website
+   "OWNER REVIEW". `openedIn`, `carsSold` and `reviews` are optional: enter only what the dealer has given and can back
+   up, reviews word for word ([google.md](google.md)). In `about` and `faq`, write `{hours}`, `{phone}`, `{address}` and `{dealerName}`, and the website
    puts in the dealer's own. The header shows the dealer's name as text; `brand.logoUrl` isn't used yet, so a real logo needs a small change to the program. Both of these are
    optional: `brand.accent` (a color for the main buttons, which are black without it; the build refuses one that is too light to see) and the video below.
 
@@ -362,7 +352,7 @@ the program ask once in a while. More than one standard reply in ten needs a loo
    until then. "Checking your address" is normal too: within minutes the owner gets the email "Alerts now go to this
    address", and about an hour later the notice is gone. If the email doesn't come, look in the spam folder first.
    Anything else needs a look.
-8. Tell the dealer that three tests are coming: each one sends them an email and goes to DealerCenter. Leave the website
+8. Tell the dealer that three tests are coming: each one goes to DealerCenter. Leave the website
    alone for a quarter of an hour, then open a car and send a form. Do it three times. The first
    connection to the database is the slow one, and the program waits only a few seconds for it. If a page fails or a form
    asks to be sent again, look for database timeouts in Vercel's log, and solve that before the test leads. Then wait an
@@ -432,8 +422,7 @@ Read on December 16, 2026. Prices are before tax and can change.
 | Host | [Vercel](https://vercel.com/pricing) | **Pro**, $20 a month, with $20 of use included | made for this kind of program; the free plan can't run a job every minute, and [isn't for business](https://vercel.com/legal/terms) |
 | Database | [Neon](https://neon.com/pricing) | **Launch**, by use: estimated $20 a month | in Oregon like the host; the free plan's 100 hours would run out, as the website never sleeps |
 | Private files | [Cloudflare R2](https://developers.cloudflare.com/r2/pricing/) | by use: 10 GB free, then about 2 cents per GB a month | private at first, and keeps no old versions |
-| Email | [Resend](https://resend.com/pricing) | **Pro**, $20 a month | the program is built for it; the free plan stops at 100 emails a day, which is 33 leads |
-| AI replies | [Claude Console](https://platform.claude.com/docs/en/about-claude/pricing) | credit, from $5: estimated a few cents per lead | the program is built for it. A Claude subscription isn't the same as this credit |
+| Email | [Resend](https://resend.com/pricing) | **Free** to start, **Pro** for $20 a month | the program is built for it. Each lead is one email, and the free plan stops at 100 a day |
 | Alarm | [UptimeRobot](https://uptimerobot.com/pricing/) | Free | checks every 5 minutes, and allows business use |
 | Copy of the program | [GitHub](https://github.com/pricing) | Free | Vercel takes new versions from there |
 

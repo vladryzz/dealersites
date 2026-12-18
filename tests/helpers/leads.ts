@@ -5,7 +5,7 @@ import { encryptPII } from "@/credit/crypto";
 import { parseCreditApp, type CreditAppDetails } from "@/credit/schema";
 import { application } from "./credit";
 
-/** A lead that was handled without trouble, 9 seconds after it came in. */
+/** A lead that went to DealerCenter without trouble. */
 export function makeLead(extra: Partial<Prisma.LeadUncheckedCreateInput> = {}) {
   const createdAt = (extra.createdAt as Date | undefined) ?? new Date(Date.now() - 60 * 60 * 1000);
   return prisma.lead.create({
@@ -17,10 +17,7 @@ export function makeLead(extra: Partial<Prisma.LeadUncheckedCreateInput> = {}) {
       lastName: "McSample",
       email: "testy@example.com",
       createdAt,
-      replyStatus: "SENT",
-      replySentAt: new Date(createdAt.getTime() + 9_000),
       adfStatus: "SENT",
-      dealerAlertStatus: "SENT",
       attempts: 1,
       nextAttemptAt: null,
       ...extra,

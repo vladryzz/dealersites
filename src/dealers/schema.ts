@@ -1,17 +1,12 @@
 import { z } from "zod";
 import { isVisibleAccent } from "./format";
 import { circleIn, listedTwice } from "./redirect";
+import { TYPE_SLUGS } from "./type-slugs";
 
 /** Marker for values only the dealership owner can supply. */
 export const PLACEHOLDER = "TODO_FROM_OWNER";
 
-/**
- * Placeholders allowed in replyTemplate subject/body. None may hold text a shopper typed: nobody checks
- * the filled template before it goes to the address they gave.
- */
-export const REPLY_PLACEHOLDERS = ["vehicle", "dealerName", "phone", "address", "hours"] as const;
-
-/** Those allowed in `about` and the answers in `faq`, so that a change of hours, phone or address is made in one place. */
+/** Placeholders allowed in `about` and the answers in `faq`, so that a change of hours, phone or address is made in one place. */
 export const PAGE_PLACEHOLDERS = ["dealerName", "phone", "address", "hours"] as const;
 
 const nonEmpty = z.string().trim().min(1);
@@ -22,7 +17,6 @@ const textWith = (placeholders: readonly string[]) =>
       if (!placeholders.includes(name)) ctx.addIssue({ code: "custom", message: `Unknown placeholder {${name}}` });
     }
   });
-const templateText = textWith(REPLY_PLACEHOLDERS);
 const pageText = textWith(PAGE_PLACEHOLDERS);
 
 function isTimeZone(name: string): boolean {
@@ -49,6 +43,9 @@ const oldPath = sitePath.regex(/^[^?#]*$/, 'must end before any "?" or "#"');
 /** Where a picture or a video is: on the web with https, or a path of this site. */
 const mediaAddress = z.string().regex(/^(https:\/\/[^/\s]+\/|\/(?!\/))\S+$/, 'must be an https address, or a path that starts with one "/"');
 
+/** A month, as YYYY-MM. */
+const month = z.string().regex(/^(19|20)\d\d-(0[1-9]|1[0-2])$/, "must be a month like 2015-06");
+
 /** Where the placeholder still stands, like "dealercenter.leadEmail". */
 function placeholderPaths(value: unknown, path = ""): string[] {
   if (typeof value === "string") return value.includes(PLACEHOLDER) ? [path] : [];
@@ -69,7 +66,6 @@ export const DealerConfigSchema = z
       /** What stands between the photo links in their column, like "|" or ",". */
       photoSeparator: z.string().min(1),
     }),
-    notifyEmails: z.array(nonEmpty).min(1),
     phone: nonEmpty,
     address: z.object({ street: nonEmpty, city: nonEmpty, state: nonEmpty, zip: nonEmpty }),
     geo: z.object({ lat: z.number(), lng: z.number() }).optional(),
@@ -103,6 +99,33 @@ export const DealerConfigSchema = z
     tagline: nonEmpty,
     about: pageText,
     faq: z.array(z.object({ q: nonEmpty, a: pageText })),
+    /** Cities whose shoppers the dealer also serves. Each gets a page, /used-cars/<slug>. Only where the way there differs: copies of a page harm the rank. */
+    nearby: z
+      .array(
+        z.object({
+          slug: z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/),
+          city: nonEmpty,
+          state: nonEmpty,
+          /** How to get to the dealer from there. */
+          way: pageText,
+        }),
+      )
+      .refine((cities) => new Set([...TYPE_SLUGS, ...cities.map(({ slug }) => slug)]).size === TYPE_SLUGS.length + cities.length, "nearby has a slug twice, or one that a type of car has")
+      .optional(),
+    /** The month the dealer opened. The home page counts the years. */
+    openedIn: month.optional(),
+    /** The dealer's own count of all cars it has sold. Shown as "1,200+". */
+    carsSold: z.number().int().positive().optional(),
+    /** Real reviews by customers, word for word, chosen by the dealer. The page always links to all of them. */
+    reviews: z
+      .object({
+        /** The dealer's profile on Google, where all reviews are. */
+        url: z.url({ protocol: /^https$/ }),
+        /** As Google showed it that month. */
+        rating: z.object({ value: z.number().min(1).max(5), count: z.number().int().positive(), asOf: month }).optional(),
+        picks: z.array(z.object({ text: nonEmpty, author: nonEmpty, when: month })).min(1),
+      })
+      .optional(),
     sendingDomain: z.string().optional(),
     /** Old address to ours, both as paths: { "/inventory.aspx": "/" }. See `redirectTarget`. */
     redirects: z.record(oldPath, sitePath).superRefine((redirects, ctx) => {
@@ -118,7 +141,6 @@ export const DealerConfigSchema = z
     legalApprovedOn: z.union([z.literal(PLACEHOLDER), z.iso.date()], {
       error: `legalApprovedOn must be a date like 2027-01-31, or ${PLACEHOLDER} until the legal texts are approved`,
     }),
-    replyTemplate: z.object({ subject: templateText, body: templateText }),
     smsEnabled: z.literal(false),
   })
   .superRefine((config, ctx) => {
@@ -132,6 +154,9 @@ export const DealerConfigSchema = z
         code: "custom",
         message: `Dealer "${config.slug}" still has ${PLACEHOLDER} values (${open.join(", ")}); fill them in before deploying`,
       });
+    }
+    if (config.openedIn && isTimeZone(config.timeZone) && config.openedIn > today(config.timeZone).slice(0, 7)) {
+      ctx.addIssue({ code: "custom", path: ["openedIn"], message: `openedIn (${config.openedIn}) is in the future` });
     }
     if (config.legalApprovedOn !== PLACEHOLDER && isTimeZone(config.timeZone) && config.legalApprovedOn > today(config.timeZone)) {
       ctx.addIssue({ code: "custom", path: ["legalApprovedOn"], message: `legalApprovedOn (${config.legalApprovedOn}) is in the future` });

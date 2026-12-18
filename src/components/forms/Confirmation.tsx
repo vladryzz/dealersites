@@ -16,27 +16,11 @@ export function ConfirmationBox({ ref, title, children }: BoxProps) {
   );
 }
 
-/** Says that an email is on its way. */
-export function Confirmation({ ref, text, email, children }: {
-  ref: Ref<HTMLDivElement>;
-  /** Ends right before the email address. */
-  text: string;
-  email: string;
-  children?: ReactNode;
-}) {
-  const [mailbox, host] = email.split(/(?<=@)/);
+/** For a form that is on its way to DealerCenter, which answers. It promises no email of ours. */
+export function Confirmation({ ref, text, children }: { ref: Ref<HTMLDivElement>; text: string; children?: ReactNode }) {
   return (
-    <ConfirmationBox
-      ref={ref}
-      title={
-        <>
-          {text} {mailbox}
-          {/* A long address breaks after the @ rather than anywhere. */}
-          <wbr />
-          {host}.
-        </>
-      }
-    >
+    <ConfirmationBox ref={ref} title={text}>
+      <p className="mt-1 text-ink-2">Someone from the dealership will get back to you.</p>
       {children}
     </ConfirmationBox>
   );

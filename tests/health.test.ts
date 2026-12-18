@@ -86,10 +86,10 @@ describe("when the owner can't be told", () => {
     vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 5_001 });
     await expectAnswer(503);
   });
-  test("200 after an email to a dealer came back: that is for the owner's page", async () => {
+  test("503 after the email about held leads came back: it goes to the same address", async () => {
     await notice({ kind: "HELD", dealerSlug: "aamotorpdx" });
     await cameBack();
-    await expectAnswer(200);
+    await expectAnswer(503);
   });
 });
 

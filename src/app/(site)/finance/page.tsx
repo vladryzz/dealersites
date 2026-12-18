@@ -22,7 +22,7 @@ export async function generateMetadata(): Promise<Metadata> {
 type Props = { searchParams: Promise<{ car?: string | string[] }> };
 
 // Each of these is a promise that the code in src/credit keeps. Change them together. `kept` is what the lead
-// holds and the emails say.
+// holds and DealerCenter gets.
 const promises = (kept: string) => [
   {
     icon: Lock,
@@ -50,12 +50,12 @@ export default async function FinancePage({ searchParams }: Props) {
   // The form says in `data-credit-stage` how far it is. On phones it comes first after the first step.
   return (
     <div className="group/page mx-auto grid max-w-7xl gap-x-16 gap-y-8 px-5 pt-8 pb-16 sm:px-8 lg:grid-cols-[5fr_7fr] lg:pt-12 lg:pb-24">
-      <div className="self-start max-lg:group-has-data-[credit-stage=later]/page:sr-only max-lg:group-has-data-[credit-stage=sent]/page:sr-only lg:sticky lg:top-12">
+      <div className="self-start max-lg:group-has-data-[credit-stage=later]/page:sr-only max-lg:group-has-data-[credit-stage=sent]/page:sr-only lg:sticky lg:top-[calc(var(--header)+1rem)]">
         <h1 className="text-[2.5rem] leading-[1.05] font-semibold tracking-[-0.03em] text-balance sm:text-[3.25rem] lg:text-6xl">
           Apply for financing
         </h1>
         <p className="mt-4 text-lg text-ink-2 group-has-data-[credit-stage=sent]/page:hidden max-lg:group-has-data-[credit-stage=later]/page:hidden">
-          Six short steps. We&apos;ll confirm by email.
+          Six short steps. Then we&apos;ll get back to you.
         </p>
         <div className="max-lg:group-has-data-[credit-stage=later]/page:hidden max-lg:group-has-data-[credit-stage=sent]/page:hidden">
           <h2 className="mt-8 text-lg font-semibold tracking-tight max-lg:mt-6">What happens to your details</h2>

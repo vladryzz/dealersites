@@ -1,23 +1,25 @@
 import { errorCode } from "@/credit/error-code";
 import { prisma } from "@/db/client";
-import { getDealer } from "@/dealers";
 import type { Notice, NoticeKind, Prisma } from "@/generated/prisma/client";
 import { ownerAddresses, ownerAddressMark } from "@/watch/owner-address";
-import { alertAddresses, EmailFailure, fromAddress, ownerFromAddress, sendEmail } from "./email";
+import { EmailFailure, ownerFromAddress, sendEmail } from "./email";
 import { LEASE_MS, MAX_ATTEMPTS, RETRY_DELAYS_MINUTES } from "./process";
 
-// Our emails to dealers and the owner that aren't part of a lead's steps. A row per email works like those
+// Our emails to the owner. Nobody else gets one: the dealer's people hear from DealerCenter. A row per email works like those
 // steps: one run has it at a time, its text is saved before it is sent, and a retry repeats it with the same
-// key. Whoever writes one makes sure that there is only one (held-notice.ts, bounce.ts, watch/owner-alert.ts).
+// key. Whoever writes one makes sure that there is only one (held-notice.ts, watch/owner-alert.ts).
 
 /** The start of the idempotency key. Never changed while emails with it may still be due. */
 const KEY_PREFIX: Record<NoticeKind, string> = { HELD: "held", REPLY_PROBLEM: "reply", ADF_PROBLEM: "dealercenter", OWNER: "owner" };
+
+/** What we write today. The other kinds went to dealers once. */
+export const OWNER_KINDS = ["HELD", "OWNER"] satisfies NoticeKind[];
 
 /** The columns of a new one, due at once. */
 export const newNotice = (now: Date, text: { subject: string; text: string }) => ({ ...text, lastTriedAt: now, nextAttemptAt: now });
 
 /**
- * Sends the notices that are due, the owner's first and the others by age, and says how many went out. Starts
+ * Sends the notices that are due, those about trouble first and the others by age, and says how many went out. Starts
  * none after `until`. Never throws, and one that fails doesn't stop the others.
  */
 export async function sendDueNotices(until = Infinity, onProgress: () => Promise<void> = async () => {}): Promise<number> {
@@ -25,9 +27,9 @@ export async function sendDueNotices(until = Infinity, onProgress: () => Promise
   try {
     const oldest = { orderBy: { createdAt: "asc" }, take: 50, select: { id: true } } as const;
     const isDue = { nextAttemptAt: { lte: new Date() } };
-    const forOwner = await prisma.notice.findMany({ where: { ...isDue, kind: "OWNER" }, ...oldest });
-    const forDealers = await prisma.notice.findMany({ where: { ...isDue, kind: { not: "OWNER" } }, ...oldest });
-    for (const { id } of [...forOwner, ...forDealers]) {
+    const aboutTrouble = await prisma.notice.findMany({ where: { ...isDue, kind: "OWNER" }, ...oldest });
+    const others = await prisma.notice.findMany({ where: { ...isDue, kind: { not: "OWNER" } }, ...oldest });
+    for (const { id } of [...aboutTrouble, ...others]) {
       if (Date.now() >= until) break;
       const notice = await claim(id);
       if (notice && (await send(notice))) sent++;
@@ -49,19 +51,13 @@ async function claim(id: string): Promise<Notice | null> {
   return count === 1 ? prisma.notice.findUnique({ where: { id } }) : null;
 }
 
-function envelope({ dealerSlug }: Notice): { from: string; to: string[] } {
-  if (dealerSlug === null) return { from: ownerFromAddress(), to: ownerAddresses() };
-  const dealer = getDealer(dealerSlug);
-  return { from: fromAddress(dealer), to: alertAddresses(dealer) };
-}
-
 async function send(notice: Notice): Promise<boolean> {
   const { id, kind, subject, text, attempts } = notice;
   let emailId: string | null = null;
   let problem: string | null = null;
-  const sentTo = kind === "OWNER" ? ownerAddressMark() : null;
+  const sentTo = ownerAddressMark();
   try {
-    ({ id: emailId } = await sendEmail({ ...envelope(notice), subject, text, idempotencyKey: `${KEY_PREFIX[kind]}/${id}/notice` }));
+    ({ id: emailId } = await sendEmail({ from: ownerFromAddress(), to: ownerAddresses(), subject, text, idempotencyKey: `${KEY_PREFIX[kind]}/${id}/notice` }));
   } catch (error) {
     problem = error instanceof EmailFailure ? error.reason : "unexpected";
     console.error("Notice not sent", { notice: id, kind, dealer: notice.dealerSlug, attempt: attempts, code: problem });

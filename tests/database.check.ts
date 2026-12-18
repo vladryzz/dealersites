@@ -14,7 +14,7 @@ vi.mock("next/server", async (original) => ({ ...(await original<object>()), aft
 vi.mock("@/dealers/aamotorpdx", async (original) => {
   const { aamotorpdx } = await original<typeof import("@/dealers/aamotorpdx")>();
   const dealercenter = { ...aamotorpdx.dealercenter, leadEmail: "adf@dealercenter.example.com" };
-  return { aamotorpdx: { ...aamotorpdx, dealercenter, notifyEmails: ["sales@dealer.example.com"] } };
+  return { aamotorpdx: { ...aamotorpdx, dealercenter } };
 });
 
 const url = process.env.DATABASE_URL!;
@@ -138,14 +138,14 @@ test("login limits: of 40 guesses at once at many accounts from one address, 20 
   expect(results.filter(Boolean)).toHaveLength(20);
 });
 
-test("of 20 runs started at once for one lead, one sends its three emails", async () => {
+test("of 20 runs started at once for one lead, one sends its email", async () => {
   const { id } = await prisma.lead.create({ data: { ...person, ...EMAIL, dealerSlug: SLUG, idempotencyKey: randomUUID() } });
   await atOnce(20, (server) => server.processLead(id));
-  expect(provider.requests.map(stepOf)).toEqual(["reply", "adf", "alert"]);
+  expect(provider.requests.map(stepOf)).toEqual(["adf"]);
   expect((await prisma.lead.findUniqueOrThrow({ where: { id } })).attempts).toBe(1);
 });
 
-test("of 12 jobs started at once, one writes to the dealer about held leads", async () => {
+test("of 12 jobs started at once, one writes to the owner about held leads", async () => {
   await there(3, SPAM);
   const sent = await atOnce(12, async (server) => (await server.queueHeldNotices(), await server.sendDueNotices()));
   expect(sent.filter((count) => count > 0)).toEqual([1]);

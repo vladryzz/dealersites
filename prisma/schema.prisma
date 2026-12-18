@@ -76,9 +76,9 @@ enum DeliveryProblem {
 
 /// What an email of ours that isn't part of a lead's steps is about.
 enum NoticeKind {
-  /// To the dealer: leads are held.
+  /// To the owner: leads of a dealer are held.
   HELD
-  /// To the dealer: the reply to a shopper, or the email to DealerCenter, didn't arrive.
+  /// No longer written: the reply to a shopper, or the email to DealerCenter, didn't arrive.
   REPLY_PROBLEM
   ADF_PROBLEM
   /// To the owner: troubles that started, go on or are over.
@@ -227,7 +227,7 @@ model Lead {
 model Notice {
   id            String     @id @default(cuid())
   kind          NoticeKind
-  /// Null: it goes to the owner.
+  /// The dealer it is about, if it is about one.
   dealerSlug    String?
   /// The one lead it is about, if it is about one.
   leadId        String?
@@ -247,7 +247,7 @@ model Notice {
   problem       DeliveryProblem?
   /// When it was given up, or a problem was reported.
   failedAt      DateTime?
-  /// Only for the owner's: a few characters of a hash of the addresses at the last try, to see when they change.
+  /// A few characters of a hash of the addresses at the last try, to see when they change.
   sentTo        String?
   /// The held leads it tells about.
   leads         Lead[]     @relation("held")

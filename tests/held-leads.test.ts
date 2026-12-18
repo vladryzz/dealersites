@@ -31,7 +31,7 @@ vi.mock("@/storage/bucket", () => ({
 vi.mock("@/dealers/aamotorpdx", async (original) => {
   const { aamotorpdx } = await original<typeof import("@/dealers/aamotorpdx")>();
   const dealercenter = { ...aamotorpdx.dealercenter, leadEmail: "adf@dealercenter.example.com" };
-  return { aamotorpdx: { ...aamotorpdx, dealercenter, notifyEmails: ["sales@dealer.example.com"] } };
+  return { aamotorpdx: { ...aamotorpdx, dealercenter } };
 });
 
 const { submitLead, submitLeadForm } = await import("@/leads/submit");
@@ -54,7 +54,7 @@ const SECOND = 1000;
 const MINUTE = 60 * SECOND;
 const HOUR = 60 * MINUTE;
 const ago = (ms: number) => new Date(Date.now() - ms);
-/** The part of the retry job that tells dealers about held leads. */
+/** The part of the retry job that tells the owner about held leads. */
 const sendHeldNotices = async () => (await queueHeldNotices(), await sendDueNotices());
 const tokenFrom = (msAgo: number, dealer = DEALER) => formToken(dealer, Date.now() - msAgo);
 
@@ -70,7 +70,7 @@ const there = (count: number, extra: Partial<Prisma.LeadCreateManyInput> = {}) =
   prisma.lead.createMany({
     data: Array.from({ length: count }, () => ({
       dealerSlug: DEALER, type: "CONTACT" as const, idempotencyKey: randomUUID(), firstName: "Testy", lastName: "McSample",
-      email: `${randomUUID()}@example.com`, nextAttemptAt: null, replyStatus: "SENT" as const, adfStatus: "SENT" as const, dealerAlertStatus: "SENT" as const,
+      email: `${randomUUID()}@example.com`, nextAttemptAt: null, adfStatus: "SENT" as const,
       ...extra,
     })),
   });
@@ -102,7 +102,7 @@ beforeEach(async () => {
   vi.stubEnv("PLATFORM_SENDING_DOMAIN", "platform.example.com");
   vi.stubEnv("PII_ENCRYPTION_KEY", TEST_KEY);
   vi.stubEnv("ID_SCAN_STORAGE", "");
-  vi.stubEnv("AI_REPLIES", "off");
+  vi.stubEnv("OWNER_ALERT_EMAIL", "sam@owner.example.com");
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -176,7 +176,7 @@ describe("limits, at their edges", () => {
     for (const email of variants) expect(await outcomeOf(lead({ email })), email).toBe("sent");
     expect(await outcomeOf(lead({ email: "testy+e@example.com" }))).toBe("SAME_EMAIL");
     expect(await outcomeOf(lead({ email: "testy@other.example.com" }))).toBe("sent");
-    // Kept as typed, because that is where a reply has to go.
+    // Kept as typed, because that is where DealerCenter writes to.
     expect(await prisma.lead.count({ where: { email: "testy+a@example.com" } })).toBe(1);
   });
 
@@ -199,14 +199,14 @@ describe("limits, at their edges", () => {
     expect(await prisma.lead.count({ where: { visitorKey: { not: null } } })).toBe(0);
   });
 
-  const spam = { heldReason: "HIDDEN_FIELD" as const, replyStatus: "PENDING" as const };
+  const spam = { heldReason: "HIDDEN_FIELD" as const, adfStatus: "PENDING" as const };
 
-  test("a flood of held leads doesn't hold or refuse a real one: it gets its normal reply", async () => {
+  test("a flood of held leads doesn't hold or refuse a real one: it goes to DealerCenter", async () => {
     await there(600, { ...spam, createdAt: ago(59 * MINUTE) });
     await there(600, { ...spam, createdAt: ago(20 * HOUR) });
     expect(await outcomeOf(lead())).toBe("sent");
     await runAfter();
-    expect(provider.steps).toEqual(["reply", "adf", "alert"]);
+    expect(provider.steps).toEqual(["adf"]);
   });
 
   test("the 41st real lead within an hour is held, whatever spam came with it", async () => {
@@ -342,8 +342,8 @@ describe("what the shopper sees", () => {
     for (const [name, value] of Object.entries({ type, idempotencyKey, firstName, lastName, email, website, formToken: token, ...fields })) data.set(name, value!);
     return data;
   }
-  test("a held lead is confirmed without an address to which a reply would go", async () => {
-    expect(await submitLeadForm(START, form({}))).toEqual({ status: "sent", firstName: "Testy", email: "testy@example.com" });
+  test("a held lead is confirmed in other words", async () => {
+    expect(await submitLeadForm(START, form({}))).toEqual({ status: "sent", firstName: "Testy" });
     const held = form({ website: "x" });
     expect(await submitLeadForm(START, held)).toEqual({ status: "held", firstName: "Testy" });
     expect(await submitLeadForm(START, held)).toEqual({ status: "held", firstName: "Testy" });
@@ -379,40 +379,35 @@ describe("nothing is sent for a held lead", () => {
   }
   const leadEmails = () => provider.requests.filter(({ idempotencyKey }) => idempotencyKey.startsWith("lead/"));
 
-  test("a normal lead gets its reply within 30 seconds, a held one nothing", async () => {
-    const normal = await submitLead(lead());
+  test("a normal lead goes to DealerCenter, a held one nowhere", async () => {
+    await submitLead(lead());
     const heldId = await hold();
     await runAfter();
     await processLead(heldId);
-    expect(provider.steps).toEqual(["reply", "adf", "alert"]);
-    const sent = await read((normal as { leadId: string }).leadId);
-    expect(sent.replySentAt!.getTime() - sent.createdAt.getTime()).toBeLessThan(30_000);
+    expect(provider.steps).toEqual(["adf"]);
     expect(await read(heldId)).toMatchObject({
-      heldReason: "HIDDEN_FIELD", attempts: 0, nextAttemptAt: null, replyText: null, adfText: null, alertText: null,
-      replyStatus: "PENDING", adfStatus: "PENDING", dealerAlertStatus: "PENDING",
+      heldReason: "HIDDEN_FIELD", attempts: 0, nextAttemptAt: null, adfText: null, adfStatus: "PENDING",
     });
   });
 
   test.each([
     ["due again", { attempts: 0 }],
-    ["left behind by a crash", { attempts: 3, adfText: "x", replyText: "x", replySubject: "x" }],
+    ["left behind by a crash", { attempts: 3, adfText: "x" }],
     ["left behind by a crash in the last attempt", { attempts: 6 }],
   ])("also not by the retry job, if its row says it is %s", async (_, data) => {
-    const claude = vi.fn();
     const id = await hold();
     await prisma.lead.update({ where: { id }, data: { createdAt: ago(10 * MINUTE), nextAttemptAt: new Date(0), ...data } });
     await retryDueLeads();
-    await processLead(id, { claude: { beta: { messages: { create: claude } } } as never });
+    await processLead(id);
     expect(leadEmails()).toEqual([]);
-    expect(claude).not.toHaveBeenCalled();
-    expect(await read(id)).toMatchObject({ attempts: data.attempts, replyStatus: "PENDING", adfStatus: "PENDING" });
+    expect(await read(id)).toMatchObject({ attempts: data.attempts, adfStatus: "PENDING" });
   });
 
   test("held leads that look due don't take the places of others", async () => {
-    await there(8, { heldReason: "TOO_FAST", replyStatus: "PENDING", createdAt: ago(HOUR), nextAttemptAt: new Date(0) });
-    await there(1, { email: "real@example.com", replyStatus: "PENDING", createdAt: ago(5 * MINUTE), nextAttemptAt: ago(MINUTE) });
+    await there(8, { heldReason: "TOO_FAST", adfStatus: "PENDING", createdAt: ago(HOUR), nextAttemptAt: new Date(0) });
+    await there(1, { firstName: "Real", adfStatus: "PENDING", createdAt: ago(5 * MINUTE), nextAttemptAt: ago(MINUTE) });
     await retryDueLeads();
-    expect(leadEmails().map(({ to }) => to)).toEqual([["real@example.com"]]);
+    expect(leadEmails().map(({ text }) => /"first">(\w+)</.exec(text)?.[1])).toEqual(["Real"]);
   });
 });
 
@@ -439,7 +434,7 @@ describe("a credit application", () => {
   test("a normal one is sent on", async () => {
     expect(await submitCreditApp(finance())).toEqual({ ok: true, leadId: expect.any(String), held: false });
     await runAfter();
-    expect(provider.steps).toEqual(["reply", "adf", "alert"]);
+    expect(provider.steps).toEqual(["adf"]);
   });
 
   test("the limits are shared with the other forms: held, then refused without a trace of the scan", async () => {
@@ -575,7 +570,7 @@ describe("a flood", () => {
     const again = await submitLead(input);
     expect(again).toMatchObject({ ok: true, held: false });
     await runAfter();
-    expect(provider.steps).toEqual(["reply", "adf", "alert"]);
+    expect(provider.steps).toEqual(["adf"]);
     expect(await prisma.lead.count()).toBe(1);
     // It was saved, so nothing was refused.
     expect(await prisma.refusedForms.count()).toBe(0);
@@ -716,7 +711,7 @@ describe("the purge", () => {
 
 describe("the email about held leads", () => {
   const hold = (count: number, extra: Partial<Prisma.LeadCreateManyInput> = {}) =>
-    there(count, { heldReason: "TOO_FAST", firstName: "Cheap-Pills", message: "Buy now", replyStatus: "PENDING", adfStatus: "PENDING", dealerAlertStatus: "PENDING", ...extra });
+    there(count, { heldReason: "TOO_FAST", firstName: "Cheap-Pills", message: "Buy now", adfStatus: "PENDING", ...extra });
   /** Moves everything about the notices into the past instead of waiting. */
   const pass = async (ms: number) => {
     for (const { id, createdAt, lastTriedAt, nextAttemptAt } of await prisma.notice.findMany()) {
@@ -744,14 +739,14 @@ describe("the email about held leads", () => {
     expect(await sendHeldNotices()).toBe(0);
     expect(provider.delivered).toHaveLength(1);
     const [first] = provider.delivered;
-    expect(first).toMatchObject({ to: ["sales@dealer.example.com"], from: "A&A MOTOR PDX <sales@platform.example.com>", subject: "7 leads held on your website" });
-    expect(first.text).toContain("https://app.platform.example.com/portal");
+    expect(first).toMatchObject({ to: ["sam@owner.example.com"], from: "Dealer Sites <alerts@platform.example.com>", subject: "A&A MOTOR PDX: 7 leads held" });
+    expect(first.text).toContain("https://app.platform.example.com/admin/dealers/aamotorpdx");
     expect(JSON.stringify(first)).not.toMatch(/Cheap|Pills|Buy|@example\.com/);
     expect(first.replyTo).toBeUndefined();
 
     await pass(2 * MINUTE);
     expect(await sendHeldNotices()).toBe(1);
-    expect(provider.delivered.map(({ subject }) => subject)).toEqual(["7 leads held on your website", "30 leads held on your website"]);
+    expect(provider.delivered.map(({ subject }) => subject)).toEqual(["A&A MOTOR PDX: 7 leads held", "A&A MOTOR PDX: 30 leads held"]);
     await pass(2 * HOUR);
     expect(await sendHeldNotices()).toBe(0); // nothing new
   });
@@ -759,7 +754,7 @@ describe("the email about held leads", () => {
   test("one lead is not called leads", async () => {
     await hold(1);
     await sendHeldNotices();
-    expect(provider.delivered[0].subject).toBe("1 lead held on your website");
+    expect(provider.delivered[0].subject).toBe("A&A MOTOR PDX: 1 lead held");
   });
 
   test("of jobs started together only the first finds leads to tell about", async () => {
@@ -812,7 +807,7 @@ describe("the email about held leads", () => {
     expect(await sendHeldNotices()).toBe(0); // within the hour
     await pass(2 * MINUTE);
     expect(await sendHeldNotices()).toBe(1);
-    expect(provider.delivered.map(({ subject }) => subject)).toEqual(["3 leads held on your website"]);
+    expect(provider.delivered.map(({ subject }) => subject)).toEqual(["A&A MOTOR PDX: 3 leads held"]);
   });
 
   test("a broken database doesn't throw into the job, and only a code is logged", async () => {

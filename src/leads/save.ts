@@ -207,7 +207,7 @@ type Saved = { result: SaveResult; isNew: boolean } | { refusedBy: RefusalRule }
 
 /**
  * After an answer that couldn't confirm anything, once the saving has ended. A lead that was saved all the
- * same is processed, so its shopper gets the reply in time. If it took too long and wasn't saved, it was refused.
+ * same is processed, so it reaches DealerCenter in time. If it took too long and wasn't saved, it was refused.
  */
 async function finishUnsure(form: SentForm, { isTimeout }: { isTimeout: boolean }): Promise<void> {
   const saved = await alreadyUsed(prisma, form).catch(() => null);

@@ -25,20 +25,14 @@ export function LeadTable({ leads, timeZone, now }: { leads: ListedLead[]; timeZ
               {name}
             </th>
           ))}
-          <th scope="col" className={`${HEAD_CELL} text-right lg:pr-10`}>
-            Replied in
-          </th>
           <th scope="col" className={HEAD_CELL}>
             DealerCenter
-          </th>
-          <th scope="col" className={HEAD_CELL}>
-            Alert email
           </th>
         </tr>
       </thead>
       <tbody className={BODY}>
         {leads.map((lead) => {
-          const [reply, crm, alert] = stepStates(lead, now);
+          const [crm] = stepStates(lead, now);
           const car = leadCar(lead);
           // On a phone only trouble is worth a line.
           const step = (tone: StepTone) => `${CELL} ${["done", "waiting", "none"].includes(tone) ? "max-lg:hidden" : ""}`;
@@ -61,17 +55,9 @@ export function LeadTable({ leads, timeZone, now }: { leads: ListedLead[]; timeZ
               </td>
               {/* Gets the width that the other cells leave. The lead's own page has the whole name. */}
               <td className={`${CELL} max-xl:hidden xl:w-full xl:max-w-0 xl:truncate`}>{car}</td>
-              <td className={`${CELL} max-lg:order-4 max-lg:basis-full lg:pr-10 lg:text-right`}>
-                <span className={CELL_LABEL}>{reply.tone === "done" ? "Replied in " : "Reply: "}</span>
-                {reply.tone === "done" ? <span className="tabular-nums max-lg:text-ink-2">{reply.label}</span> : <Status tone={reply.tone} label={reply.short ?? reply.label} />}
-              </td>
-              <td className={`${step(crm.tone)} max-lg:order-5 max-lg:basis-full`}>
+              <td className={`${step(crm.tone)} max-lg:order-4 max-lg:basis-full`}>
                 <span className={CELL_LABEL}>DealerCenter: </span>
                 <Status tone={crm.tone} label={crm.short ?? crm.label} />
-              </td>
-              <td className={`${step(alert.tone)} max-lg:order-6 max-lg:basis-full`}>
-                <span className={CELL_LABEL}>Alert email: </span>
-                <Status tone={alert.tone} label={alert.short ?? alert.label} />
               </td>
             </tr>
           );

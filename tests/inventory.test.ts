@@ -3,14 +3,12 @@ import path from "node:path";
 import { beforeEach, describe, expect, test } from "vitest";
 import { prisma } from "@/db/client";
 import { getDealer } from "@/dealers";
-import { vehicleTitle } from "@/inventory/format";
-import { guardReply } from "@/leads/guard";
-import { templateReply } from "@/leads/reply";
+import { buildAdf } from "@/leads/adf";
 import { plainText, wholeNumber } from "@/inventory/feed-text";
 import { mapBodyType, parseFeed, type VehicleInput } from "@/inventory/feed";
 import { importInventory } from "@/inventory/import";
 import { resetDb } from "./helpers/db";
-import { context, email } from "./helpers/reply";
+import { lead } from "./helpers/samples";
 
 const SLUG = "aamotorpdx";
 const fieldMap = getDealer(SLUG).dealercenter.fieldMap;
@@ -297,13 +295,11 @@ describe("a row whose cells may have shifted", () => {
       await listBefore("CE249S1234");
       expect(await importWith(row({ 0: "ce249s1234", 1: [] }))).toMatchObject({ status: "LISTED", price: 0, vin: "CE249S1234" });
     });
-    test("the next reply names no price", async () => {
+    test("the next lead names the car but no price", async () => {
       await listBefore();
-      const ctx = context("VEHICLE", { vehicle: await importWith(row({ 1: [] })) });
-      const { text } = templateReply(ctx);
-      expect(text).toContain(`The ${vehicleTitle(ctx.vehicle!)} is currently listed.`);
-      expect(text).not.toContain("$");
-      for (const price of ["$18,500", "$98,200"]) expect(guardReply(email(`The Chevrolet Express is currently listed at ${price}.`), ctx)).toMatchObject({ ok: false });
+      const text = buildAdf(lead("VEHICLE"), await importWith(row({ 1: [] })), getDealer(SLUG));
+      expect(text).toContain("<model>Express 2500</model>");
+      expect(text).not.toMatch(/price|18,?500|98,?200/i);
     });
     describe("and a row that names no car", () => {
       const unnamed = row({ 0: [] });

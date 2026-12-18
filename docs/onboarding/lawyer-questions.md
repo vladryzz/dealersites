@@ -4,9 +4,9 @@ A&A MOTOR PDX is a used-car dealership at 5713 SE 82nd Ave, Portland, Oregon. I 
 it to the dealership. The website goes online only after you and the dealership have approved the texts. Attached are
 the privacy page and the texting terms. Please correct the wording directly where you can.
 
-**What the website does.** Shoppers ask about a car, offer theirs for sale, write a message, or apply for financing. An
-AI service (Anthropic's Claude) helps to write the first reply, by email. The dealership gets each request by email and
-in DealerCenter, its dealership software.
+**What the website does.** Shoppers ask about a car, offer theirs for sale, write a message, or apply for financing. The
+website sends each request by email to DealerCenter, the dealership's software, and the dealership answers from there.
+DealerCenter may send its first answer automatically. The website itself sends shoppers nothing.
 
 **What the credit application asks for.** Name, email, phone (optional), date of birth, address, rent or own and since
 when, work status, time at the job, employer (optional), monthly income before taxes, down payment, and Social Security
@@ -22,18 +22,17 @@ and I see that list with the application. I get an email if one login opens 15 o
 hours. Logins and failed tries are recorded with the user and the time, and deleted after 365 days.
 
 **What happens to it.** It is stored encrypted and deleted after 90 days. Name, email, phone, the chosen car and the fact
-that somebody applied aren't encrypted. They go to the dealership by email and to DealerCenter, and are kept like any
-other request, without a set limit. Database backups can hold a deleted application for about
+that somebody applied aren't encrypted. They go to DealerCenter by email, and are kept like any other request, without a set limit. Database backups can hold a deleted application for about
 one more day. If somebody asks for it, I can delete an application before the 90 days are over, or a whole request. What
 stays then is who deleted it and when, and who had opened the application, without anything about the shopper. Copies in
-the dealership's emails and in DealerCenter stay until the dealership deletes them.
+DealerCenter and in the dealership's emails stay until the dealership deletes them.
 
 **What people type into messages.** The website removes what it recognizes as a Social Security number or a date of
 birth from a message before it stores it. It can miss one.
 
 **Which companies hold or carry the data.** Vercel (host), Neon (database), Cloudflare R2 (the encrypted photos of IDs),
-Resend (email: the reply to the shopper, and each request to the dealership and DealerCenter) and Anthropic (the AI).
-The privacy page names the kinds of companies, and only Anthropic by name. The photos of the cars load from the servers
+and Resend (email: each request to DealerCenter). The privacy page names the kinds of companies, and only DealerCenter
+by name. The photos of the cars load from the servers
 of the dealership's inventory system, which can see a visitor's internet address.
 
 ## 1. The authorization
@@ -80,15 +79,15 @@ The form asks every applicant for "Monthly income, before taxes", without any ex
 - We built the second login step for the FTC Safeguards Rule, 16 CFR 314.4(c)(5). Is an authenticator app code with
   recovery codes enough, for the dealership's people and for me? Does the rule ask for anything else that is missing
   here, such as a written plan or a named person in charge?
-- Do I need agreements with the companies I use for hosting, database, file storage, email and AI?
+- Do I need agreements with the companies I use for hosting, database, file storage and email?
 - Who has to tell whom, and how fast, if data gets into the wrong hands?
 
 ## 5. The privacy page (attached)
 
 - Is it complete and correct for this dealership? Are notices missing that the law requires from a dealership that
   arranges financing?
-- It says that the first reply is automated and which AI service is used. Is that clear enough, or must the email itself
-  say so too?
+- It says that the dealership answers from DealerCenter, which may send its first answer automatically. Is that clear
+  enough? DealerCenter's automatic answers may be written by an AI: must the page or the answer itself say so?
 - Must it name the companies that store the data? Today it names the kinds of companies.
 - It says how a shopper can ask for deletion: by phone or in person. Is the wording right, also the part about records
   that the law requires? Must it also offer a way to see the data, or an email address?
@@ -100,6 +99,8 @@ The form asks every applicant for "Monthly income, before taxes", without any ex
 Nobody sends texts, and the forms no longer ask for permission to. The page says so, and that we would ask first if that
 changed.
 
+- DealerCenter can send texts by itself. We ask the dealership to keep that off for requests from the website. Is that
+  enough?
 - Is the page right as it is, or should it be taken off until there is something to agree to?
 - May the dealership call the phone number in a form without any further permission?
 - If texting starts later, we would ask with an empty box that reads: "Text me about this vehicle. Message and data rates

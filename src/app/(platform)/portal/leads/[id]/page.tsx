@@ -13,7 +13,6 @@ import { PAGE_TITLE, SECTION_TITLE, Shell } from "@/components/portal/Shell";
 import { Status } from "@/components/portal/Status";
 import { getDealer } from "@/dealers";
 import { telHref } from "@/dealers/format";
-import type { Lead } from "@/generated/prisma/client";
 import { formatMiles, formatPrice, vehicleTitle } from "@/inventory/format";
 import { messageForDealer, oneLine, tradeDetails } from "@/leads/details";
 import { formatDay, formatTime, LEAD_TYPES } from "@/portal/format";
@@ -33,21 +32,16 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-function replyTitle({ replyStatus, replyProblem }: Pick<Lead, "replyStatus" | "replyProblem">): string {
-  if (replyProblem && replyProblem !== "COMPLAINED") return "The reply that didn't arrive";
-  return replyStatus === "SENT" ? "The reply we sent" : "The reply they may have received";
-}
-
 export default async function LeadPage({ params }: { params: Promise<{ id: string }> }) {
   const user = await requireUser();
   const found = await getLead(user, (await params).id);
   if (!found) notFound();
   const { lead, application } = found;
   const { vehicle } = lead;
-  const { timeZone, notifyEmails } = getDealer(lead.dealerSlug);
+  const { timeZone } = getDealer(lead.dealerSlug);
 
   const now = new Date();
-  const steps = stepStates(lead, now, notifyEmails.length);
+  const steps = stepStates(lead, now);
   const columns = "grid gap-x-16 lg:grid-cols-[7fr_4fr]";
   const isHeld = lead.heldReason !== null;
   const isTrouble = steps.some(({ tone }) => tone === "failed" || tone === "late");
@@ -88,8 +82,7 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
             <Status tone="held" label="Held" />
             <p className="mt-3 font-medium">{HOLD_REASONS[lead.heldReason]}</p>
             <p className="mt-1 text-ink-2">
-              We sent nothing: no reply to the shopper, nothing to DealerCenter. If it looks real, contact the shopper yourself and enter
-              the lead in DealerCenter.
+              We didn&apos;t send it to DealerCenter. If it looks real, contact the shopper yourself and enter the lead in DealerCenter.
             </p>
           </section>
         </div>
@@ -147,15 +140,6 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
           {trade && (
             <Section title={`Wants to sell or trade in a ${oneLine(`${trade.year} ${trade.make} ${trade.model}`)}`}>
               <Facts facts={[["Mileage", formatMiles(trade.mileage) ?? "0 miles"], ["VIN", trade.vin]]} />
-            </Section>
-          )}
-          {lead.replyText && (lead.replyStatus === "SENT" || lead.replyUnclear) && (
-            <Section title={replyTitle(lead)}>
-              {lead.replySentAt && <p className="mt-1 text-ink-2">{formatTime(lead.replySentAt, timeZone, now)}</p>}
-              <div className="mt-3 rounded-lg bg-well p-4 sm:p-5">
-                <p className="font-medium wrap-anywhere">{lead.replySubject}</p>
-                <p className="mt-2 max-w-prose whitespace-pre-wrap wrap-anywhere">{lead.replyText}</p>
-              </div>
             </Section>
           )}
         </div>

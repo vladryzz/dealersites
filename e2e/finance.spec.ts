@@ -5,10 +5,10 @@ import { decryptPII } from "@/credit/crypto";
 import type { CreditAppDetails } from "@/credit/schema";
 import { prisma } from "@/db/client";
 import { resetDb } from "../tests/helpers/db";
-import { collectErrors, comeBack, emptyMailbox, hasEmails, readEmail, typeLikePeople } from "./helpers";
+import { collectErrors, comeBack, emailsOf, emptyMailbox, hasEmails, readEmail, typeLikePeople } from "./helpers";
 
 const PHONE = "(503) 386-2867";
-const CONFIRMATION = "Thanks, Testy. We received your application and we're sending a confirmation to testy@example.com.";
+const CONFIRMATION = "Thanks, Testy. We received your application.";
 const AUTHORIZATION = "I authorize A&A MOTOR PDX and its lenders to check my credit and verify my employment, and accept the Privacy Policy.";
 /** Published by the Social Security Administration as a specimen. */
 const SSN = "219-09-9999";
@@ -161,11 +161,11 @@ test("a whole application without an ID photo is saved encrypted, confirmed and 
   expect(details).toMatchObject({ ssn: SSN, dob: "1984-07-23", monthlyIncome: 43217, downPayment: 12389, trade: { year: 2015, model: "Outbackish" } });
   expect(details.authorization.text).toBe(AUTHORIZATION);
 
-  for (const step of ["reply", "adf", "alert"]) {
-    const email = await readEmail(app.leadId, step);
-    expect(email, step).not.toMatch(SECRETS);
-    expect(email, step).toMatch(/credit application/i);
-  }
+  const email = await readEmail(app.leadId);
+  expect(email).not.toMatch(SECRETS);
+  expect(email).toContain("Credit application received.");
+  expect(email).toContain(`https://app.platform.example.com/portal/leads/${app.leadId}`);
+  expect(await emailsOf(app.leadId)).toHaveLength(1);
 
   // Nothing stays in the browser, and nothing went anywhere else.
   expect(await page.evaluate(() => [localStorage.length, sessionStorage.length, document.cookie])).toEqual([0, 0, ""]);
@@ -199,9 +199,7 @@ test("a car's page leads to an application for that car", async ({ page }) => {
   await expect(confirmation(page)).toBeVisible();
   const { app } = await stored();
   expect(app.lead.vehicleId).toBe((await prisma.vehicle.findFirstOrThrow()).id);
-  expect(await readEmail(app.leadId, "adf")).toContain("<vin>TESTVIN0000000001</vin>");
-  expect(await readEmail(app.leadId, "alert")).toContain("CAR THEY WANT TO FINANCE\n2020 Honda Civic EX");
-  expect(await readEmail(app.leadId, "reply")).not.toContain("Civic");
+  expect(await readEmail(app.leadId)).toContain("<vin>TESTVIN0000000001</vin>");
 
   // A car that is sold, or never was there, doesn't stop anyone.
   await prisma.vehicle.updateMany({ data: { status: "SOLD", soldAt: new Date() } });
@@ -256,7 +254,7 @@ test("a large ID photo is shrunk, loses its name, can be checked and arrives enc
   });
   expect(contentType).toBe("image/jpeg");
   expect(Buffer.from(data, "base64").subarray(0, 3)).toEqual(Buffer.from([0xff, 0xd8, 0xff]));
-  for (const step of ["reply", "adf", "alert"]) expect(await readEmail(app.leadId, step)).not.toMatch(SECRETS);
+  expect(await readEmail(app.leadId)).not.toMatch(SECRETS);
 
   // Once its time is up, the nightly job deletes both.
   await prisma.creditApp.update({ where: { id: app.id }, data: { purgeAfter: new Date(0) } });
@@ -474,7 +472,7 @@ test("leaving with entries asks first, and nothing is there after coming back", 
     await (answer ? dialog.accept() : dialog.dismiss());
   });
   await page.goto("/");
-  await page.getByRole("banner").getByRole("link", { name: "Financing" }).click();
+  await page.getByRole("banner").getByRole("link", { name: "Financing", exact: true }).click();
   await expect(heading(page, "About you")).toBeVisible();
   await page.getByRole("banner").getByRole("link", { name: "Visit" }).click(); // untouched: no question
   await expect(page).toHaveURL("/visit");
@@ -605,7 +603,7 @@ for (const [how, isLink] of [["a link", true], ["its address", false]] as const)
     let asked = 0;
     page.on("dialog", (dialog) => (asked++, dialog.accept()));
     await page.goto("/faq");
-    await fillAll(page, isLink ? () => page.getByRole("banner").getByRole("link", { name: "Financing" }).click() : undefined);
+    await fillAll(page, isLink ? () => page.getByRole("banner").getByRole("link", { name: "Financing", exact: true }).click() : undefined);
     await agree(page);
     await press(page, "Send application");
     await expect(confirmation(page)).toBeVisible();
@@ -732,7 +730,7 @@ test("the page is never stored, and every page has the security headers", async 
 test("the page says nothing about decisions or terms, and keeps the dealer's private settings", async ({ page, request }) => {
   await fillAll(page);
   await expect(main(page)).not.toContainText(/approv|guarantee|instant|decision|\brates?\b|\bapr\b|%/i);
-  expect(await (await request.get("/finance")).text()).not.toMatch(/TODO_FROM_OWNER|notifyEmails|leadEmail/);
+  expect(await (await request.get("/finance")).text()).not.toMatch(/TODO_FROM_OWNER|leadEmail/);
 });
 
 test.describe("without JavaScript", () => {

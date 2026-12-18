@@ -224,30 +224,36 @@ test("only the home page has a video", async ({ page }) => {
 });
 
 const WHITE = "rgb(255, 255, 255)";
-const CLEAR = "rgba(0, 0, 0, 0)";
+const INK = "rgb(10, 10, 10)";
 
-test("the header is clear on the picture, and white once the page scrolls or the menu opens", async ({ page }) => {
+test("the bar is dark glass on the picture and light glass on white, also with the menu open", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   await servePhotos(page);
   await page.goto("/");
   const header = page.getByRole("banner");
   const name = header.getByRole("link", { name: "A&A MOTOR PDX" });
-  await expect(header).toHaveCSS("background-color", CLEAR);
   await expect(name).toHaveCSS("color", WHITE);
+  await expect(header).not.toHaveAttribute("data-scrolled");
 
   await page.locator("summary").click();
-  await expect(header).toHaveCSS("background-color", WHITE);
-  await expect(name).toHaveCSS("color", "rgb(10, 10, 10)");
+  await expect(name).toHaveCSS("color", WHITE);
   await page.keyboard.press("Escape");
-  await expect(header).toHaveCSS("background-color", CLEAR);
 
-  await page.evaluate(() => window.scrollTo(0, 40));
-  await expect(header).toHaveCSS("background-color", CLEAR);
   await page.evaluate(() => window.scrollTo(0, 41));
-  await expect(header).toHaveCSS("background-color", WHITE);
+  await expect(header).toHaveAttribute("data-scrolled");
+  await expect(name).toHaveCSS("color", WHITE);
+  await page.locator("#cars-heading").evaluate((e) => window.scrollTo(0, e.getBoundingClientRect().top + window.scrollY));
+  await expect(name).toHaveCSS("color", INK);
   await expect(header).toBeInViewport();
-  await page.goto("/about");
-  await expect(header).toHaveCSS("background-color", WHITE);
+  // From the top of one page to the top of another, without any scrolling.
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await expect(name).toHaveCSS("color", WHITE);
+  await page.locator("summary").click();
+  await header.getByRole("link", { name: "About" }).click();
+  await expect(page).toHaveURL("/about");
+  await expect(name).toHaveCSS("color", INK);
+  await name.click();
+  await expect(name).toHaveCSS("color", WHITE);
 });
 
 test.describe("without JavaScript", () => {
@@ -430,8 +436,8 @@ test("a shared link has a picture: the car's photo, or the dealer's name", async
 
 type Box = { x: number; y: number; width: number; height: number };
 
-/** WCAG contrast of white with the brightest pixel in each box, as the page is drawn right now. */
-async function contrastWithWhite(page: Page, boxes: Box[]) {
+/** WCAG contrast of white with the brightest pixel in each box, and of the black text with the darkest, as the page is drawn right now. */
+async function contrastIn(page: Page, boxes: Box[]) {
   const shot = (await page.screenshot()).toString("base64");
   return page.evaluate(
     async ([png, areas]) => {
@@ -443,15 +449,25 @@ async function contrastWithWhite(page: Page, boxes: Box[]) {
       return areas.map(({ x, y, width, height }) => {
         const { data } = context.getImageData(x, y, Math.ceil(width), Math.ceil(height));
         let brightest = 0;
+        let darkest = 1;
         for (let i = 0; i < data.length; i += 4) {
-          brightest = Math.max(brightest, 0.2126 * linear(data[i]) + 0.7152 * linear(data[i + 1]) + 0.0722 * linear(data[i + 2]));
+          const light = 0.2126 * linear(data[i]) + 0.7152 * linear(data[i + 1]) + 0.0722 * linear(data[i + 2]);
+          brightest = Math.max(brightest, light);
+          darkest = Math.min(darkest, light);
         }
-        return 1.05 / (brightest + 0.05);
+        return { white: 1.05 / (brightest + 0.05), ink: (darkest + 0.05) / (linear(10) + 0.05) };
       });
     },
     [shot, boxes] as const,
   );
 }
+
+/** Only the ground, without the words and edges themselves. */
+const WITHOUT_WORDS = "header *, [data-hero] h1, [data-hero] p { color: transparent !important; border-color: transparent !important; transition: none !important }";
+/** The words and the menu's icon on the bar's glass. Its main button has a ground of its own, and the icon's button reaches the bright rim. */
+const ON_GLASS = "header a:visible:not([data-solid], .glass-panel *), header .menu-lines:visible";
+const boxesOf = async (page: Page, words: string) =>
+  (await Promise.all((await page.locator(words).all()).map((word) => word.boundingBox()))).filter((box) => box !== null && box.y >= 0) as Box[];
 
 for (const [width, height] of [[320, 568], [812, 375], [375, 812], [768, 1024], [1440, 900], [1920, 1080]]) {
   test(`white text on a pure white picture has at least 4.5:1 at ${width} px`, async ({ page }) => {
@@ -459,15 +475,41 @@ for (const [width, height] of [[320, 568], [812, 375], [375, 812], [768, 1024], 
     await servePhotos(page, "#ffffff");
     await page.goto("/");
     await expect(heroStill(page)).toBeVisible();
-    const words = page.locator("[data-hero] h1, [data-hero] p, header a:visible, header summary:visible");
-    const boxes = async () => (await Promise.all((await words.all()).map((word) => word.boundingBox()))).filter((box) => box !== null && box.y >= 0);
-    expect((await boxes()).length).toBeGreaterThan(3);
-    // Only the ground, without the words and edges themselves.
-    await page.addStyleTag({ content: "header *, [data-hero] h1, [data-hero] p { color: transparent !important; border-color: transparent !important; transition: none !important }" });
+    const header = page.getByRole("banner");
+    await page.waitForTimeout(1_500); // the picture settles
+    const words = `[data-hero] h1, [data-hero] p, ${ON_GLASS}`;
+    expect((await boxesOf(page, words)).length).toBeGreaterThan(3);
+    await page.addStyleTag({ content: WITHOUT_WORDS });
     for (const scrolled of [0, 40]) {
       await page.evaluate((y) => window.scrollTo(0, y), scrolled);
-      await expect(page.getByRole("banner")).toHaveCSS("background-color", CLEAR);
-      for (const ratio of await contrastWithWhite(page, (await boxes()) as Box[])) expect(ratio, `scrolled ${scrolled}`).toBeGreaterThanOrEqual(4.5);
+      await expect(header).not.toHaveAttribute("data-scrolled");
+      for (const { white } of await contrastIn(page, await boxesOf(page, words))) expect(white, `scrolled ${scrolled}`).toBeGreaterThanOrEqual(4.5);
     }
+    // Further down the veil is lighter, so the glass is darker. Here also with the search, a white field, behind it.
+    const search = (await page.getByRole("search").boundingBox())!.y + (await page.evaluate(() => window.scrollY));
+    for (const scrolled of [41, height / 3, search]) {
+      await page.evaluate((y) => window.scrollTo(0, y), scrolled);
+      await expect(header).toHaveAttribute("data-scrolled");
+      await expect(header).toHaveAttribute("data-dark");
+      await page.waitForTimeout(600);
+      for (const { white } of await contrastIn(page, await boxesOf(page, ON_GLASS))) expect(white, `scrolled ${scrolled}`).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+}
+
+for (const width of [375, 1440]) {
+  test(`black text on the light glass over black photos has at least 4.5:1 at ${width} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await servePhotos(page, "#000000");
+    await page.goto("/");
+    await page.addStyleTag({ content: WITHOUT_WORDS });
+    const photo = page.locator('#cars article img[src^="https://photos.example.com/"]').first();
+    await photo.scrollIntoViewIfNeeded();
+    await photo.evaluate((e) => window.scrollTo(0, e.getBoundingClientRect().top + window.scrollY - 5));
+    await expect(page.getByRole("banner")).not.toHaveAttribute("data-dark");
+    await page.waitForTimeout(1_000);
+    const ratios = await contrastIn(page, await boxesOf(page, ON_GLASS));
+    expect(ratios.length).toBeGreaterThan(1);
+    for (const { ink } of ratios) expect(ink).toBeGreaterThanOrEqual(4.5);
   });
 }

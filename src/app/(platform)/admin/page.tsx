@@ -10,7 +10,7 @@ import { BODY, CELL, CELL_LABEL, HEAD, HEAD_CELL, ROW_LINK, TABLE } from "@/comp
 import { Warning } from "@/components/portal/Warning";
 import { webhookKey } from "@/leads/webhook";
 import { dealerOverview, FIGURE_DAYS } from "@/portal/figures";
-import { formatDuration, formatTimeWithin } from "@/portal/format";
+import { formatTimeWithin } from "@/portal/format";
 import { listPeople } from "@/portal/people";
 import { jobStates, type JobState } from "@/watch/jobs";
 import { lastTimes } from "@/watch/last-time";
@@ -51,8 +51,8 @@ async function warningsFor(now: Date, jobs: JobState[], timeZone: string): Promi
       todo: "Ask whoever looks after the website to enter your email address as OWNER_ALERT_EMAIL.",
     });
   }
-  const problem = owners.length > 0 ? await undelivered("owner", now) : null;
-  if (problem) urgent.push({ note: `Since ${time(problem.since)}`, ...undeliveredWords(problem.problem, "owner", owners.length) });
+  const problem = owners.length > 0 ? await undelivered(now) : null;
+  if (problem) urgent.push({ note: `Since ${time(problem.since)}`, ...undeliveredWords(problem.problem, owners.length) });
   const check = owners.length > 0 && !problem ? await ownerAddressCheck(now) : null;
   if (check) quiet.push(checkCard(check, time));
   if (isLive && !webhookKey()) {
@@ -149,7 +149,7 @@ export default async function AdminPage() {
       <h1 className={PAGE_TITLE}>{headline(dealers.filter(({ needsAttention }) => needsAttention).length, urgent.length, jobs.some(({ state }) => state === "new"))}</h1>
       <p className="mt-1 max-w-3xl text-pretty text-ink-2">
         Leads of the last {FIGURE_DAYS} days. “Not finished” counts leads of any age, “Refused” counts forms of the last 24 hours. “Failed steps” counts
-        emails that weren&apos;t sent, came back or were marked as spam.
+        leads whose email to DealerCenter wasn&apos;t sent, came back or was marked as spam.
       </p>
       {urgent.length + quiet.length > 0 && (
         <div className="mt-6 space-y-4">
@@ -160,7 +160,7 @@ export default async function AdminPage() {
         <thead className={HEAD}>
           <tr>
             <th scope="col" className={HEAD_CELL}>Dealer</th>
-            {["Leads", "Held", "Refused", "Typical reply", "Answered in 30 s", "Failed steps", "Not finished"].map((name) => (
+            {["Leads", "Held", "Refused", "Failed steps", "Not finished"].map((name) => (
               <th key={name} scope="col" className={`${HEAD_CELL} text-right`}>{name}</th>
             ))}
             <th scope="col" className={HEAD_CELL}>Last inventory import</th>
@@ -174,11 +174,6 @@ export default async function AdminPage() {
             >
               <th scope="row" className={`${CELL} font-semibold max-lg:col-span-2`}>
                 <Link href={`/admin/dealers/${row.dealer.slug}`} prefetch={false} className={ROW_LINK}>{row.dealer.name}</Link>
-                {row.noticeProblem && (
-                  <span className="mt-2 block font-normal">
-                    <Status tone="failed" label={undeliveredWords(row.noticeProblem.problem, "dealer", 1).label} />
-                  </span>
-                )}
                 {row.failedApplications && (
                   <span className="mt-2 block font-normal">
                     <Status tone="failed" label={`Applications maybe not saved: ${row.failedApplications.count}`} />
@@ -194,7 +189,6 @@ export default async function AdminPage() {
                     <Status tone="failed" label={`Deletions overdue: ${row.overdueDeletions}`} />
                   </span>
                 )}
-                {row.templateNote && <span className="mt-2 block font-normal text-pretty text-ink-2">Replies: {row.templateNote}</span>}
               </th>
               <td className={number}>
                 <span className={`${CELL_LABEL} block`}>Leads</span>
@@ -209,15 +203,6 @@ export default async function AdminPage() {
                 {row.manyRefusals
                   ? <Status tone="failed" label={row.refusedForms.toLocaleString("en-US")} />
                   : row.refusedForms.toLocaleString("en-US")}
-              </td>
-              <td className={number}>
-                <span className={`${CELL_LABEL} block`}>Typical reply</span>
-                {row.medianReplyMs === null ? NO_DATA : formatDuration(row.medianReplyMs)}
-                {row.claudePercent !== null && <span className="block text-ink-2">{row.claudePercent}% by Claude</span>}
-              </td>
-              <td className={number}>
-                <span className={`${CELL_LABEL} block`}>Answered in 30 s</span>
-                {row.withinPercent === null ? NO_DATA : `${row.withinPercent}%`}
               </td>
               <td className={number}>
                 <span className={`${CELL_LABEL} block`}>Failed steps</span>

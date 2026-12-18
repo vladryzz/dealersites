@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { Lead } from "@/generated/prisma/client";
 import { groupedSsnIn, removeAnySsn, removeBirthDates } from "./shopper";
 
-// What the dealer and DealerCenter get to see of a lead. Unlike shopper.ts, this keeps what was typed.
+// What the dealer and DealerCenter get to see of a lead.
 
 const TradeDetails = z.object({
   year: z.number(),
@@ -47,7 +47,7 @@ export function cleanMessage(typed: string): string {
 }
 
 /**
- * The message for the portal, the alert and DealerCenter. It is cleaned before it is saved (submit.ts), and here once
+ * The message for the portal and DealerCenter. It is cleaned before it is saved (submit.ts), and here once
  * more: one that was saved before that, or before a rule was added. Null for FINANCE, where everything written belongs
  * to the application.
  */

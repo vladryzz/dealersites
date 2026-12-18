@@ -389,22 +389,19 @@ describe("submitLeadForm", () => {
     }
   });
 
-  test("stores the lead and confirms with the name and address it will reply to", async () => {
+  test("stores the lead and confirms with the name", async () => {
     request.smsEnabled = true;
     const state = await submitLeadForm(START, form({ phone: "503-555-0100", smsConsent: "on" }));
-    expect(state).toEqual({ status: "sent", firstName: "Testy", email: "testy@example.com" });
+    expect(state).toEqual({ status: "sent", firstName: "Testy" });
     expect(await prisma.lead.findFirst()).toMatchObject({ phone: "503-555-0100", smsConsent: true });
   });
 
-  test("the confirmation shows the stored lead, not what was typed", async () => {
+  test("the same form again is the same lead, also with the address written differently, and another address is another lead", async () => {
     const key = randomUUID();
-    const sent = { status: "sent", firstName: "Testy", email: "testy@example.com" };
+    const sent = { status: "sent", firstName: "Testy" };
     expect(await submitLeadForm(START, form({ idempotencyKey: key, email: " TESTY@Example.com " }))).toEqual(sent);
     expect(await submitLeadForm(START, form({ idempotencyKey: key, email: "Testy@example.com" }))).toEqual(sent);
-    expect(await submitLeadForm(START, form({ idempotencyKey: key, email: "new@example.com" }))).toEqual({
-      ...sent,
-      email: "new@example.com",
-    });
+    expect(await submitLeadForm(START, form({ idempotencyKey: key, email: "new@example.com" }))).toEqual(sent);
     expect(await prisma.lead.findMany({ select: { email: true }, orderBy: { createdAt: "asc" } })).toEqual([
       { email: "testy@example.com" },
       { email: "new@example.com" },

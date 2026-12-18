@@ -25,7 +25,7 @@ export default async function SellPage() {
           Sell your car
         </h1>
         <p className="mt-4 text-lg text-ink-2">
-          Selling or trading in? Tell us what you have and we&apos;ll reply by email.
+          Selling or trading in? Tell us what you have and we&apos;ll get back to you.
         </p>
         <section
           id="car"

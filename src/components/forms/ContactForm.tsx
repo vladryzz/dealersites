@@ -8,7 +8,7 @@ export function ContactForm(props: LeadFormProps) {
     <LeadForm
       {...props}
       type="CONTACT"
-      intro="Ask about a vehicle or plan a visit. We'll reply by email."
+      intro="Ask about a vehicle or plan a visit. We'll get back to you."
       submitLabel="Send message"
       messageLabel="Message"
       consentLabel={REQUEST_CONSENT_LABEL}

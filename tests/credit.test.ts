@@ -382,8 +382,7 @@ describe("what is stored", () => {
     expect(second.idempotencyKey).not.toBe(first.idempotencyKey);
   });
 
-  test("the reply, ADF and alert hold none of it, and the rows stay clean once they are sent", async () => {
-    vi.stubEnv("AI_REPLIES", "off");
+  test("the email to DealerCenter holds none of it, and the rows stay clean once it is sent", async () => {
     vi.stubEnv("PLATFORM_SENDING_DOMAIN", "platform.example.com");
     vi.stubEnv("EMAIL_TRANSPORT", "file"); // only for PLACEHOLDER_EMAIL; the fake provider takes the emails
     vi.stubEnv("PLACEHOLDER_EMAIL", "dealer@example.com");
@@ -393,13 +392,13 @@ describe("what is stored", () => {
       const { id } = await submitted(application({ idScan: scans.jpeg() }));
       expect(after).toHaveBeenCalledTimes(1);
       const output = await outputOf(async () => after.mock.calls[0][0]());
-      expect(provider.steps).toEqual(["reply", "adf", "alert"]);
+      expect(provider.steps).toEqual(["adf"]);
       expect(leaks(JSON.stringify(provider.delivered))).toEqual([]);
       expect(JSON.stringify(provider.delivered)).not.toMatch(/9999|1984|SCANMARK/);
       expect(provider.step("adf").text).toContain("Credit application received");
       expect(leaks(output)).toEqual([]);
       expect(leaks(await dumpDatabase())).toEqual([]);
-      expect(await prisma.lead.findUnique({ where: { id } })).toMatchObject({ replyStatus: "SENT", adfStatus: "SENT", dealerAlertStatus: "SENT" });
+      expect(await prisma.lead.findUnique({ where: { id } })).toMatchObject({ adfStatus: "SENT" });
     } finally {
       setEmailTransport(null);
     }
@@ -418,8 +417,7 @@ describe("the car whose page led to the application", () => {
       data: { dealerSlug, vin, stockNumber: "S1", year: 2020, make: "Honda", model: "Civic", price: 18995, mileage: 42100, bodyType: "CAR" },
     });
 
-  test("is stored with the lead, and named in the ADF and the alert but not in the reply", async () => {
-    vi.stubEnv("AI_REPLIES", "off");
+  test("is stored with the lead, and named in the email to DealerCenter", async () => {
     vi.stubEnv("PLATFORM_SENDING_DOMAIN", "platform.example.com");
     vi.stubEnv("EMAIL_TRANSPORT", "file"); // only for PLACEHOLDER_EMAIL
     vi.stubEnv("PLACEHOLDER_EMAIL", "dealer@example.com");
@@ -430,8 +428,6 @@ describe("the car whose page led to the application", () => {
     expect(lead.vehicleId).toBe(id);
     await processLead(lead.id);
     expect(provider.step("adf").text).toContain("<vin>TESTVIN0000000001</vin>");
-    expect(provider.step("alert").text).toContain("2020 Honda Civic");
-    expect(provider.step("reply").text).not.toContain("Civic");
     setEmailTransport(null);
   });
 
@@ -700,7 +696,6 @@ describe("a failure at any stage saves nothing, logs nothing sensitive and says 
   });
 
   test("an email step fails", async () => {
-    vi.stubEnv("AI_REPLIES", "off");
     vi.stubEnv("PLATFORM_SENDING_DOMAIN", "platform.example.com");
     const { id } = await submitted(application());
     setEmailTransport(async () => {

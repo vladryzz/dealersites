@@ -63,7 +63,7 @@ function CreditAppForm({ dealerName, phone, timeZone, car, tokenToSend }: Props 
   /** Came from the review with Edit, and goes back there. */
   const [isEditing, setIsEditing] = useState(false);
   const [isSending, setIsSending] = useState(false);
-  const [sent, setSent] = useState<{ firstName: string; email: string; held: boolean }>();
+  const [sent, setSent] = useState<{ firstName: string; held: boolean }>();
   const isBusy = useRef(false);
   /** Counts the chosen scans, so a slow one can't replace a newer one. */
   const scanTurn = useRef(0);
@@ -178,7 +178,7 @@ function CreditAppForm({ dealerName, phone, timeZone, car, tokenToSend }: Props 
     isBusy.current = false;
     setIsSending(false);
     if (result.ok) {
-      setSent({ firstName: input.firstName.trim(), email: input.email.trim().toLowerCase(), held: result.held });
+      setSent({ firstName: input.firstName.trim(), held: result.held });
       setDraft(EMPTY_DRAFT);
       return;
     }
@@ -197,11 +197,7 @@ function CreditAppForm({ dealerName, phone, timeZone, car, tokenToSend }: Props 
         {sent.held ? (
           <HeldConfirmation ref={confirmation} text={`Thanks, ${sent.firstName}. We received your application.`} phone={phone} />
         ) : (
-          <Confirmation
-            ref={confirmation}
-            text={`Thanks, ${sent.firstName}. We received your application and we're sending a confirmation to`}
-            email={sent.email}
-          />
+          <Confirmation ref={confirmation} text={`Thanks, ${sent.firstName}. We received your application.`} />
         )}
       </div>
     );

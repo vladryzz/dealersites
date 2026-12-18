@@ -60,28 +60,6 @@ describe("dealer config", () => {
     ]);
     expect(d.smsEnabled).toBe(false);
   });
-  test("reply template uses only known placeholders and promises nothing", () => {
-    const { subject, body } = getDealer("aamotorpdx").replyTemplate;
-    const found = new Set([...(subject + body).matchAll(/\{(\w+)\}/g)].map((m) => m[1]));
-    const allowed = ["vehicle", "dealerName", "phone", "address", "hours"];
-    for (const name of found) expect(allowed).toContain(name);
-    expect(subject + body).not.toMatch(/\$|%|\bapr\b|\bfinanc|\bavailable\b|\bguarantee/i);
-  });
-  test("every dealer's reply template is signed with name, phone and address", () => {
-    for (const { slug, replyTemplate } of allDealers()) {
-      for (const placeholder of ["{dealerName}", "{phone}", "{address}"]) {
-        expect(replyTemplate.body, slug).toContain(placeholder);
-      }
-    }
-  });
-  test("schema rejects an unknown template placeholder", () => {
-    const d = structuredClone(getDealer("aamotorpdx"));
-    d.replyTemplate.body = "Hi there, your {price} is ready";
-    expect(() => DealerConfigSchema.parse(d)).toThrow();
-    // No reviewer sees the template, so it may not repeat what a shopper typed.
-    d.replyTemplate.body = "Hi {firstName}, thanks";
-    expect(() => DealerConfigSchema.parse(d)).toThrow();
-  });
   test("schema rejects a time zone that doesn't exist", () => {
     expect(getDealer("aamotorpdx").timeZone).toBe("America/Los_Angeles");
     expect(() => DealerConfigSchema.parse({ ...getDealer("aamotorpdx"), timeZone: "Portland time" })).toThrow(/timeZone/);
@@ -202,7 +180,6 @@ describe("TODO_FROM_OWNER placeholders", () => {
   const filled = () => {
     const d = structuredClone(dealer());
     d.dealercenter = { companyId: "123", leadEmail: "leads@example.com", feedPath: "feeds/a.csv", fieldMap: { vin: "VIN" }, photoSeparator: "|" };
-    d.notifyEmails = ["owner@example.com"];
     d.legalApprovedOn = "TODO_FROM_OWNER";
     return d;
   };
@@ -243,8 +220,8 @@ describe("the texts of /about and /faq", () => {
   test("get their address, hours and phone from the config", () => {
     const { about, faq } = getDealer("aamotorpdx");
     const HOURS = "Monday to Friday 10 AM to 6 PM, Saturday 10 AM to 3 PM, Sunday closed";
-    expect(about).toBe(`A&A MOTOR PDX is a car dealership at 5713 SE 82nd Ave, Portland, OR 97266. Our hours are ${HOURS}. Stop by, or call us at (503) 386-2867.`);
-    expect(faq.map(({ a }) => a)).toEqual(["5713 SE 82nd Ave, Portland, OR 97266.", `${HOURS}.`, "Call us at (503) 386-2867."]);
+    expect(about).toBe(`A&A MOTOR PDX is a used car dealership at 5713 SE 82nd Ave, Portland, OR 97266, for drivers from Portland and Vancouver, WA. Our hours are ${HOURS}. Stop by, or call us at (503) 386-2867.`);
+    expect(faq.slice(-3).map(({ a }) => a)).toEqual(["5713 SE 82nd Ave, Portland, OR 97266.", `${HOURS}.`, "Call us at (503) 386-2867."]);
     const moved = withFacts({ ...aamotorpdx, phone: "(503) 555-0100", hours: [{ day: "Monday" }] });
     expect(moved.about).toContain("Our hours are Monday closed. Stop by, or call us at (503) 555-0100.");
   });

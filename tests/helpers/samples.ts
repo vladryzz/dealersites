@@ -1,0 +1,82 @@
+import type { Lead, LeadType, Vehicle } from "@/generated/prisma/client";
+
+// Invented rows, as they come from the database.
+
+export function car(extra: Partial<Vehicle> = {}): Vehicle {
+  return {
+    id: "car-1",
+    dealerSlug: "aamotorpdx",
+    vin: "TESTVIN0000000001",
+    stockNumber: "STOCK-77",
+    year: 2020,
+    make: "Honda",
+    model: "Civic",
+    trim: "EX",
+    price: 18995,
+    mileage: 42100,
+    bodyType: "CAR",
+    drivetrain: "FWD",
+    transmission: "CVT",
+    fuel: "Gasoline",
+    exteriorColor: "Silver",
+    description: "Secret feed description",
+    photos: ["https://photos.example.com/1.jpg"],
+    status: "LISTED",
+    firstSeenAt: new Date(0),
+    lastSeenAt: new Date(0),
+    soldAt: null,
+    ...extra,
+  };
+}
+
+export function lead(type: LeadType, extra: Partial<Lead> = {}): Lead {
+  return {
+    id: "lead-1",
+    dealerSlug: "aamotorpdx",
+    type,
+    idempotencyKey: "key-1",
+    vehicleId: null,
+    firstName: "Testy",
+    lastName: "McSample",
+    email: "testy@example.com",
+    phone: "(971) 555-0123",
+    message: null,
+    smsConsent: false,
+    tradeInfo: null,
+    createdAt: new Date(0),
+    replyStatus: "PENDING",
+    replySource: null,
+    replyReason: null,
+    replySentAt: null,
+    adfStatus: "PENDING",
+    dealerAlertStatus: "PENDING",
+    attempts: 0,
+    heldReason: null,
+    heldNoticeId: null,
+    replyEmailId: null,
+    adfEmailId: null,
+    alertEmailId: null,
+    replyProblem: null,
+    adfProblem: null,
+    alertProblem: null,
+    replyFailedAt: null,
+    adfFailedAt: null,
+    alertFailedAt: null,
+    adfSentAt: null,
+    alertSentAt: null,
+    visitorKey: null,
+    lastError: null,
+    nextAttemptAt: new Date(0),
+    replySubject: null,
+    replyText: null,
+    replyUnclear: false,
+    adfUnclear: false,
+    alertUnclear: false,
+    adfText: null,
+    alertSubject: null,
+    alertText: null,
+    ...extra,
+  };
+}
+
+export const focus = { year: 2015, make: "Ford", model: "Focus", mileage: 98400, vin: "1FADP3F20FL000000" };

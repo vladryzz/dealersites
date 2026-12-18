@@ -26,7 +26,7 @@ export class FakeProvider {
     return { id: `id-${message.idempotencyKey}` };
   };
 
-  /** The steps delivered so far, in order: "reply", "adf", "alert". */
+  /** What was delivered so far, in order: "adf" for a lead, "notice" for an email to the owner. */
   get steps(): string[] {
     return this.delivered.map(stepOf);
   }

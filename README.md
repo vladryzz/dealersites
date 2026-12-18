@@ -43,7 +43,14 @@ The dealer comes from the host name, so plain `localhost:3000` is a 404.
 
 To see the home page with a video before the dealer has sent one, put the address of any sample in
 `SAMPLE_HERO_VIDEO` in `.env` (and its still in `SAMPLE_HERO_STILL`, its author and
-license in `SAMPLE_HERO_CREDIT`). Production never uses them.
+license in `SAMPLE_HERO_CREDIT`). `SAMPLE_PROOF=1` does the same for years, cars sold and reviews, marked as samples
+on the page. Production never uses them.
+
+### Being found
+
+Each type of car in stock has a page (`/used-cars/trucks` and so on), and so does each city in the dealer's `nearby`
+setting. `openedIn`, `carsSold` and `reviews` fill the section with figures and reviews on the home page; without them it
+isn't there. What the dealer does at Google is in [docs/onboarding/google.md](docs/onboarding/google.md).
 
 ### Dealer portal and owner admin
 
@@ -86,10 +93,21 @@ than 26 hours late: the purge runs once a day.
 `SESSION_SECRET` (at least 32 characters, `openssl rand -base64 32`) is required on the host. Without it nobody can
 sign in, and forms are sent on without the token check and the limit per visitor; each one logs `session_secret`.
 
+### Where leads go
+
+DealerCenter is the only back end for leads. Every form becomes one email, an ADF/XML text to the dealer's address there
+(`dealercenter.leadEmail`), and DealerCenter notifies the dealer's people and answers the shopper. The website writes
+to neither of them. It keeps each lead in the portal as a safety net and tries a failed email again.
+
+A credit application reaches DealerCenter as a lead with the name, email, phone and chosen car, the line "Credit
+application received." and a link to the portal, where the dealer opens the whole application after signing in. The rest,
+such as the Social Security number, never goes into an email. DealerCenter publishes no way to hand it a whole
+application; the question is in [the message to them](docs/onboarding/aamotorpdx.md#message-to-dealercenter).
+
 ### Held leads
 
-Every form makes us write to the address typed into it, so suspicious ones are held: saved and shown in the portal
-as "Held", but nothing is sent for them, then or later. Very many are refused, and then nothing is saved. The numbers
+DealerCenter may answer by itself the address typed into a form, so suspicious ones are held: saved and shown in the
+portal as "Held", but not sent to DealerCenter, then or later. Very many are refused, and then nothing is saved. The numbers
 are in `src/leads/limits.ts`, counted per dealer over saved leads:
 
 | | Held from | Refused from |
@@ -99,8 +117,8 @@ are in `src/leads/limits.ts`, counted per dealer over saved leads:
 | The dealer's leads within an hour | 41st that isn't held | 501st, held ones included |
 | The dealer's leads within 24 hours | 201st that isn't held | 1001st, held ones included |
 
-The last two rows refuse only a form that would be held anyway. So at most 40 automatic replies an hour and 200 a day
-go out per dealer, and however many held leads come in, a form that looks real isn't held or refused because of them.
+The last two rows refuse only a form that would be held anyway. So at most 40 leads an hour and 200 a day
+go to DealerCenter per dealer, and however many held leads come in, a form that looks real isn't held or refused because of them.
 
 One dealer's forms are saved one at a time. A form that waits longer than a few seconds isn't saved: the shopper is
 asked to send it again in a minute or call. Each refusal is counted in `RefusedForms` per dealer, ten minutes and rule,
@@ -108,9 +126,9 @@ with nothing about the form, and the owner's page shows the last 24 hours. The l
 the rule and the number, at most once a minute for each dealer and rule.
 
 A form is also held if its hidden field is filled in, or if its signed token is missing, forged, from another
-dealer's site, less than 2 seconds old or more than 24 hours old. The retry job emails the dealer at most once an
-hour how many leads are held. There is no button to release one: the dealer contacts the shopper and enters the lead
-in DealerCenter.
+dealer's site, less than 2 seconds old or more than 24 hours old. The retry job emails the owner at most once an
+hour, for each dealer, how many leads are held. There is no button to release one: the dealer contacts the shopper and
+enters the lead in DealerCenter.
 
 ### When something breaks
 
@@ -119,8 +137,7 @@ in DealerCenter.
 `https://app.<PLATFORM_SENDING_DOMAIN>/api/webhooks/resend` and the events `email.bounced`, `email.failed`,
 `email.suppressed` and `email.complained`, and put its signing secret in `RESEND_WEBHOOK_SECRET`. Without the secret
 the address refuses everything, and an email that came back looks as if it had arrived. The lead then says
-"Didn't arrive" or "Marked as spam" with what to do, and the dealer gets an email if it was the reply or the lead for
-DealerCenter. In production `/admin` warns when the secret is missing or unusable, and when reports were refused in the
+"Didn't arrive" or "Marked as spam" with what to do, and the owner gets an email within a minute or so. In production `/admin` warns when the secret is missing or unusable, and when reports were refused in the
 last 24 hours because their signature was wrong. Strangers can cause that too, so it sends no email. If a real report
 came after the last refused one, the secret is right. No reports is normal when no email came back.
 
@@ -130,22 +147,13 @@ removes it from **Suppressions** in the Resend account. Correct the cause first,
 **Emails to the owner.** `OWNER_ALERT_EMAIL` takes one address or several with commas. They get an email when a
 trouble starts, once a day while it lasts, and when it ends. After an email about a trouble the next one about it
 waits at least an hour, and news about several goes into one email. A trouble is whatever makes a dealer "need
-attention" on `/admin` (`src/watch/attention.ts`), except held leads, which the dealer hears about, and emails to the
-dealer that fail. So is a scheduled job that has stopped.
+attention" on `/admin` (`src/watch/attention.ts`), except held leads, which have an email of their own. So is a
+scheduled job that has stopped.
 
-- Failed emails of the last 24 hours count from the first for DealerCenter and the dealer's alerts, and from 3 replies.
+- A lead that didn't reach DealerCenter counts from the first, for 24 hours.
 - If a trouble has at least 3 leads or forms, and three times as many as the last email said, one more email goes out.
-- Failed emails are over once a later one of the same kind was sent and no problem with it was reported for an hour.
-  Replies go to a different shopper each time, so they also need fewer than 2 failures in the last 24 hours. That is
-  less than it takes to start, or failures that come every 8 hours would be news several times a day.
+- That is over once a later one was sent and no problem with it was reported for an hour.
   Without a later one, the last email after 24 hours says that we can't tell whether it is fixed, and how to test it.
-- Replies from the dealer's template instead of Claude count when the latest 5 were, or more than half of at least 5 in
-  24 hours. It is over once Claude wrote most of the latest 5 and, with at least 5 in 24 hours, three quarters of those,
-  or a middling share would be news several times a day. The email says why, from the code in `Lead.replyReason`:
-  a missing key, no credit, a limit, Claude too slow, our own check, or `AI_REPLIES=off`. That last
-  one has no daily reminder, because somebody wants it so. If Claude is turned on again and 3 of the latest 5 replies fail
-  for another reason, a new email says so. The reason is that of the latest 5. `/admin` shows Claude's share, and the
-  reason while it lasts.
 - A car file counts if a tenth of its rows had to be skipped, or if half of the cars have no price, mileage or photo that
   we can use. Fewer gaps are only marked on `/admin`. `/admin` names the first three rows, each with its reason and its car
   if we know it, and the list of imports on the dealer's page has up to 50, also when the file was rejected.
@@ -164,10 +172,9 @@ personal where the ID photos go, and every 10 minutes while that fails. In produ
 `SESSION_SECRET` or setting of the storage counts as well.
 
 **When these emails fail themselves.** No email tells about that, or there would be a loop. `/admin` warns while the
-latest one to the owner, or to a dealer, came back, was marked as spam, was given up or has been waiting for more than
+latest one to the owner came back, was marked as spam, was given up or has been waiting for more than
 15 minutes. The warning ends with the next one that arrives, after 30 days, or after 24 hours if it came back maybe only
-for now. It ends sooner once `OWNER_ALERT_EMAIL` has changed, or once an alert about a lead has reached the dealer
-without a problem for an hour. While the last one to the owner failed and nothing else is due, a test goes there once a
+for now. It ends sooner once `OWNER_ALERT_EMAIL` has changed. While the last one to the owner failed and nothing else is due, a test goes there once a
 day, so the warning ends by itself after a repair. A test that fails too doesn't make the warning last
 longer; after that `/admin` still says quietly that nothing arrives. `/api/health` leaves these tests out, also while one
 is being sent, but not the first email to a new address. To see a change, `Notice.sentTo` holds four characters of a hash of the owner's addresses.
@@ -206,14 +213,11 @@ PLATFORM_SENDING_DOMAIN=platform.example.com
 PLACEHOLDER_EMAIL=dealer@example.com
 ```
 
-Every form you send then writes three text files to `.emails/` (git-ignored): `lead-<id>-reply.txt` to the
-shopper, `lead-<id>-adf.txt` to DealerCenter and `lead-<id>-alert.txt` to the dealer.
-For a held lead there is none of them; the retry job writes `held-<id>-notice.txt` to the dealer instead. The emails
-about a reply or a lead for DealerCenter that came back are `reply-<id>-notice.txt` and `dealercenter-<id>-notice.txt`,
-those to the owner `owner-<id>-notice.txt`.
-`PLACEHOLDER_EMAIL` stands in for dealer addresses that are still `TODO_FROM_OWNER`; without it those
-emails fail with `placeholder_address`. Without `ANTHROPIC_API_KEY`, or with `AI_REPLIES=off`, the reply
-is the dealer's template. The file mailbox refuses to run in production.
+Every form you send then writes one text file to `.emails/` (git-ignored): `lead-<id>-adf.txt` to DealerCenter.
+For a held lead there is none. The emails to the owner are `held-<id>-notice.txt` about held leads and
+`owner-<id>-notice.txt` about trouble; they need `OWNER_ALERT_EMAIL`.
+`PLACEHOLDER_EMAIL` stands in for a DealerCenter address that is still `TODO_FROM_OWNER`; without it those
+emails fail with `placeholder_address`. The file mailbox refuses to run in production.
 
 With neither `EMAIL_TRANSPORT` nor `RESEND_API_KEY` set, emails fail with `no_transport` (see the lead's
 `lastError`) and the lead stays due for a retry.
@@ -296,7 +300,7 @@ and call one yourself:
 curl -H "Authorization: Bearer <your CRON_SECRET>" http://localhost:3000/api/cron/retry-leads
 ```
 
-It answers with the number of leads it took on, the number of notices it sent to dealers and the owner, and the number
+It answers with the number of leads it took on, the number of notices it sent to the owner, and the number
 of visitors' hashes it deleted, such as `{"leads":1,"notices":0,"visitorKeys":0}`; a `null` means that this part failed.
 If the retries or the check for trouble failed, the status is 500 and the run doesn't count as a success. A lead is due again 1, 2, 5, 15 and
 60 minutes after its failed attempts, and is marked `FAILED` after the sixth. A lead younger than 45
@@ -351,16 +355,10 @@ deletes everything in it. It refuses a database that isn't empty, and the one in
 cut off, its tables and its mark stay: the next run cleans up if they hold no rows, and otherwise asks for a new
 database. `pnpm db:deploy` refuses a marked database. One that you marked as a test database yourself loses its rows.
 
-No test calls Claude. To see how the live reviewer judges the replies in
-`tests/fixtures/reply-checks.json`, put `ANTHROPIC_API_KEY` in `.env` and run
-`pnpm check:replies --yes`. It makes one paid call per reply, about 250, and needs no database. Without
-`--yes` it only prints the number of calls. `pnpm check:replies --whole --yes` writes whole replies instead, with the time
-limits of a real lead, and says how long each call took, how many ended as the template, and why.
-
 With Docker instead: `docker compose up -d` (its init script creates `dealersites_test` with the
 marker), set `DATABASE_URL=postgres://postgres:postgres@localhost:5432/dealersites` and
 `TEST_DATABASE_URL=postgres://postgres:postgres@localhost:5432/dealersites_test`, then run
 `pnpm vitest run` (not `pnpm test`, which starts Prisma's servers).
 
 The e2e run builds the app into `.next-e2e`, serves it on ports 3100 and 3101 (with a sample video) against the test database, and
-stops it afterwards. Emails go to `.emails-e2e/`, encrypted ID scans to `.id-scans-e2e/` (deleted afterwards), and Claude is never called. It wipes and reseeds the test database, so don't run it alongside `pnpm test`.
+stops it afterwards. Emails go to `.emails-e2e/`, and encrypted ID scans to `.id-scans-e2e/` (deleted afterwards). It wipes and reseeds the test database, so don't run it alongside `pnpm test`.

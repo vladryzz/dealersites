@@ -12,7 +12,7 @@ export function NextSteps() {
         <h2 id="sell-heading" className={HEADING}>
           Have a car to sell?
         </h2>
-        <p className="mt-2.5 mb-7 max-w-110 text-pretty">Tell us about it and we&apos;ll get back to you by email.</p>
+        <p className="mt-2.5 mb-7 max-w-110 text-pretty">Tell us about it and we&apos;ll get back to you.</p>
         <Link href="/sell" prefetch={false} className={`${buttonClass("light")} mt-auto`}>
           Describe your car
         </Link>

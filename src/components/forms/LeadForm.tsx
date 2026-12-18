@@ -153,7 +153,7 @@ function LeadFormRound({
       );
     }
     return (
-      <Confirmation ref={confirmation} text={`Thanks, ${state.firstName}. We're sending a reply to`} email={state.email}>
+      <Confirmation ref={confirmation} text={`Thanks, ${state.firstName}. We have your message.`}>
         {again}
       </Confirmation>
     );

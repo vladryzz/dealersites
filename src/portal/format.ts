@@ -1,15 +1,5 @@
 import { dealerToday } from "@/credit/schema";
 
-/** "9 s", "4 min", "3 h", "2 days". Seconds round up, so a late reply never looks like one in time. */
-export function formatDuration(ms: number): string {
-  const seconds = Math.ceil(ms / 1000);
-  if (seconds < 120) return `${seconds} s`;
-  const minutes = Math.round(seconds / 60);
-  if (minutes < 120) return `${minutes} min`;
-  const hours = Math.round(minutes / 60);
-  return hours < 48 ? `${hours} h` : `${Math.round(hours / 24)} days`;
-}
-
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Some versions of Intl put a narrow space before AM and PM. */
 const inZone = (date: Date, timeZone: string, options: Intl.DateTimeFormatOptions) =>

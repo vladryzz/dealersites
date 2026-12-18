@@ -7,13 +7,10 @@ import { ImportTable } from "@/components/portal/ImportTable";
 import { LeadList } from "@/components/portal/LeadList";
 import { PeopleTable } from "@/components/portal/PeopleTable";
 import { PAGE_TITLE, SECTION_TITLE, Shell } from "@/components/portal/Shell";
-import { Warning } from "@/components/portal/Warning";
 import { allDealers } from "@/dealers";
 import { recentImports } from "@/portal/figures";
 import { listLeads } from "@/portal/leads";
 import { listPeople } from "@/portal/people";
-import { formatTimeWithin } from "@/portal/format";
-import { undelivered, undeliveredWords } from "@/watch/undelivered";
 
 export const metadata: Metadata = { title: "Dealer" };
 
@@ -30,7 +27,6 @@ export default async function AdminDealerPage({ params, searchParams }: Props) {
   const imports = await recentImports(slug);
   const now = new Date();
   const people = await listPeople({ dealerSlug: slug }, now);
-  const noticeProblem = await undelivered({ dealerSlug: slug }, now);
   return (
     <Shell user={user}>
       <Link
@@ -43,14 +39,6 @@ export default async function AdminDealerPage({ params, searchParams }: Props) {
       </Link>
       <h1 className={`${PAGE_TITLE} mt-2`}>{dealer.name}</h1>
       <p className="mt-1 text-ink-2">Times are the dealership&apos;s, in {dealer.address.city}</p>
-      {noticeProblem && (
-        <div className="mt-6">
-          <Warning
-            note={`Since ${formatTimeWithin(noticeProblem.since, dealer.timeZone, now)}`}
-            {...undeliveredWords(noticeProblem.problem, "dealer", dealer.notifyEmails.length)}
-          />
-        </div>
-      )}
       <h2 className={`${SECTION_TITLE} mt-8 mb-2`}>Leads</h2>
       <LeadList {...list} isFirstPage={before === undefined} dealer={dealer} path={`/admin/dealers/${slug}`} />
       <h2 className={`${SECTION_TITLE} mt-14 mb-2`}>Inventory imports</h2>

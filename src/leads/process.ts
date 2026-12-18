@@ -1,64 +1,45 @@
 import { prisma } from "@/db/client";
 import { getDealer, type DealerConfig } from "@/dealers";
 import type { Lead, Prisma, Vehicle } from "@/generated/prisma/client";
-import { similarVehicles } from "@/inventory/query";
 import { buildAdf } from "./adf";
-import { buildAlert } from "./alert";
-import type { ClaudeLike } from "./claude";
 import { STEP_FIELDS } from "./delivery";
 import { oneLine } from "./details";
-import { alertAddresses, dealerAddress, EMAIL_TIMEOUT_MS, EmailFailure, fromAddress, isEmailAddress, sendEmail, type EmailMessage } from "./email";
-import { templateReply, writeReply, type ReplyContext, type WrittenReply } from "./reply";
+import { EmailFailure, fromAddress, sendEmail } from "./email";
 
 /** The wait after each failed attempt. One more attempt follows the last wait, and then we give up. */
 export const RETRY_DELAYS_MINUTES = [1, 2, 5, 15, 60];
 export const MAX_ATTEMPTS = RETRY_DELAYS_MINUTES.length + 1;
 
 /**
- * How long a run has a lead to itself. The longest run takes about 46 seconds (up to 30 since the form
- * was sent for the reply to go out, then 8 each for the ADF and the alert), and the host stops the first
- * run after 60 (`maxDuration` in the site's layout).
+ * How long a run has a lead to itself. The longest takes a few seconds more than the 8 that an email may take, and
+ * the host stops the first run after 60 (`maxDuration` in the site's layout).
  */
 export const LEASE_MS = 90_000;
-
-/** Every shopper is promised a reply this soon after sending the form. */
-const REPLY_DEADLINE_MS = 30_000;
-/** For our own work between writing the reply and sending it. */
-const MARGIN_MS = 1_000;
-/** Before an email is repeated that the provider refused because of too many requests. */
-const BUSY_WAIT_MS = 1_000;
 
 /** A held lead is never worked on, whatever else its row says. */
 export const NOT_HELD = { heldReason: null };
 
-type Deps = { claude?: ClaudeLike };
 type Run = {
   /** Kept up to date with what this run has done. */
   lead: Lead;
   vehicle: Vehicle | null;
   dealer: DealerConfig;
-  claude?: ClaudeLike;
 };
 
 /** Another run has taken the lead over, so this one must stop. */
 class LeaseLost extends Error {}
 
 /** In the order they run. */
-export const STEPS = [
-  { name: "reply", ...STEP_FIELDS.reply, send: sendReply },
-  { name: "adf", ...STEP_FIELDS.adf, send: sendAdf },
-  { name: "alert", ...STEP_FIELDS.alert, send: sendAlert },
-] as const;
+export const STEPS = [{ name: "adf", ...STEP_FIELDS.adf, send: sendAdf }] as const;
 
 /**
- * Processes a saved lead: replies to the shopper, sends the lead to DealerCenter and alerts the
- * dealer. Does nothing if the lead is held, isn't due, is finished or is being processed elsewhere. Never
- * throws: what could not be sent stays due, and the cron job calls this again later.
+ * Processes a saved lead: sends it to DealerCenter. Does nothing if the lead is held, isn't due, is finished or is
+ * being processed elsewhere. Never throws: what could not be sent stays due, and the cron job calls this again later.
  */
-export async function processLead(leadId: string, deps: Deps = {}): Promise<void> {
+export async function processLead(leadId: string): Promise<void> {
   try {
     const claimed = await claim(leadId);
-    if (claimed) await runSteps(claimed, deps);
+    if (claimed) await runSteps(claimed);
   } catch (error) {
     // Either way the lead is safe: the other run finishes it, or the lease passes and it is due again.
     if (error instanceof LeaseLost) console.info("Lead taken over by another run", { lead: leadId });
@@ -76,14 +57,14 @@ async function claim(id: string) {
   return count === 1 ? prisma.lead.findUnique({ where: { id }, include: { vehicle: true } }) : null;
 }
 
-async function runSteps({ vehicle, ...lead }: Lead & { vehicle: Vehicle | null }, { claude }: Deps): Promise<void> {
+async function runSteps({ vehicle, ...lead }: Lead & { vehicle: Vehicle | null }): Promise<void> {
   let dealer: DealerConfig;
   try {
     dealer = getDealer(lead.dealerSlug);
   } catch {
     return finish(lead, ["run:unknown_dealer"]);
   }
-  const run: Run = { lead, vehicle, dealer, claude };
+  const run: Run = { lead, vehicle, dealer };
   const problems: string[] = [];
   for (const step of STEPS) {
     if (lead[step.status] === "SENT") continue;
@@ -134,12 +115,9 @@ async function finish(lead: Lead, problems: string[]): Promise<void> {
   await save(lead, {
     ...statuses,
     lastError: problems.join(", ") || null,
-    // Their texts are kept only while those emails may have arrived.
-    ...(givenUp && {
-      adfUnclear: lead.adfStatus !== "SENT" && lead.adfText !== null,
-      alertUnclear: lead.dealerAlertStatus !== "SENT" && lead.alertText !== null,
-    }),
-    ...(!waits && { adfText: null, alertSubject: null, alertText: null }),
+    // Its text is kept only while the email may have arrived.
+    ...(givenUp && { adfUnclear: lead.adfText !== null }),
+    ...(!waits && { adfText: null }),
     nextAttemptAt: waits ? new Date(Date.now() + RETRY_DELAYS_MINUTES[lead.attempts - 1] * 60_000) : null,
   });
   if (givenUp) console.error("Lead given up after the last attempt", { lead: lead.id, unsent: unsent.map((s) => s.name) });
@@ -154,61 +132,6 @@ async function finish(lead: Lead, problems: string[]): Promise<void> {
 const mayHaveGone = (error: unknown) => !(error instanceof EmailFailure) || error.mayHaveGone;
 
 const keyFor = (lead: Lead, step: (typeof STEPS)[number]["name"]) => `lead/${lead.id}/${step}`;
-
-async function composeReply({ lead, vehicle: asked, dealer, claude }: Run): Promise<WrittenReply> {
-  // The answer to a credit application says only that it came in, so it needs no car.
-  const vehicle = lead.type === "FINANCE" ? null : asked;
-  const context: ReplyContext = { dealer, lead, vehicle, similar: vehicle ? await similarVehicles(vehicle) : [] };
-  if (process.env.AI_REPLIES === "off") return { ...templateReply(context), source: "TEMPLATE", reason: "off" };
-  // So that the email can still go out in time. Once it is too late for that, a good reply matters more.
-  const inTime = lead.createdAt.getTime() + REPLY_DEADLINE_MS;
-  const until = Date.now() < inTime ? inTime - EMAIL_TIMEOUT_MS - MARGIN_MS : undefined;
-  return writeReply(context, { client: claude, until });
-}
-
-const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-
-async function sendReply(run: Run): Promise<void> {
-  const { lead, dealer } = run;
-  // Only a reply that may be out already is repeated. Any other would tell what was true back then.
-  if (!lead.replyUnclear || lead.replyText === null || lead.replySubject === null) {
-    const { subject, text, source, reason } = await composeReply(run);
-    await save(lead, { replySubject: oneLine(subject), replyText: text, replySource: source, replyReason: reason ?? null });
-  }
-  // A reply without a reply-to address is better than none. The alert step reports the bad address.
-  const replyTo = dealerAddress(dealer.notifyEmails[0]);
-  const message: EmailMessage = {
-    from: fromAddress(dealer),
-    to: [lead.email],
-    ...(isEmailAddress(replyTo) && { replyTo }),
-    subject: lead.replySubject!,
-    text: lead.replyText!,
-    idempotencyKey: keyFor(lead, "reply"),
-  };
-  // Noted as unclear before sending, so that it also is if this run dies halfway.
-  let unclear = lead.replyUnclear;
-  if (!unclear) await save(lead, { replyUnclear: true });
-  const send = (): Promise<{ id: string }> =>
-    sendEmail(message).catch((error) => {
-      unclear ||= mayHaveGone(error);
-      throw error;
-    });
-  let replyEmailId: string;
-  try {
-    ({ id: replyEmailId } = await send().catch(async (error) => {
-      const pause = error instanceof EmailFailure && error.isBusy ? BUSY_WAIT_MS : 0;
-      const endsInTime = Date.now() - lead.createdAt.getTime() + pause + EMAIL_TIMEOUT_MS <= REPLY_DEADLINE_MS;
-      if (!(error instanceof EmailFailure && error.retryNow && endsInTime)) throw error;
-      if (pause > 0) await wait(pause);
-      return send();
-    }));
-  } catch (error) {
-    // It certainly never went out. By the next attempt the car may be sold or have another price.
-    if (!unclear) await save(lead, { replyUnclear: false, replySubject: null, replyText: null, replySource: null, replyReason: null });
-    throw error;
-  }
-  await markSent(lead, { replyStatus: "SENT", replySentAt: new Date(), replyUnclear: false, replyEmailId });
-}
 
 async function sendAdf({ lead, vehicle, dealer }: Run): Promise<void> {
   const isRepeat = lead.adfText !== null;
@@ -228,26 +151,4 @@ async function sendAdf({ lead, vehicle, dealer }: Run): Promise<void> {
     throw error;
   }
   await markSent(lead, { adfStatus: "SENT", adfSentAt: new Date(), adfText: null, adfEmailId });
-}
-
-async function sendAlert({ lead, vehicle, dealer }: Run): Promise<void> {
-  const earlier = lead.alertSubject !== null && lead.alertText !== null && { subject: lead.alertSubject, text: lead.alertText };
-  const { subject, text } = earlier || buildAlert({ lead, vehicle, dealer, willRetry: lead.attempts < MAX_ATTEMPTS });
-  await save(lead, { alertSubject: subject, alertText: text });
-
-  let alertEmailId: string;
-  try {
-    ({ id: alertEmailId } = await sendEmail({
-      from: fromAddress(dealer),
-      to: alertAddresses(dealer),
-      replyTo: lead.email,
-      subject,
-      text,
-      idempotencyKey: keyFor(lead, "alert"),
-    }));
-  } catch (error) {
-    if (!earlier && !mayHaveGone(error)) await save(lead, { alertSubject: null, alertText: null });
-    throw error;
-  }
-  await markSent(lead, { dealerAlertStatus: "SENT", alertSentAt: new Date(), alertSubject: null, alertText: null, alertEmailId });
 }

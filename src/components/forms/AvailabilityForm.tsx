@@ -11,7 +11,7 @@ export function AvailabilityForm({ vehicleId, sold, ...props }: LeadFormProps & 
       type="VEHICLE"
       vehicleId={vehicleId}
       intro={
-        sold ? "Tell us what you are looking for and we'll reply by email." : "Ask about this vehicle and we'll reply by email."
+        sold ? "Tell us what you are looking for and we'll get back to you." : "Ask about this vehicle and we'll get back to you."
       }
       submitLabel={sold ? "Ask about similar cars" : "Check availability"}
       messageLabel={sold ? "What are you looking for?" : "Message"}

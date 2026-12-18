@@ -34,15 +34,14 @@ export async function retryDueLeads(onProgress: () => Promise<void> = async () =
 async function closeInterrupted(now: Date): Promise<void> {
   const dead = { ...NOT_HELD, nextAttemptAt: { lte: now }, attempts: { gte: MAX_ATTEMPTS } };
   const results = await prisma.$transaction([
-    // While the texts still say which emails may have arrived.
+    // While the text still says whether the email may have arrived.
     prisma.lead.updateMany({ where: { ...dead, adfStatus: { not: "SENT" }, adfText: { not: null } }, data: { adfUnclear: true } }),
-    prisma.lead.updateMany({ where: { ...dead, dealerAlertStatus: { not: "SENT" }, alertText: { not: null } }, data: { alertUnclear: true } }),
     ...STEPS.map(({ status, failedAt }) =>
       prisma.lead.updateMany({ where: { ...dead, [status]: { not: "SENT" } }, data: { [status]: "FAILED", [failedAt]: now } }),
     ),
     prisma.lead.updateMany({
       where: dead,
-      data: { nextAttemptAt: null, lastError: "run:interrupted", adfText: null, alertSubject: null, alertText: null },
+      data: { nextAttemptAt: null, lastError: "run:interrupted", adfText: null },
     }),
   ]);
   const count = results.at(-1)!.count;

@@ -180,7 +180,7 @@ test("the phone menu closes on Escape and returns focus to its button", async ({
   await page.setViewportSize({ width: 375, height: 812 });
   await page.goto("/");
   const button = page.locator("summary");
-  const link = page.getByRole("banner").getByRole("link", { name: "Financing" });
+  const link = page.getByRole("banner").getByRole("link", { name: "Financing", exact: true });
   await button.click();
   await expect(link).toBeVisible();
   await link.focus();
@@ -192,7 +192,7 @@ test("the phone menu closes on Escape and returns focus to its button", async ({
 test("the phone menu closes on a tap elsewhere", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   await page.goto("/");
-  const link = page.getByRole("banner").getByRole("link", { name: "Financing" });
+  const link = page.getByRole("banner").getByRole("link", { name: "Financing", exact: true });
   await page.locator("summary").click();
   await expect(link).toBeVisible();
   await page.mouse.click(180, 780);
@@ -337,7 +337,7 @@ test("sitemap and robots use the dealer's domain and only its cars", async ({ re
   await prisma.vehicle.update({ where: byVin("02"), data: { status: "SOLD", soldAt: new Date() } });
   const sitemap = await (await request.get("/sitemap.xml")).text();
   const urls = [...sitemap.matchAll(/<loc>(.*?)<\/loc>/g)].map((m) => m[1]);
-  expect(urls).toHaveLength(19); // home, eight content pages, ten listed cars
+  expect(urls).toHaveLength(24); // home, eight content pages, four types, one nearby city, ten listed cars
   for (const path of CONTENT_PAGES) expect(urls).toContain(`https://www.aamotorpdx.com${path}`);
   expect(urls.every((u) => u.startsWith("https://www.aamotorpdx.com/"))).toBe(true);
   expect(urls.join()).not.toMatch(/000001|000002/);

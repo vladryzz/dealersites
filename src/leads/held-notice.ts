@@ -1,15 +1,17 @@
 import { errorCode } from "@/credit/error-code";
 import { prisma } from "@/db/client";
 import { allDealers, type DealerConfig } from "@/dealers";
-import { portalUrl } from "./alert";
+import { ownerAddresses } from "@/watch/owner-address";
 import { HELD_NOTICE_EVERY_MS } from "./limits";
 import { newNotice } from "./notice";
+import { platformUrl } from "./platform-url";
 
 /**
- * Writes the emails that tell dealers about held leads, for sendDueNotices: at most one an hour for each
+ * Writes the emails that tell the owner about held leads, for sendDueNotices: at most one an hour for each
  * dealer. Never throws, and one dealer can't stop the others.
  */
 export async function queueHeldNotices(): Promise<void> {
+  if (ownerAddresses().length === 0) return; // /admin says so
   for (const dealer of allDealers()) {
     try {
       await queueNotice(dealer);
@@ -37,16 +39,16 @@ async function queueNotice(dealer: DealerConfig): Promise<void> {
 
 /** Only their number: whatever a shopper typed stays in the portal. */
 function buildNotice(dealer: DealerConfig, count: number): { subject: string; text: string } {
-  const portal = portalUrl("");
+  const page = platformUrl(`/admin/dealers/${dealer.slug}`);
   const leads = count === 1 ? "1 lead" : `${count} leads`;
   return {
-    subject: `${leads} held on your website`,
+    subject: `${dealer.name}: ${leads} held`,
     text: [
       `We held ${leads} from the ${dealer.name} website since our last email like this one.`,
-      "A lead is held when it looks like spam or when too many come in at once. Nothing was sent for it: the shopper got no reply, and it is not in DealerCenter.",
-      `Please take a look: ${portal ?? "open the dealer portal."}`,
-      "If a lead looks real, contact the shopper yourself and enter the lead in DealerCenter.",
-      "You get this email at most once an hour.",
+      "A lead is held when it looks like spam or when too many come in at once. It is not in DealerCenter, so nobody has answered the shopper.",
+      `Please take a look: ${page ?? "open the dealer on the owner's page."}`,
+      "If a lead looks real, ask the dealer to enter it in DealerCenter and to contact the shopper.",
+      "You get this email at most once an hour for each dealer.",
     ].join("\n\n"),
   };
 }
